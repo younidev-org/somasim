@@ -13,3 +13,4 @@ serde_json.workspace = true
 serde.workspace = true
 tempfile.workspace = true
 libc = "0.2"
+somasim-core = { path = "../core" }

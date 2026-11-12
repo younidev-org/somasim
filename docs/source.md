@@ -9,6 +9,8 @@
 | [`backends/biodynamo/templates/main.cc`](../backends/biodynamo/templates/main.cc) | Seed agents and the field, configure the CPU scheduler, and export native VTK at the requested steps. |
 | [`backends/biodynamo/templates/read_vtk.py`](../backends/biodynamo/templates/read_vtk.py) | Read the engine's parallel VTK exports with ParaView's VTK readers. |
 | [`crates/runtime/src/lib.rs`](../crates/runtime/src/lib.rs) | Create a run, supervise its stages, atomically record state, and expose results. |
+| [`crates/core/src/lib.rs`](../crates/core/src/lib.rs) | Advance the Rust cell colony with seeded growth, division, and spherical contact. |
+| [`crates/runtime/src/rust_backend.rs`](../crates/runtime/src/rust_backend.rs) | Resolve the supported YAML subset and write Rust runs and VTK agent time series. |
 | [`crates/runtime/src/process.rs`](../crates/runtime/src/process.rs) | Capture command output and signal the supervised process group on cancellation. |
 | [`crates/runtime/src/results.rs`](../crates/runtime/src/results.rs) | Validate decoded frame order and write the viewer index, JSON frames, and counts CSV. |
 | [`crates/cli/src/main.rs`](../crates/cli/src/main.rs) | Parse CLI arguments and call the shared services. |
@@ -28,3 +30,5 @@ The compiler embeds the engine templates, and Studio embeds the reference YAML. 
 - `results/index.json` lists each captured step, physical time, total cells, counts and arrests by population, and field range. `results/<step>.json` adds cell coordinates and diameters. `results/counts.csv` contains the tabular metrics.
 
 A run advances from prepared to building, built, running, converting, and succeeded. A command failure records an error. Stop requests are picked up by the supervising process, which terminates its own child group and records cancellation. Failed and cancelled directories retain the inputs, logs, and any outputs already written.
+
+See the [Rust R1 run format and numerical contract](v2/r1.md) for native execution and exports.

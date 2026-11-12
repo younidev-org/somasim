@@ -3,11 +3,11 @@
 use anyhow::{Context, Result, ensure};
 use serde::Serialize;
 use somasim_model::{Model, Sources};
-use somasim_runtime::{Engine, Frame, Record, Results, Run, Status};
+use somasim_runtime::{Engine, Frame, Record, Results, Run, validate_rust};
 use somasim_validator::validate;
 use std::{
     fs,
-    path::{Path, PathBuf},
+    path::PathBuf,
     process::Command,
     sync::{
         Arc,
@@ -67,9 +67,12 @@ fn save_copy(path: PathBuf, sources: Sources) -> Ipc<()> {
 }
 
 #[tauri::command]
-fn validate_model(sources: Sources) -> Ipc<Vec<String>> {
+fn validate_model(sources: Sources, engine: Engine) -> Ipc<Vec<String>> {
     ipc((|| {
         let model = validate(Model::parse(&sources)?)?;
+        if engine == Engine::Rust {
+            validate_rust(&model)?;
+        }
         Ok(model
             .experiment
             .conditions
@@ -89,6 +92,7 @@ fn launch(
     active: State<'_, Active>,
     sources: Sources,
     condition: String,
+    engine: Engine,
 ) -> Ipc<PathBuf> {
     ipc((|| {
         ensure!(
@@ -102,12 +106,7 @@ fn launch(
             let runs = app.path().app_data_dir()?.join("runs");
             fs::create_dir_all(&runs)?;
             let id = SystemTime::now().duration_since(UNIX_EPOCH)?.as_nanos();
-            Run::prepare(
-                &runs.join(id.to_string()),
-                &sources,
-                &condition,
-                Engine::Container,
-            )
+            Run::prepare(&runs.join(id.to_string()), &sources, &condition, engine)
         };
         let run = match prepare() {
             Ok(run) => run,
@@ -164,12 +163,7 @@ fn snapshot(path: PathBuf, step: u32) -> Ipc<Frame> {
 #[tauri::command]
 fn open_exports(path: PathBuf) -> Ipc<()> {
     ipc((|| {
-        let run = Run::open(&path)?;
-        ensure!(
-            run.record()?.status == Status::Succeeded,
-            "run exports are available after completion"
-        );
-        let folder = run.path().join(Path::new("project/native/somasim-engine"));
+        let folder = Run::open(&path)?.exports()?;
         Command::new("xdg-open")
             .arg(folder)
             .spawn()

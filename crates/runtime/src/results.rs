@@ -12,6 +12,9 @@ use std::{
 /// A renderable cell in micrometers with a population index and arrest flag.
 #[derive(Debug, Deserialize, Serialize)]
 pub struct Cell {
+    /// Stable on Rust runs. V1 BioDynaMo frames omit this field.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub id: Option<u64>,
     pub position_um: [f64; 3],
     pub diameter_um: f64,
     pub population: usize,
@@ -52,24 +55,90 @@ struct Decoded {
     cells: Vec<([f64; 3], f64, usize, bool)>,
 }
 
+/// Writes the same viewer and CSV contract for either backend.
+pub(crate) struct Writer {
+    path: std::path::PathBuf,
+    metrics: BufWriter<File>,
+    results: Results,
+}
+
+impl Writer {
+    pub(crate) fn new(root: &Path, record: &Record) -> Result<Self> {
+        let path = root.join("results");
+        fs::create_dir(&path)?;
+        let mut metrics = BufWriter::new(File::create(path.join("counts.csv"))?);
+        write!(metrics, "step,time_min,total,field_min_um,field_max_um")?;
+        for name in &record.populations {
+            write!(metrics, ",count_{name},arrested_{name}")?;
+        }
+        writeln!(metrics)?;
+        Ok(Self {
+            path,
+            metrics,
+            results: Results {
+                populations: record.populations.clone(),
+                snapshots: Vec::new(),
+            },
+        })
+    }
+
+    pub(crate) fn frame(&mut self, frame: &Frame) -> Result<()> {
+        let step = frame.step;
+        let [min, max] = frame.field_range_um;
+        ensure!(
+            min >= 0.0 && max >= min,
+            "invalid field concentration range at step {step}"
+        );
+        let mut counts = vec![0; self.results.populations.len()];
+        let mut arrested = counts.clone();
+        for cell in &frame.cells {
+            ensure!(
+                cell.population < counts.len() && cell.diameter_um > 0.0,
+                "invalid cell at step {step}"
+            );
+            counts[cell.population] += 1;
+            arrested[cell.population] += usize::from(cell.arrested);
+        }
+        let total = frame.cells.len();
+        write!(
+            self.metrics,
+            "{step},{},{total},{min},{max}",
+            frame.time_min
+        )?;
+        for (count, arrested) in counts.iter().zip(&arrested) {
+            write!(self.metrics, ",{count},{arrested}")?;
+        }
+        writeln!(self.metrics)?;
+        let mut snapshot = BufWriter::new(File::create(self.path.join(format!("{step}.json")))?);
+        serde_json::to_writer(&mut snapshot, frame)?;
+        snapshot.flush()?;
+        self.results.snapshots.push(Snapshot {
+            step,
+            time_min: frame.time_min,
+            total,
+            counts,
+            arrested,
+            field_range_um: frame.field_range_um,
+        });
+        Ok(())
+    }
+
+    pub(crate) fn finish(mut self) -> Result<()> {
+        self.metrics.flush()?;
+        let mut index = BufWriter::new(File::create(self.path.join("index.json"))?);
+        serde_json::to_writer(&mut index, &self.results)?;
+        index.flush()?;
+        Ok(())
+    }
+}
+
 pub(crate) fn convert(
     root: &Path,
     record: &Record,
     input: impl BufRead,
     cancelled: impl Fn() -> bool,
 ) -> Result<()> {
-    let path = root.join("results");
-    fs::create_dir(&path)?;
-    let mut metrics = BufWriter::new(File::create(path.join("counts.csv"))?);
-    write!(metrics, "step,time_min,total,field_min_um,field_max_um")?;
-    for name in &record.populations {
-        write!(metrics, ",count_{name},arrested_{name}")?;
-    }
-    writeln!(metrics)?;
-    let mut results = Results {
-        populations: record.populations.clone(),
-        snapshots: Vec::new(),
-    };
+    let mut writer = Writer::new(root, record)?;
     let mut lines = input.lines();
     let expected = (0..record.steps)
         .step_by(record.snapshot_interval as usize)
@@ -86,57 +155,25 @@ pub(crate) fn convert(
             "expected VTK step {step}, found {}",
             raw.step
         );
-        ensure!(
-            raw.field_range_um[0] >= 0.0 && raw.field_range_um[1] >= raw.field_range_um[0],
-            "invalid field concentration range at step {step}"
-        );
-        let mut frame = Frame {
+        writer.frame(&Frame {
             step,
             time_min: f64::from(step) * record.time_step_min,
             field_range_um: raw.field_range_um,
-            cells: Vec::with_capacity(raw.cells.len()),
-        };
-        let mut counts = vec![0; results.populations.len()];
-        let mut arrested_counts = counts.clone();
-        for (position_um, diameter_um, population, arrested) in raw.cells {
-            ensure!(
-                population < counts.len() && diameter_um > 0.0,
-                "invalid cell at step {step}"
-            );
-            counts[population] += 1;
-            arrested_counts[population] += usize::from(arrested);
-            frame.cells.push(Cell {
-                position_um,
-                diameter_um,
-                population,
-                arrested,
-            });
-        }
-        let [min, max] = frame.field_range_um;
-        let total = frame.cells.len();
-        write!(metrics, "{step},{},{total},{min},{max}", frame.time_min)?;
-        for (count, arrested) in counts.iter().zip(&arrested_counts) {
-            write!(metrics, ",{count},{arrested}")?;
-        }
-        writeln!(metrics)?;
-        let mut snapshot = BufWriter::new(File::create(path.join(format!("{step}.json")))?);
-        serde_json::to_writer(&mut snapshot, &frame)?;
-        snapshot.flush()?;
-        results.snapshots.push(Snapshot {
-            step,
-            time_min: frame.time_min,
-            total,
-            counts,
-            arrested: arrested_counts,
-            field_range_um: frame.field_range_um,
-        });
+            cells: raw
+                .cells
+                .into_iter()
+                .map(|(position_um, diameter_um, population, arrested)| Cell {
+                    id: None,
+                    position_um,
+                    diameter_um,
+                    population,
+                    arrested,
+                })
+                .collect(),
+        })?;
     }
     ensure!(lines.next().is_none(), "unexpected extra VTK frames");
-    metrics.flush()?;
-    let mut index = BufWriter::new(File::create(path.join("index.json"))?);
-    serde_json::to_writer(&mut index, &results)?;
-    index.flush()?;
-    Ok(())
+    writer.finish()
 }
 
 #[cfg(test)]
@@ -179,6 +216,7 @@ mod tests {
         assert_eq!(data.snapshots[2].time_min, 7.0);
         let frame: Frame = crate::read_json(&root.path().join("results/0.json")).unwrap();
         assert_eq!(frame.cells[0].position_um, [0.0, 1.0, 2.0]);
+        assert_eq!(frame.cells[0].id, None);
     }
 
     #[test]

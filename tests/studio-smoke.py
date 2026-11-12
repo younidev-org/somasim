@@ -92,11 +92,12 @@ def finish():
 try:
     wait(lambda: run("return document.querySelector('textarea')?.value.includes('bounds_um')"))
     assert run("return document.querySelector('#example').value") == "cell-division"
+    assert run("return document.querySelector('select option[value=rust]').parentElement.value") == "rust"
     wait(lambda: enabled("Run model"))
     select("#example", "tumor-spheroid")
-    wait(lambda: enabled("Run model") and run("return document.querySelector('.condition select')?.options.length === 2"))
+    wait(lambda: enabled("Run model") and run("return document.querySelectorAll('.condition select').length === 2"))
     select("#example", "cell-division")
-    wait(lambda: enabled("Run model") and not run("return !!document.querySelector('.condition select')"))
+    wait(lambda: enabled("Run model") and run("return document.querySelectorAll('.condition select').length === 1"))
     run("document.querySelector('.editor').open = true")
     fill("#model-path", str(work / "copied-model"))
     wait(lambda: click("Save as new copy"))
@@ -104,6 +105,8 @@ try:
     assert (work / "copied-model/cells.yaml").exists()
     assert click("Open")
     wait(lambda: enabled("Open"))
+    select('[aria-label="Backend"]', "rust")
+    wait(lambda: enabled("Run model"))
     assert click("cells.yaml")
     initial = run("return document.querySelector('textarea').value")
     assert "count: 1" in initial
@@ -126,11 +129,21 @@ try:
         assert text(".timeline output") == "120 / 120 min"
         run("document.querySelector('.run-details').open = true")
         path = text(".path")
+        record = json.loads((Path(path) / "run.json").read_text())
+        assert record["engine"] == "rust"
+        assert (Path(path) / "vtk/cells.pvd").is_file()
         fill("#run-path", path)
         wait(lambda: click("Open run"))
         wait(lambda: enabled("Open run"))
         wait(lambda: bool(text(".counts strong")))
         assert run("return document.querySelector('.canvas-host canvas') !== null")
+        assert click("cells.yaml")
+        cells = run("return document.querySelector('textarea').value")
+        fill("textarea", cells.replace("growth_um3_per_min: 16", "growth_um3_per_min: 0").replace("    divide_at_um: 10\n", ""))
+        assert click("experiment.yaml")
+        experiment = run("return document.querySelector('textarea').value")
+        fill("textarea", experiment.replace("steps: 120", "steps: 100000000").replace("snapshot_interval: 2", "snapshot_interval: 100000000"))
+        wait(lambda: click("Validate"))
         wait(lambda: click("Run model"))
         wait(lambda: click("Stop run"), 20)
         wait(lambda: text(".status").strip() == "cancelled", 30)

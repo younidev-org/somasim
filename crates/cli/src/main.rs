@@ -1,7 +1,7 @@
 //! Headless entry point for the same SomaSim services used by the desktop app.
 
-use anyhow::Result;
-use clap::{Parser, Subcommand};
+use anyhow::{Result, ensure};
+use clap::{Parser, Subcommand, ValueEnum};
 use somasim_compiler::generate;
 use somasim_model::{Model, Sources};
 use somasim_runtime::{Engine, Run, Status};
@@ -15,10 +15,16 @@ use std::{
 };
 
 #[derive(Parser)]
-#[command(version, about = "Run 3D BioDynaMo models from SomaSim YAML")]
+#[command(version, about = "Run 3D cell simulations from SomaSim YAML")]
 struct Cli {
     #[command(subcommand)]
     command: Action,
+}
+
+#[derive(Clone, Copy, ValueEnum)]
+enum Backend {
+    Biodynamo,
+    Rust,
 }
 
 #[derive(Subcommand)]
@@ -46,8 +52,11 @@ enum Action {
     Run {
         model: PathBuf,
         output: PathBuf,
-        #[arg(long, default_value = "normal")]
-        condition: String,
+        #[arg(long)]
+        condition: Option<String>,
+        #[arg(long, value_enum, default_value = "biodynamo")]
+        backend: Backend,
+        /// Use a sourced local BioDynaMo v1.04 installation.
         #[arg(long)]
         native: bool,
     },
@@ -93,15 +102,28 @@ fn main() -> Result<()> {
             condition,
             native,
         } => {
-            prepare(model, output, condition, native)?.build(&interrupt)?;
+            prepare(model, output, &condition, biodynamo(native))?.build(&interrupt)?;
         }
         Action::Run {
             model,
             output,
             condition,
+            backend,
             native,
         } => {
-            let run = prepare(model, output, condition, native)?;
+            let (engine, default_condition) = match backend {
+                Backend::Biodynamo => (biodynamo(native), "normal"),
+                Backend::Rust => {
+                    ensure!(!native, "--native selects a local BioDynaMo installation");
+                    (Engine::Rust, "standard")
+                }
+            };
+            let run = prepare(
+                model,
+                output,
+                condition.as_deref().unwrap_or(default_condition),
+                engine,
+            )?;
             run.build(&interrupt)?;
             run.execute_built(&interrupt)?;
             println!("Results saved to {}", run.path().join("results").display());
@@ -120,13 +142,16 @@ fn main() -> Result<()> {
     Ok(())
 }
 
-fn prepare(model: PathBuf, output: PathBuf, condition: String, native: bool) -> Result<Run> {
-    let engine = if native {
+fn biodynamo(native: bool) -> Engine {
+    if native {
         Engine::Native
     } else {
         Engine::Container
-    };
-    let run = Run::prepare(&output, &Sources::read(&model)?, &condition, engine)?;
+    }
+}
+
+fn prepare(model: PathBuf, output: PathBuf, condition: &str, engine: Engine) -> Result<Run> {
+    let run = Run::prepare(&output, &Sources::read(&model)?, condition, engine)?;
     eprintln!("Run directory: {}", run.path().display());
     Ok(run)
 }

@@ -2,8 +2,10 @@
 
 mod process;
 mod results;
+mod rust_backend;
 
 pub use results::{Frame, Results};
+pub use rust_backend::validate_rust;
 
 use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};
@@ -22,12 +24,22 @@ const DECODER: &str = include_str!("../../../backends/biodynamo/templates/read_v
 const STOP_FILE: &str = ".stop";
 
 /// Rootless Podman is the reference path. Native mode uses a sourced BioDynaMo installation.
-#[derive(Clone, Copy, Debug, Default, Deserialize, Serialize)]
+#[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Engine {
     #[default]
     Container,
     Native,
+    Rust,
+}
+
+impl Engine {
+    fn exports(self) -> &'static str {
+        match self {
+            Self::Rust => "vtk",
+            Self::Container | Self::Native => "project/native/somasim-engine",
+        }
+    }
 }
 
 /// The status in run.json is atomically replaced at each phase transition.
@@ -88,6 +100,9 @@ impl Run {
         engine: Engine,
     ) -> Result<Self> {
         let model = validate(Model::parse(sources)?)?;
+        if engine == Engine::Rust {
+            validate_rust(&model)?;
+        }
         ensure!(
             model
                 .experiment
@@ -106,7 +121,12 @@ impl Run {
             error: None,
             condition: condition.into(),
             engine,
-            expected_engine_version: ENGINE_VERSION.into(),
+            expected_engine_version: if engine == Engine::Rust {
+                somasim_core::VERSION
+            } else {
+                ENGINE_VERSION
+            }
+            .into(),
             engine_version: None,
             seed: model.experiment.seed,
             threads: model.experiment.threads,
@@ -121,7 +141,7 @@ impl Run {
                 .map(|population| population.id.clone())
                 .collect(),
             inputs: "inputs".into(),
-            native: "project/native/somasim-engine".into(),
+            native: engine.exports().into(),
             logs: "run.log".into(),
             results: "results".into(),
         };
@@ -135,8 +155,10 @@ impl Run {
             ] {
                 fs::write(inputs.join(name), content)?;
             }
-            generate(&model, condition, &run.root.join("project"))?;
-            fs::write(run.root.join("project/read_vtk.py"), DECODER)?;
+            if engine != Engine::Rust {
+                generate(&model, condition, &run.root.join("project"))?;
+                fs::write(run.root.join("project/read_vtk.py"), DECODER)?;
+            }
             File::create(run.root.join("run.log"))?;
             Ok(())
         };
@@ -173,6 +195,16 @@ impl Run {
         read_json(&self.root.join("run.json"))
     }
 
+    /// The backend's export directory for a completed run.
+    pub fn exports(&self) -> Result<PathBuf> {
+        let record = self.record()?;
+        ensure!(
+            record.status == Status::Succeeded,
+            "run exports are available after completion"
+        );
+        Ok(self.root.join(record.engine.exports()))
+    }
+
     /// Return the most recent log text for progress and failure diagnosis.
     pub fn logs(&self) -> Result<String> {
         use std::io::Read;
@@ -194,6 +226,10 @@ impl Run {
             record.status
         );
         self.transition(&mut record, Status::Building)?;
+        if record.engine == Engine::Rust {
+            record.engine_version = Some(somasim_core::VERSION.into());
+            return self.finish(&mut record, Ok(()), Status::Built, interrupt);
+        }
         let work = (|| -> Result<()> {
             let version_command = self.command(&record, &["biodynamo", "--version"])?;
             let version = process::execute(self, version_command, interrupt, true)?;
@@ -236,6 +272,14 @@ impl Run {
         );
         self.transition(&mut record, Status::Running)?;
         let work = (|| -> Result<()> {
+            if record.engine == Engine::Rust {
+                let sources = Sources::read(&self.root.join("inputs"))?;
+                let model = validate(Model::parse(&sources)?)?;
+                validate_rust(&model)?;
+                return rust_backend::run(&self.root, &record, &model, || {
+                    self.cancelled(interrupt)
+                });
+            }
             self.execute(
                 &record,
                 &[
@@ -390,6 +434,7 @@ impl Run {
                     .env("OMP_NUM_THREADS", record.threads.to_string());
                 command
             }
+            Engine::Rust => anyhow::bail!("Rust backend does not execute external commands"),
         };
         command.current_dir(project);
         Ok(command)
