@@ -1,0 +1,37 @@
+# First engine task · Agent identity and step scheduling
+
+The first implementation slice extracts and tests the agent lifecycle and step order before changing the biological equations. It builds on the working Rust CLI and existing YAML fixtures. The `.soma` parser and Studio editor can then target a defined execution contract.
+
+## 1. Capture the baseline
+
+Run from the repository root.
+
+```sh
+cargo nextest run --locked -p somasim-core -p somasim-cli
+cargo build --locked --release -p somasim-cli
+tests/cell-division-smoke.sh target/release/somasim
+tests/benchmark.sh target/release/somasim
+```
+
+Keep the example inputs fixed and record the source revision, toolchain, platform, and seed when saving measurements. The scripts use temporary run directories. Saved artifacts and local paths belong outside Git.
+
+| Fixture | Initial state | Expected result |
+| --- | --- | --- |
+| Cell division, `standard` | 1 founder, seed 42 | 61 snapshots from 0 to 120 minutes, 128 cells at minute 120 |
+| Tumor spheroid, `normal` | 1,000 tumor cells and 100 immune cells, seed 42 | 31,960 cells and 0 arrested at minute 30 |
+| Tumor spheroid, `reduced` | Same starting populations and seed | 1,098 cells and 998 arrested at minute 30 |
+
+Check counts and snapshot times exactly on the same baseline build and platform. Compare repeated runs' viewer and VTK files while excluding run metadata and logs. For isolated numerical checks, use the [division and contact contract](../engine/cell-division.md) and [oxygen contract](../engine/oxygen.md). The spheroid totals characterize the baseline implementation. Independent tests govern intentional scientific changes.
+
+## 2. Trace the reference implementation
+
+Start with the [BioDynaMo study notes](../research/biodynamo.md). For one step, follow which operation reads or mutates the agent set, when additions and removals become visible, how ID lookup survives storage changes, and when the snapshot is sampled. Write down the corresponding Rust decisions before moving code.
+
+## 3. Implement and verify one slice
+
+- [ ] Write focused tests for stable IDs after removal, daughter IDs and activation time, visibility of removals, step-zero and final snapshots, and repeatability with a fixed seed.
+- [ ] Extract the documented phase order into `crates/core/src/scheduler.rs` and move identity logic into `crates/core/src/agent.rs` as needed. Reuse the current model and runtime entry points.
+- [ ] Rerun the focused tests and the three baseline runs. Check both counts and recorded times. Review any unexpected difference before proceeding.
+- [ ] Run the [workspace checks](../verification.md). Update the source map and [MVP checklist](../MVP_CHECKLIST.md) with the verified behavior and remaining work.
+
+Keep contact laws, environmental equations, parser syntax, and Studio changes in their own milestones.

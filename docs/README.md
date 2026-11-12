@@ -1,0 +1,17 @@
+# SomaSim documentation
+
+## Start development
+
+Read the [first engine task](development/first-engine-task.md) for the baseline, scope, and acceptance checks. Follow the [verification guide](verification.md) to build the CLI, run Nextest and pnpm, and check desktop packages and VTK exports.
+
+## Product and code
+
+- [MVP checklist](MVP_CHECKLIST.md) defines the release sequence and the final `.soma` Studio workflow.
+- [Repository layout](architecture.md) shows which layers own the language, project format, Rust engine, and Studio. It also identifies scaffold files awaiting implementation.
+- [Model guide](model.md) describes the working YAML development fixtures and their biological rules.
+
+## Engine reference
+
+- [BioDynaMo porting guide](research/biodynamo.md) maps each upstream mechanism to its Rust module and acceptance tests.
+- [Cell division and contact](engine/cell-division.md) describes the numerical contract and reference measurements.
+- [Oxygen-limited growth](engine/oxygen.md) describes field discretization, cell response, and reference measurements.

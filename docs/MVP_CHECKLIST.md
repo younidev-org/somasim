@@ -2,7 +2,7 @@
 
 SomaSim is an agent-based biological simulator. The MVP is a NetLogo-style desktop workbench. A user writes a `.soma` project in Studio, defines cell populations and a tissue microenvironment, runs the Rust engine, inspects the results with vtk.js, and opens full-resolution VTK exports in ParaView. Environmental fields support biological processes such as oxygen-dependent growth and survival. The engine scope is a selective Rust reimplementation of BioDynaMo's CPU agent architecture and mechanisms for three-dimensional spherical cells.
 
-The full pipeline is **Monaco editor and project files → parser and diagnostics → typed model and validation → resolved experiment → Rust engine → run results → vtk.js playback and VTK export**. The CLI uses the same parser, validator, and runtime. The core consumes typed numerical inputs and emits state snapshots. File I/O, parsing, graphics, and exports stay outside it. Use YAML models as executable fixtures while the language is under construction. Activate scaffold files as their milestones begin. Keep GPU simulation, distributed execution, arbitrary user code, detailed molecular chemistry, and non-spherical contact outside the MVP.
+The full pipeline is **Monaco editor and project files → parser and diagnostics → typed model and validation → resolved experiment → Rust engine → run results → vtk.js playback and VTK export**. The CLI uses the same parser, validator, and runtime. The core consumes typed numerical inputs and emits state snapshots. File I/O, parsing, graphics, and exports stay outside it. Use YAML models as executable fixtures while the language is under construction. At v1.0.0, users author and run only `.soma` projects, with `soma.toml` for project metadata. Activate scaffold files as their milestones begin. Keep GPU simulation, distributed execution, arbitrary user code, detailed molecular chemistry, and non-spherical contact outside the MVP.
 
 ## Studio workflow and modeling scope
 
@@ -16,6 +16,8 @@ For the MVP, represent tissue microenvironments as bounded 3D domains with named
 
 ## v0.1.0 — Establish the working baseline
 
+Start with the [first engine task](development/first-engine-task.md).
+
 - [x] Run the existing YAML fixtures from the CLI and replay them in Studio through the same Rust runtime.
 - [x] Record full-resolution cell data, active oxygen grids, CSV counts, and run metadata. Check the VTK files in ParaView.
 - [x] Create the source and project scaffolding. Record the ownership and activation rules in the [repository layout](architecture.md).
@@ -28,6 +30,7 @@ For the MVP, represent tissue microenvironments as bounded 3D domains with named
 - [ ] For each subsystem below, trace entry points, state ownership, update order, equations, units, boundaries, and upstream unit tests. In [the port notes](research/biodynamo.md), record exact source locations, expected behavior, what to reimplement or defer, and a proposed Rust test and tolerance.
 - [ ] Use analytic checks first. For matched upstream comparisons, supply the same initial agents and field values, configure the same time step and rules, and record any deliberate differences. Compare stochastic distributions or seeded repeatability where the random streams differ.
 - [ ] Write the engine contract around general cell types, populations, fields, and behavior rules. Check that the same implementation can represent a founder cell, two unrelated interacting populations, and a population coupled to an environmental field.
+- [ ] Use BioDynaMo's separation of resource ownership, scheduling, behaviors, spatial queries, mechanics, and continua as the baseline for the [Rust engine structure](architecture.md#biological-engine-design). Record and test deliberate differences in each port.
 
 | Subsystem | Upstream study | Rust implementation and acceptance |
 | --- | --- | --- |
@@ -40,6 +43,7 @@ For the MVP, represent tissue microenvironments as bounded 3D domains with named
 
 ## v0.3.0 — General Rust agent engine
 
+- [ ] Define the [mathematical agent model](architecture.md#mathematical-agent-model) for each mechanism. Specify local observations, cell state, actions, the world transition, units, and seeded randomness. Verify observations and actions in isolated tests before evaluating a full colony.
 - [ ] Separate world state, agent storage, rule configuration, and step scheduling. Document the phase and mutation contract for each operation.
 - [ ] Support typed populations and stable IDs with staged additions and removals. Preserve deterministic outcomes for the supported single-threaded scheduler.
 - [ ] Specify domain and sphere boundary semantics. Implement named regions with membership queries and seeding constraints. Compare spatial queries against brute force with randomized and adversarial fixtures.
@@ -49,9 +53,11 @@ For the MVP, represent tissue microenvironments as bounded 3D domains with named
 ## v0.4.0 — General biological mechanisms
 
 - [ ] Implement reusable lifecycle and interaction rules with explicit composition, priority, inheritance, and units.
+- [ ] Verify that a project can rename and add a field or population, override a library parameter, and run the same supported rules through the existing engine. Check that invalid references or missing required parameters produce diagnostics and that run metadata records the effective configuration.
 - [ ] Expose configurable spherical movement, division, and cell fate. Validate force, volume, threshold, and probability behavior in isolated tests.
-- [ ] Extract a reusable environmental field grid. Add oxygen uptake, diffusion, and decay as the first biological field model. Document uptake units and how they depend on discretization.
+- [ ] Replace the dedicated oxygen grid with named scalar fields. Resolve field names to IDs during validation, and make sampling, uptake, and secretion rules target those IDs. Use oxygen as the first configured field and test a second field with the same solver. Document uptake units and how they depend on discretization.
 - [ ] Test regional field initialization and sources. Verify that changing a user-authored region can change the field seen by the same population. Cover overlap precedence, units, and empty regions.
+- [ ] Test a model-defined sender and receiver with two named fields. Verify that release changes the intended field, that the receiver changes state at the declared step, and that the separate field follows its own transport and exchange rules. Check the amount balance for any conservative exchange. [Extension contracts](architecture.md#extension-contracts)
 - [ ] Add general acceptance fixtures for founder division, mixed-population interactions, tumor growth in an authored lung tissue region, and bacterial colony growth in an authored kidney tissue region. Use illustrative parameters and record their assumptions.
 - [ ] Measure scaling, time-step sensitivity, and peak memory for those fixtures. Publish limitations alongside the numerical contract.
 
@@ -94,7 +100,8 @@ For the MVP, represent tissue microenvironments as bounded 3D domains with named
 
 ## v1.0.0 — MVP acceptance
 
-- [ ] A user can create a project, write or edit a biological model in `.soma`, validate it, and run an experiment through the CLI or Studio.
+- [ ] A user can create a project, write or edit a biological model in `.soma`, validate it, and run an experiment through the CLI or Studio. Retire the public YAML authoring and run paths after equivalent `.soma` fixtures pass.
 - [ ] A user can author separate lung and kidney tissue microenvironments in Studio and run tumor and bacterial models in them through the same parser, validator, Rust core, run format, and exports. The founder and mixed-population fixtures use the same pipeline. Scientific tests cover mechanisms independently of the fixtures.
+- [ ] Run the same cell model in two user-authored microenvironments while keeping its cell rules and seed fixed. Change one environmental parameter and check a predeclared expected effect against an independent test. Run a different cell type through the same pipeline and verify matching simulation times and data in Studio and ParaView.
 - [ ] A user can reproduce a seeded run, inspect it with vtk.js in Studio, and open the matching VTK results in ParaView.
 - [ ] Tag and publish only after release artifacts, install docs, licenses, and acceptance evidence have been reviewed.

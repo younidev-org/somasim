@@ -29,6 +29,49 @@ docs/
 
 `language` lowers source into `model`, and `project` supplies project files and bundled presets. The validator resolves rules and checks inputs before the runtime constructs the engine. Both entry points use the runtime to execute runs. The runtime writes results from the core's typed snapshots. Studio uses those results for playback and comparison.
 
+## Biological engine design
+
+### Mathematical agent model
+
+Use Michael Wooldridge's agent–environment model to define the semantics. Each cell has internal state, perceives part of its environment, and applies a behavior rule that selects actions. The environment transition determines how actions and physical processes change the world. In SomaSim, these are biological agents with configurable rules. Wooldridge's perception, state, and action decomposition supplies the formal model. BioDynaMo's CPU architecture supplies the implementation reference. [Wooldridge, *An Introduction to Multiagent Systems*, Chapter 2 teaching materials](https://www.cs.ox.ac.uk/people/michael.wooldridge/pubs/imas/videos/part2/) · [BioDynaMo porting guide](research/biodynamo.md)
+
+```text
+Sₖ = (Cₖ, Fₖ, k, Rₖ)
+oᵢ = observeᵢ(S at the rule's scheduled phase)
+aᵢ = behaviorᵢ(cell state, oᵢ, configured parameters, random draw)
+Sₖ₊₁ = T(Sₖ; validated experiment, Δt)
+```
+
+`Cₖ` is the set of live cells with stable IDs, positions, volumes, and biological state. `Fₖ` is the set of named spatial fields. `k` is the step index and `Rₖ` is the RNG state. The validated experiment supplies domain geometry, regions, boundary conditions, and behavior parameters. `T` is the ordered composition of observation, action application, lifecycle commits, mechanics, and field updates. A run is the resulting sequence of world states. A snapshot is a read-only view of a selected state for Studio and export.
+
+For example, an oxygen-response rule samples a named field at the cell's position. If the sampled value falls below its configured arrest threshold, that cell skips movement and growth for the step. Uptake, field diffusion, and the visibility of new or removed cells follow the scheduler contract. Define the state a rule observes, the effects it may produce, and the phase that commits each effect. Preserve the existing phase order during structural extraction. For any later change, document how the transition changes and test the result in an isolated fixture. [Current Rust phase order](research/biodynamo.md#2-scheduling-and-visibility)
+
+### Rust modules
+
+Trace the upstream operation and its tests before porting a mechanism. Keep BioDynaMo's division of responsibilities and document deliberate numerical or scheduling differences. The table describes the target structure. [BioDynaMo porting guide](research/biodynamo.md)
+
+| BioDynaMo pattern | SomaSim Rust responsibility |
+| --- | --- |
+| Simulation and resource manager | `world.rs` owns the run's agent state, fields, and random state. `agent.rs` owns stable IDs and their lookup. Storage can move without changing the identity seen by rules or outputs. |
+| Scheduler and execution contexts | `scheduler.rs` runs ordered phases with explicit read and write rules. Stage births and removals and document when each becomes visible. Keep one deterministic CPU schedule for the MVP. |
+| Agent behaviors | `behavior.rs` contains reusable movement, growth, division, arrest, and interaction rules. Resolve configured rules before execution. Document behavior order and daughter inheritance. |
+| Environment and interaction forces | `region.rs` defines the domain and region membership. `spatial.rs` supplies neighbor candidates. `mechanics.rs` applies the selected contact law and displacement. Test candidate queries and contact equations independently. |
+| Named continua and scalar fields | `field.rs` manages named scalar fields and their grid updates. Resolve field names to IDs before stepping. Oxygen is a model-defined scalar field and cell rules reference it through its ID. Other supported fields use the same machinery. |
+| Sampling and visualization adaptors | The core exposes snapshots at defined step boundaries. The runtime writes VTK and run metadata. Studio consumes the outputs through its viewer. |
+
+Use owned Rust state, stable identifiers, and scoped borrows to make mutation boundaries explicit. Keep the initial operation set small and typed. The CPU port targets the behavior, units, and invariants supported by the MVP.
+
+### Extension contracts
+
+- **Resolve configuration before stepping.** Load cell types, behavior parameters, field names, region geometry, initial populations, and experiment settings from `.soma` or its versioned library. Resolve names to typed IDs and validate units, references, ranges, and required parameters. The engine dispatches supported rules by type and accepts new model definitions without species-specific branches or hard-coded field names.
+- **Give every consequential value a home.** Keep biological rates, thresholds, and coefficients in the model or library. Give library defaults units, provenance, and documented overrides. Make scientific solver settings explicit in the resolved experiment. Keep mathematical constants and implementation safeguards as named constants or derived limits with a rationale and tests. Record the effective values that affect results in the run metadata.
+- **Fields and agents are model data.** Glucose and a diffusible cytokine can use named fields with distinct units, initial conditions, transport coefficients, and source and sink rules. A macrophage can use the existing cell representation with additional typed state and behaviors for sensing, movement, secretion, or contact. New mechanisms that require receptor kinetics, coupled reactions, or engulfment get their own equations and tests. A name alone supplies no biological behavior. [BioFVM multi-substrate transport](https://pmc.ncbi.nlm.nih.gov/articles/PMC4824128/) · [PhysiCell agent–field coupling](https://pmc.ncbi.nlm.nih.gov/articles/PMC5841829/)
+- **Communication has an explicit channel and timing.** A rule may sample a field, read a permitted neighbor observation, or emit an effect. The scheduler defines when the effect is applied and when other cells can observe it. Specify aggregation for multiple effects, conflict resolution, and the lifetime of each effect. Any state that changes future decisions, such as activation state or a delayed signal, belongs in the simulation state.
+- **Coupling rules have a numerical contract.** State whether a rule supplies an amount per time or a concentration change per time. For amount-based exchange, convert the deposited amount to a concentration change using the receiving volume. Define spatial deposition, uptake limits, and boundary fluxes. Verify the balance of amount for conservative mechanisms after accounting for external sources, sinks, and boundary fluxes. The current oxygen concentration decrement remains a baseline rule during extraction. [BioFVM source and sink formulation](https://pmc.ncbi.nlm.nih.gov/articles/PMC4824128/)
+- **Verification applies to each mechanism.** Check stability, nonnegative concentrations, and sensitivity to time step and grid spacing where applicable. Test each rule independently, then test interacting rules with a small model. Biological calibration requires separate evidence for the selected cell type, environment, and parameters.
+
+The MVP exercises these boundaries with two fields and two cell types. One cell type releases a signal and the other senses it and changes state at the documented step. A separate field has its own transport and exchange rules. The fixture uses model-defined names and parameters and checks observed field values and cell state against independently derived expectations.
+
 ## Studio and scientific output
 
 Monaco edits the project source and displays diagnostics supplied by the Rust language layer. The project defines populations, named tissue regions, environmental fields, and experiments. A user can reuse a population definition across environments by importing it into a different project or selecting a different configured environment. The engine resolves the same typed geometry and field inputs for CLI and Studio runs.

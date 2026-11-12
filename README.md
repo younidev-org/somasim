@@ -36,8 +36,10 @@ For ParaView, open `vtk/cells.pvd` and, on active-oxygen runs, `vtk/oxygen.pvd`.
 
 ## Documentation
 
+Start with the [documentation index](docs/README.md) or go straight to the [first engine task](docs/development/first-engine-task.md).
+
 - [Model authoring and biological rules](docs/model.md)
-- [Source files and run format](docs/source.md)
+- [BioDynaMo to SomaSim porting guide](docs/research/biodynamo.md)
 - [MVP checklist · v0.1.0 to v1.0.0](docs/MVP_CHECKLIST.md)
 - [Repository layout](docs/architecture.md)
 - [Cell division and contact measurements](docs/engine/cell-division.md)
