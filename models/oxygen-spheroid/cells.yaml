@@ -1,0 +1,17 @@
+# A small tumor-only colony for comparing oxygen supply on both engines.
+schema_version: 1
+types:
+  - id: tumor
+    diameter_um: 8
+    growth_um3_per_min: 50
+    divide_at_um: 10
+    oxygen:
+      consume_um_per_min: 0.04
+      arrest_below_um: 15
+      die_below_um: 2
+populations:
+  - id: tumor
+    cell_type: tumor
+    count: 12
+    center_um: [0, 0, 0]
+    radius_um: 12

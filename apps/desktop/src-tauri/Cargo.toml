@@ -11,9 +11,11 @@ tauri-build = { version = "2", features = [] }
 anyhow.workspace = true
 serde.workspace = true
 somasim-model.workspace = true
-somasim-validator.workspace = true
 somasim-runtime.workspace = true
 tauri = { version = "2", features = [] }
+
+[target.'cfg(windows)'.dependencies]
+dunce = "1"
 
 [features]
 custom-protocol = ["tauri/custom-protocol"]

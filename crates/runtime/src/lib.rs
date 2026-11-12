@@ -1,45 +1,40 @@
-//! Shared Linux runtime for generating, building, stopping, and inspecting runs.
+//! Persistent run supervision shared by the CLI and Studio.
 
-mod process;
 mod results;
-mod rust_backend;
+mod simulation;
+mod vtk;
 
 pub use results::{Frame, Results};
-pub use rust_backend::validate_rust;
 
 use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};
-use somasim_compiler::{ENGINE_IMAGE, ENGINE_VERSION, generate};
 use somasim_model::{Model, Sources};
-use somasim_validator::validate;
+use somasim_validator::{ValidatedModel, validate};
 use std::{
     fs::{self, File, OpenOptions},
     io::{BufReader, Seek, SeekFrom, Write},
     path::{Path, PathBuf},
-    process::Command,
     sync::atomic::{AtomicBool, Ordering},
 };
 
-const DECODER: &str = include_str!("../../../backends/biodynamo/templates/read_vtk.py");
 const STOP_FILE: &str = ".stop";
+const ENGINE: &str = "rust";
 
-/// Rootless Podman is the reference path. Native mode uses a sourced BioDynaMo installation.
-#[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
-#[serde(rename_all = "snake_case")]
-pub enum Engine {
-    #[default]
-    Container,
-    Native,
-    Rust,
-}
-
-impl Engine {
-    fn exports(self) -> &'static str {
-        match self {
-            Self::Rust => "vtk",
-            Self::Container | Self::Native => "project/native/somasim-engine",
-        }
-    }
+/// Parse and validate the YAML and reject colonies above the engine's capacity.
+pub fn validate_sources(sources: &Sources) -> Result<ValidatedModel> {
+    let model = validate(Model::parse(sources)?)?;
+    let count: u64 = model
+        .cells
+        .populations
+        .iter()
+        .map(|p| u64::from(p.count))
+        .sum();
+    let limit = somasim_core::MAX_CELLS;
+    ensure!(
+        count <= limit as u64,
+        "SomaSim supports at most {limit} live cells"
+    );
+    Ok(model)
 }
 
 /// The status in run.json is atomically replaced at each phase transition.
@@ -47,19 +42,14 @@ impl Engine {
 #[serde(rename_all = "snake_case")]
 pub enum Status {
     Prepared,
+    // Historical statuses retained for archived run records.
     Building,
     Built,
-    Running,
     Converting,
+    Running,
     Succeeded,
     Failed,
     Cancelled,
-}
-
-impl Status {
-    pub fn active(self) -> bool {
-        matches!(self, Self::Building | Self::Running | Self::Converting)
-    }
 }
 
 /// Persistent run metadata. Output paths are relative to the run directory.
@@ -69,7 +59,7 @@ pub struct Record {
     pub status: Status,
     pub error: Option<String>,
     pub condition: String,
-    pub engine: Engine,
+    pub engine: String,
     pub expected_engine_version: String,
     pub engine_version: Option<String>,
     pub seed: u32,
@@ -85,7 +75,7 @@ pub struct Record {
     pub results: String,
 }
 
-/// A directory containing a generated project, original inputs, and outputs.
+/// A directory containing the original model, run state, and results.
 #[derive(Clone, Debug)]
 pub struct Run {
     root: PathBuf,
@@ -93,22 +83,12 @@ pub struct Run {
 
 impl Run {
     /// Validate and create a fresh, self-contained run directory.
-    pub fn prepare(
-        path: &Path,
-        sources: &Sources,
-        condition: &str,
-        engine: Engine,
-    ) -> Result<Self> {
-        let model = validate(Model::parse(sources)?)?;
-        if engine == Engine::Rust {
-            validate_rust(&model)?;
-        }
+    pub fn prepare(path: &Path, sources: &Sources, condition: Option<&str>) -> Result<Self> {
+        let model = validate_sources(sources)?;
+        let conditions = &model.experiment.conditions;
+        let condition = condition.unwrap_or(&conditions[0].id);
         ensure!(
-            model
-                .experiment
-                .conditions
-                .iter()
-                .any(|item| item.id == condition),
+            conditions.iter().any(|item| item.id == condition),
             "unknown experiment condition {condition}"
         );
         fs::create_dir(path).with_context(|| format!("creating run {}", path.display()))?;
@@ -120,13 +100,8 @@ impl Run {
             status: Status::Prepared,
             error: None,
             condition: condition.into(),
-            engine,
-            expected_engine_version: if engine == Engine::Rust {
-                somasim_core::VERSION
-            } else {
-                ENGINE_VERSION
-            }
-            .into(),
+            engine: ENGINE.into(),
+            expected_engine_version: somasim_core::VERSION.into(),
             engine_version: None,
             seed: model.experiment.seed,
             threads: model.experiment.threads,
@@ -141,7 +116,7 @@ impl Run {
                 .map(|population| population.id.clone())
                 .collect(),
             inputs: "inputs".into(),
-            native: engine.exports().into(),
+            native: "vtk".into(),
             logs: "run.log".into(),
             results: "results".into(),
         };
@@ -155,28 +130,21 @@ impl Run {
             ] {
                 fs::write(inputs.join(name), content)?;
             }
-            if engine != Engine::Rust {
-                generate(&model, condition, &run.root.join("project"))?;
-                fs::write(run.root.join("project/read_vtk.py"), DECODER)?;
-            }
             File::create(run.root.join("run.log"))?;
             Ok(())
         };
         if let Err(error) = prepare_files() {
             let mut record = record;
-            run.finish(
-                &mut record,
-                Err(error),
-                Status::Prepared,
-                &AtomicBool::new(false),
-            )?;
+            record.error = Some(format!("{error:#}"));
+            run.transition(&mut record, Status::Failed)?;
+            return Err(error);
         } else {
             run.save(&record)?;
         }
         Ok(run)
     }
 
-    /// Open a run for inspection or a subsequent build or execution.
+    /// Open a recorded run for inspection or cancellation.
     pub fn open(path: &Path) -> Result<Self> {
         let run = Self {
             root: path
@@ -195,14 +163,19 @@ impl Run {
         read_json(&self.root.join("run.json"))
     }
 
-    /// The backend's export directory for a completed run.
+    /// The fixed export directory for a completed run, including archived V1 runs.
     pub fn exports(&self) -> Result<PathBuf> {
         let record = self.record()?;
         ensure!(
             record.status == Status::Succeeded,
             "run exports are available after completion"
         );
-        Ok(self.root.join(record.engine.exports()))
+        let relative = match record.engine.as_str() {
+            ENGINE => "vtk",
+            "container" | "native" => "project/native/somasim-engine",
+            other => anyhow::bail!("unknown archived engine {other}"),
+        };
+        Ok(self.root.join(relative))
     }
 
     /// Return the most recent log text for progress and failure diagnosis.
@@ -216,8 +189,12 @@ impl Run {
         Ok(String::from_utf8_lossy(&bytes).into_owned())
     }
 
-    /// Build a prepared run. The run directory remains inspectable after any failure.
-    pub fn build(&self, interrupt: &AtomicBool) -> Result<()> {
+    /// Execute a prepared model under an exclusive lock and persist the outcome.
+    pub fn execute(&self, interrupt: &AtomicBool) -> Result<()> {
+        ensure!(
+            self.record()?.engine == ENGINE,
+            "archived runs are read-only"
+        );
         let _lock = self.lock()?;
         let mut record = self.record()?;
         ensure!(
@@ -225,96 +202,23 @@ impl Run {
             "expected a prepared run, got {:?}",
             record.status
         );
-        self.transition(&mut record, Status::Building)?;
-        if record.engine == Engine::Rust {
-            record.engine_version = Some(somasim_core::VERSION.into());
-            return self.finish(&mut record, Ok(()), Status::Built, interrupt);
-        }
-        let work = (|| -> Result<()> {
-            let version_command = self.command(&record, &["biodynamo", "--version"])?;
-            let version = process::execute(self, version_command, interrupt, true)?;
-            let version = version.trim();
-            ensure!(
-                version == ENGINE_VERSION || version.starts_with("v1.04.0-1101305"),
-                "expected BioDynaMo {ENGINE_VERSION} (1101305), found {version:?}"
-            );
-            record.engine_version = Some(version.into());
-            self.save(&record)?;
-            self.execute(
-                &record,
-                &[
-                    "cmake",
-                    "-S",
-                    ".",
-                    "-B",
-                    "build",
-                    "-DCMAKE_BUILD_TYPE=Release",
-                ],
-                interrupt,
-            )?;
-            self.execute(
-                &record,
-                &["cmake", "--build", "build", "--parallel", "2"],
-                interrupt,
-            )
-        })();
-        self.finish(&mut record, work, Status::Built, interrupt)
-    }
-
-    /// Execute the built simulation and index the native VTK output.
-    pub fn execute_built(&self, interrupt: &AtomicBool) -> Result<()> {
-        let _lock = self.lock()?;
-        let mut record = self.record()?;
-        ensure!(
-            record.status == Status::Built,
-            "expected a built run, got {:?}",
-            record.status
-        );
+        record.engine_version = Some(somasim_core::VERSION.into());
         self.transition(&mut record, Status::Running)?;
-        let work = (|| -> Result<()> {
-            if record.engine == Engine::Rust {
-                let sources = Sources::read(&self.root.join("inputs"))?;
-                let model = validate(Model::parse(&sources)?)?;
-                validate_rust(&model)?;
-                return rust_backend::run(&self.root, &record, &model, || {
-                    self.cancelled(interrupt)
-                });
-            }
-            self.execute(
-                &record,
-                &[
-                    "/usr/bin/time",
-                    "-f",
-                    "%e,%M",
-                    "-o",
-                    "engine-time.csv",
-                    "./build/somasim-engine",
-                ],
-                interrupt,
-            )?;
-            self.transition(&mut record, Status::Converting)?;
-            self.execute(
-                &record,
-                &[
-                    "pvpython",
-                    "read_vtk.py",
-                    "native/somasim-engine",
-                    "frames.jsonl",
-                    &record.field,
-                    &record.steps.to_string(),
-                    &record.snapshot_interval.to_string(),
-                ],
-                interrupt,
-            )?;
-            let input = BufReader::new(File::open(self.root.join("project/frames.jsonl"))?);
-            results::convert(&self.root, &record, input, || self.cancelled(interrupt))
+        let work = (|| {
+            let sources = Sources::read(&self.root.join("inputs"))?;
+            let model = validate_sources(&sources)?;
+            simulation::run(&self.root, &record, &model, || self.cancelled(interrupt))
         })();
-        self.finish(&mut record, work, Status::Succeeded, interrupt)
+        self.finish(&mut record, work, interrupt)
     }
 
     /// Ask the process supervising this run to stop, regardless of entry point.
     pub fn stop(&self) -> Result<()> {
-        ensure!(self.record()?.status.active(), "run is not active");
+        let record = self.record()?;
+        ensure!(
+            record.engine == ENGINE && record.status == Status::Running,
+            "run is not active"
+        );
         OpenOptions::new()
             .create(true)
             .truncate(false)
@@ -351,7 +255,6 @@ impl Run {
         &self,
         record: &mut Record,
         result: Result<()>,
-        success: Status,
         interrupt: &AtomicBool,
     ) -> Result<()> {
         if self.cancelled(interrupt) {
@@ -363,7 +266,7 @@ impl Run {
             self.transition(record, Status::Failed)?;
             return Err(error);
         }
-        self.transition(record, success)
+        self.transition(record, Status::Succeeded)
     }
 
     fn save(&self, record: &Record) -> Result<()> {
@@ -387,61 +290,6 @@ impl Run {
 
     fn cancelled(&self, interrupt: &AtomicBool) -> bool {
         interrupt.load(Ordering::Relaxed) || self.root.join(STOP_FILE).exists()
-    }
-
-    fn command(&self, record: &Record, args: &[&str]) -> Result<Command> {
-        let project = self.root.join("project");
-        let mut command = match record.engine {
-            Engine::Container => {
-                let path = project
-                    .to_str()
-                    .context("container project path must be valid UTF-8")?;
-                ensure!(
-                    !path.contains(':'),
-                    "container project path cannot contain ':'"
-                );
-                let mut command = Command::new("podman");
-                command
-                    .args([
-                        "run",
-                        "--rm",
-                        "--init",
-                        "--pull=never",
-                        "--network=none",
-                        "--sig-proxy=true",
-                        "--volume",
-                        &format!("{path}:/work:Z"),
-                        "--env",
-                        &format!("OMP_NUM_THREADS={}", record.threads),
-                        ENGINE_IMAGE,
-                    ])
-                    .args(args);
-                command
-            }
-            Engine::Native => {
-                let program = if args[0] == "pvpython" {
-                    std::env::var_os("ParaView_DIR")
-                        .context("source thisbdm.sh to set ParaView_DIR")?
-                        .into_string()
-                        .map_err(|_| anyhow::anyhow!("ParaView_DIR must be UTF-8"))?
-                        + "/bin/pvpython"
-                } else {
-                    args[0].to_owned()
-                };
-                let mut command = Command::new(program);
-                command
-                    .args(&args[1..])
-                    .env("OMP_NUM_THREADS", record.threads.to_string());
-                command
-            }
-            Engine::Rust => anyhow::bail!("Rust backend does not execute external commands"),
-        };
-        command.current_dir(project);
-        Ok(command)
-    }
-
-    fn execute(&self, record: &Record, args: &[&str], interrupt: &AtomicBool) -> Result<()> {
-        process::execute(self, self.command(record, args)?, interrupt, false).map(|_| ())
     }
 }
 

@@ -2,9 +2,8 @@
 
 use anyhow::{Context, Result, ensure};
 use serde::Serialize;
-use somasim_model::{Model, Sources};
-use somasim_runtime::{Engine, Frame, Record, Results, Run, validate_rust};
-use somasim_validator::validate;
+use somasim_model::Sources;
+use somasim_runtime::{Frame, Record, Results, Run, validate_sources};
 use std::{
     fs,
     path::PathBuf,
@@ -31,6 +30,11 @@ fn example(model: &str) -> Ipc<Sources> {
             include_str!("../../../../models/cell-division/environment.yaml"),
             include_str!("../../../../models/cell-division/cells.yaml"),
             include_str!("../../../../models/cell-division/experiment.yaml"),
+        ),
+        "oxygen-spheroid" => (
+            include_str!("../../../../models/oxygen-spheroid/environment.yaml"),
+            include_str!("../../../../models/oxygen-spheroid/cells.yaml"),
+            include_str!("../../../../models/oxygen-spheroid/experiment.yaml"),
         ),
         "tumor-spheroid" => (
             include_str!("../../../../models/tumor-spheroid/environment.yaml"),
@@ -67,13 +71,9 @@ fn save_copy(path: PathBuf, sources: Sources) -> Ipc<()> {
 }
 
 #[tauri::command]
-fn validate_model(sources: Sources, engine: Engine) -> Ipc<Vec<String>> {
+fn validate_model(sources: Sources) -> Ipc<Vec<String>> {
     ipc((|| {
-        let model = validate(Model::parse(&sources)?)?;
-        if engine == Engine::Rust {
-            validate_rust(&model)?;
-        }
-        Ok(model
+        Ok(validate_sources(&sources)?
             .experiment
             .conditions
             .iter()
@@ -82,7 +82,7 @@ fn validate_model(sources: Sources, engine: Engine) -> Ipc<Vec<String>> {
     })())
 }
 
-// Keep the process supervisor alive until the current run has stopped or completed.
+// Keep Studio open until the current run has stopped or completed.
 #[derive(Default)]
 struct Active(Arc<AtomicBool>);
 
@@ -91,8 +91,7 @@ fn launch(
     app: AppHandle,
     active: State<'_, Active>,
     sources: Sources,
-    condition: String,
-    engine: Engine,
+    condition: Option<String>,
 ) -> Ipc<PathBuf> {
     ipc((|| {
         ensure!(
@@ -106,7 +105,7 @@ fn launch(
             let runs = app.path().app_data_dir()?.join("runs");
             fs::create_dir_all(&runs)?;
             let id = SystemTime::now().duration_since(UNIX_EPOCH)?.as_nanos();
-            Run::prepare(&runs.join(id.to_string()), &sources, &condition, engine)
+            Run::prepare(&runs.join(id.to_string()), &sources, condition.as_deref())
         };
         let run = match prepare() {
             Ok(run) => run,
@@ -118,10 +117,7 @@ fn launch(
         let path = run.path().to_owned();
         let flag = active.0.clone();
         tauri::async_runtime::spawn_blocking(move || {
-            let interrupt = AtomicBool::new(false);
-            let _ = run
-                .build(&interrupt)
-                .and_then(|()| run.execute_built(&interrupt));
+            let _ = run.execute(&AtomicBool::new(false));
             flag.store(false, Ordering::Release);
         });
         Ok(path)
@@ -164,7 +160,13 @@ fn snapshot(path: PathBuf, step: u32) -> Ipc<Frame> {
 fn open_exports(path: PathBuf) -> Ipc<()> {
     ipc((|| {
         let folder = Run::open(&path)?.exports()?;
-        Command::new("xdg-open")
+        #[cfg(target_os = "windows")]
+        let (opener, folder) = ("explorer.exe", dunce::simplified(&folder));
+        #[cfg(target_os = "macos")]
+        let opener = "open";
+        #[cfg(not(any(target_os = "windows", target_os = "macos")))]
+        let opener = "xdg-open";
+        Command::new(opener)
             .arg(folder)
             .spawn()
             .context("opening exports")?;

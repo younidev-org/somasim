@@ -3,44 +3,40 @@
        alt="SomaSim Studio Banner"
        width="100%">
 </p>
-SomaSim turns three YAML files into a CPU BioDynaMo simulation. The CLI and SomaSim Studio share the model validator, compiler, and runtime. Studio edits model parameters and plays back 3D cell snapshots derived from the engine's ParaView exports.
+SomaSim Studio is an agent-based biological simulator for cells and populations. Its Rust engine models growth, division, movement, cell interactions, and oxygen-dependent arrest and survival. The CLI and Studio run the same YAML models and produce viewer snapshots, CSV counts, and VTK datasets.
 
-## Run the tumor spheroid
+## Run a simulation
 
-On an x86-64 Linux host, install Rust 1.90 or newer and rootless Podman, then build the pinned Ubuntu 20.04 engine image.
+Install Rust and run these commands from the repository root.
 
 ```sh
-podman build -t localhost/somasim-biodynamo:v1.04 backends/biodynamo
-cargo build --locked -p somasim-cli
-target/debug/somasim validate models/tumor-spheroid
+cargo build --locked --release -p somasim-cli
 mkdir -p runs
-target/debug/somasim run models/tumor-spheroid runs/normal --condition normal
-target/debug/somasim run models/tumor-spheroid runs/reduced --condition reduced
+target/release/somasim run models/cell-division runs/division
+target/release/somasim run models/tumor-spheroid runs/tumor-normal --condition normal
+target/release/somasim run models/tumor-spheroid runs/tumor-reduced --condition reduced
 ```
 
-Each run needs a new output directory. Git ignores the `runs/` directory, where run logs can contain local paths. Use `somasim inspect runs/normal --logs` to inspect the record and recent log. Use `somasim stop runs/normal` in a second terminal to cancel an active run, or press Ctrl+C in the foreground CLI. See `somasim --help` for generation, build, and start commands.
+Each run needs a fresh output directory. If you omit the condition, SomaSim uses the first one in `experiment.yaml`. Run `somasim validate MODEL_DIR` to check a model, `somasim inspect RUN_DIR --logs` for its status and log, or `somasim stop RUN_DIR` from another terminal to cancel. The Git-ignored `runs/` directory can contain logs with local paths.
 
 ## Launch Studio
 
-Install Node.js 22, pnpm 12.7.0, and the [Tauri Linux prerequisites](https://v2.tauri.app/start/prerequisites/#linux). Studio uses the same Podman image as the CLI.
+Install Node.js, pnpm, and the [Tauri platform prerequisites](https://v2.tauri.app/start/prerequisites/).
 
 ```sh
-cd apps/desktop
-pnpm install --frozen-lockfile
-pnpm tauri dev
+pnpm --dir apps/desktop install --frozen-lockfile
+pnpm --dir apps/desktop tauri dev
 ```
 
-Studio opens the **Cell division** example with the native Rust backend. This example runs without Podman or BioDynaMo. Click **Run model** to simulate 120 minutes starting from one cell. When the run finishes, press **Play**, step through frames, or drag the timeline. Drag the 3D view to orbit, scroll to zoom, and use **Fit cells** to center the current colony.
+Choose **Cell division**, **Oxygen-limited spheroid**, or **Tumor spheroid**. Select a condition when available, then choose **Run model** and **Play**. Drag to orbit, scroll to zoom, and use **Fit cells** to center the colony. Use **Model editor** to copy, edit, or open YAML models. Use **Run files** to reopen a saved run or open its exports.
 
-Use the example picker to load **Tumor spheroid**, which uses the BioDynaMo image. Expand **Model editor** to save a copy, edit YAML, or open another model directory. Click **Validate** after editing. Expand **Run files** to reopen a saved run or access the native exports.
-
-Build a Debian package on Ubuntu 24.04 using `pnpm tauri build --bundles deb` from `apps/desktop`. The package uses the separately built rootless Podman image.
+For ParaView, open `vtk/cells.pvd` and, on active-oxygen runs, `vtk/oxygen.pvd`. ParaView is an optional analysis tool. See [verification and packaging](docs/verification.md) for tests and build commands.
 
 ## Documentation
 
-- [Model authoring and spheroid assumptions](docs/model.md)
-- [Source files and runtime contracts](docs/source.md)
-- [Native Rust cell division and VTK exports](docs/v2/r1.md)
-- [Reference toolchain, verification, and troubleshooting](docs/verification.md)
+- [Model authoring and biological rules](docs/model.md)
+- [Source files and run format](docs/source.md)
+- [R1 cell-division measurements](docs/v2/r1.md)
+- [R2 oxygen measurements](docs/v2/r2.md)
 
-The spheroid is an illustrative computational experiment. Its parameters have no clinical calibration.
+The examples are illustrative biological models with uncalibrated parameters.

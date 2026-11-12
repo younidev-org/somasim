@@ -8,9 +8,9 @@ license.workspace = true
 anyhow.workspace = true
 somasim-model.workspace = true
 somasim-validator.workspace = true
-somasim-compiler.workspace = true
 serde_json.workspace = true
 serde.workspace = true
 tempfile.workspace = true
-libc = "0.2"
 somasim-core = { path = "../core" }
+vtkio = { version = "0.6.3", default-features = false, features = ["xml"] }
+base64 = "0.13"

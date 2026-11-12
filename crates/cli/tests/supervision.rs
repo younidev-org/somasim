@@ -1,9 +1,9 @@
-//! Exercises the CLI, persistent run state, and OS cancellation with a small child process.
+//! Exercises cancellation through the CLI and the persistent run record.
 
+use serde_json::Value;
 use std::{
     fs,
-    os::unix::fs::PermissionsExt,
-    path::{Path, PathBuf},
+    path::Path,
     process::{Command, Stdio},
     thread,
     time::{Duration, Instant},
@@ -13,89 +13,61 @@ fn cli() -> Command {
     Command::new(env!("CARGO_BIN_EXE_somasim"))
 }
 
-fn model() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../models/tumor-spheroid")
-}
-
-fn fake_engine(path: &Path, source: &str) {
-    let binary = path.join("biodynamo");
-    fs::write(&binary, source).unwrap();
-    fs::set_permissions(binary, fs::Permissions::from_mode(0o755)).unwrap();
-}
-
-fn status(run: &Path) -> String {
-    let record = fs::read_to_string(run.join("run.json")).unwrap();
-    serde_json::from_str::<serde_json::Value>(&record).unwrap()["status"]
-        .as_str()
-        .unwrap()
-        .into()
+fn record(run: &Path) -> Option<Value> {
+    serde_json::from_slice(&fs::read(run.join("run.json")).ok()?).ok()
 }
 
 #[test]
-fn failed_engine_leaves_inspectable_logs() {
-    let temporary = tempfile::tempdir().unwrap();
-    let run = temporary.path().join("run");
-    fake_engine(
-        temporary.path(),
-        "#!/bin/sh\necho engine-failure >&2\nexit 7\n",
-    );
-    let exit = cli()
-        .arg("build")
-        .arg(model())
+fn stop_cancels_a_running_simulation() {
+    let tmp = tempfile::tempdir().unwrap();
+    let run = tmp.path().join("run");
+    let model = tmp.path().join("model");
+    fs::create_dir(&model).unwrap();
+    let input = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../models/cell-division");
+    fs::copy(
+        input.join("environment.yaml"),
+        model.join("environment.yaml"),
+    )
+    .unwrap();
+    let cells = fs::read_to_string(input.join("cells.yaml")).unwrap();
+    fs::write(
+        model.join("cells.yaml"),
+        cells
+            .replace("growth_um3_per_min: 16", "growth_um3_per_min: 0")
+            .replace("    divide_at_um: 10\n", ""),
+    )
+    .unwrap();
+    let experiment = fs::read_to_string(input.join("experiment.yaml")).unwrap();
+    fs::write(
+        model.join("experiment.yaml"),
+        experiment
+            .replace("steps: 120", "steps: 100000000")
+            .replace("snapshot_interval: 2", "snapshot_interval: 100000000"),
+    )
+    .unwrap();
+    let mut child = cli()
+        .arg("run")
+        .arg(model)
         .arg(&run)
-        .arg("--native")
-        .env("PATH", temporary.path())
-        .output()
-        .unwrap();
-    assert!(!exit.status.success());
-    assert_eq!(status(&run), "failed");
-    let inspection = cli()
-        .args(["inspect", "--logs"])
-        .arg(&run)
-        .output()
-        .unwrap();
-    assert!(inspection.status.success());
-    assert!(String::from_utf8_lossy(&inspection.stderr).contains("engine-failure"));
-}
-
-#[test]
-fn stop_cancels_an_active_build() {
-    let temporary = tempfile::tempdir().unwrap();
-    let run = temporary.path().join("run");
-    fake_engine(
-        temporary.path(),
-        r#"#!/bin/sh
-/bin/sh -c 'trap "" TERM; echo "$$" > child.pid; exec /bin/sleep 20' &
-wait
-"#,
-    );
-    let mut process = cli()
-        .arg("build")
-        .arg(model())
-        .arg(&run)
-        .arg("--native")
-        .env("PATH", temporary.path())
         .stderr(Stdio::null())
         .spawn()
         .unwrap();
     let start = Instant::now();
-    let pid_file = run.join("project/child.pid");
-    while !pid_file.exists() && start.elapsed() < Duration::from_secs(3) {
-        thread::sleep(Duration::from_millis(20));
+    while !record(&run).is_some_and(|record| record["status"] == "running")
+        && start.elapsed() < Duration::from_secs(5)
+    {
+        thread::sleep(Duration::from_millis(10));
     }
-    let pid = fs::read_to_string(pid_file).unwrap();
-    let pid = pid.trim();
-    let stopped = cli().arg("stop").arg(&run).output().unwrap();
-    assert!(stopped.status.success());
-    assert!(!process.wait().unwrap().success());
-    assert!(start.elapsed() < Duration::from_secs(6));
-    assert_eq!(status(&run), "cancelled");
-    let state = fs::read_to_string(format!("/proc/{pid}/stat")).unwrap_or_default();
-    let child_alive = state
-        .rsplit_once(") ")
-        .is_some_and(|(_, tail)| !tail.starts_with('Z'));
-    if child_alive {
-        let _ = Command::new("/bin/kill").args(["-KILL", pid]).status();
+    let stop = cli().arg("stop").arg(&run).output().unwrap();
+    if !stop.status.success() {
+        let _ = child.kill();
     }
-    assert!(!child_alive, "cancelled run left an active descendant");
+    let status = child.wait().unwrap();
+    assert!(
+        stop.status.success(),
+        "{}",
+        String::from_utf8_lossy(&stop.stderr)
+    );
+    assert!(!status.success());
+    assert_eq!(record(&run).unwrap()["status"], "cancelled");
 }

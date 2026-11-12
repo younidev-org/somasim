@@ -1,10 +1,10 @@
-//! Validation of model invariants and the pinned BioDynaMo adapter's capabilities.
+//! Validation of model invariants and the biological simulator's capabilities.
 
 use anyhow::{Result, ensure};
 use somasim_model::Model;
 use std::{collections::HashSet, ops::Deref};
 
-/// A model that the adapter can generate. The validated fields are read-only.
+/// A model the simulator can execute. The validated fields are read-only.
 #[derive(Debug)]
 pub struct ValidatedModel(Model);
 
@@ -27,7 +27,7 @@ const CAPABILITIES: &[&str] = &[
     "local_interactions",
 ];
 
-/// Reject unsupported capabilities and invalid values before generating C++.
+/// Reject unsupported capabilities and invalid values before running a simulation.
 pub fn validate(model: Model) -> Result<ValidatedModel> {
     let Model {
         environment,
@@ -83,11 +83,11 @@ pub fn validate(model: Model) -> Result<ValidatedModel> {
     );
     ensure!(
         experiment.seed > 0,
-        "experiment.yaml.seed: zero requests a nondeterministic seed in ROOT"
+        "experiment.yaml.seed: expected a positive seed"
     );
     ensure!(
-        (1..=256).contains(&experiment.threads),
-        "experiment.yaml.threads: expected 1 to 256"
+        experiment.threads == 1,
+        "experiment.yaml.threads: the simulator currently supports one thread"
     );
     ensure!(
         experiment.steps > 0
@@ -236,7 +236,7 @@ fn number(value: f64, min: f64, max: f64, path: &str) -> Result<()> {
     Ok(())
 }
 
-// Restrict IDs before they reach generated literals, filenames, and CSV headers.
+// Restrict IDs before they reach filenames and CSV headers.
 fn identifier(value: &str, path: &str) -> Result<()> {
     ensure!(
         !value.is_empty()

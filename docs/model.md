@@ -6,7 +6,7 @@ Copy the [tumor spheroid](../models/tumor-spheroid) directory and edit its three
 
 `bounds_um: [min, max]` applies to all three axes of the closed simulation cube. Coordinates and diameters use micrometers. `field` defines one oxygen-like substrate. `resolution` is the grid sample count along each axis. The field uses µm²/min for diffusivity and 1/min for first-order decay.
 
-The pinned BioDynaMo solver holds edge voxels at the condition's boundary concentration. Interior cells consume a fixed concentration increment from the nearest grid sample according to BioDynaMo's voxel lookup. Concentrations clamp at zero. The validator checks the explicit Euler stability condition using the voxel spacing, diffusivity, decay, and time step.
+The Rust solver holds all six faces at the condition's boundary concentration. It samples the nearest grid node for each cell and deducts uptake from interior nodes, with a floor of zero. The validator checks the explicit Euler stability condition using the node spacing, diffusivity, decay, and time step.
 
 ## Cells
 
@@ -17,7 +17,7 @@ The pinned BioDynaMo solver holds edge voxels at the condition's boundary concen
 | `diameter_um` | Initial cell diameter |
 | `movement_um` | Maximum isotropic displacement per step |
 | `growth_um3_per_min` | Rate of volume gain |
-| `divide_at_um` | Diameter at which BioDynaMo divides the cell |
+| `divide_at_um` | Diameter at which the cell divides into two equal-volume daughters |
 | `oxygen.consume_um_per_min` | Micromolar decrease per minute per cell in its interior voxel |
 | `oxygen.arrest_below_um` | Micromolar threshold for pausing movement, growth, and division |
 | `oxygen.die_below_um` | Optional lower threshold for death |
@@ -25,11 +25,13 @@ The pinned BioDynaMo solver holds edge voxels at the condition's boundary concen
 | `interaction.radius_um` | Neighbor search radius |
 | `interaction.kill_probability` | Probability per neighboring source cell and per step |
 
-Suffix `_um` denotes micrometers on geometry keys and micromolar on concentration keys. BioDynaMo applies mechanical displacement to both active and arrested cells. Arrested cells still consume oxygen. The death threshold takes precedence over arrest. Daughter cells inherit their parent's type and population. If growth reaches a division threshold, the engine divides the cell during that step.
+Suffix `_um` denotes micrometers on geometry keys and micromolar on concentration keys. The contact solver displaces both active and arrested cells to reduce overlap. Arrested cells still consume oxygen. The death threshold takes precedence over arrest. Daughter cells inherit their parent's type and population. If growth reaches a division threshold, the engine divides the cell during that step.
+
+The Rust engine evaluates local interactions from the start-of-step positions. A source cell can remove a neighbor of its configured target type within the interaction radius. Removals are simultaneous. Remaining cells sample oxygen before any uptake, then apply arrest or death. Arrested cells and cells dying from oxygen shortage contribute uptake for the current step. Growing cells can move and divide. Contacts resolve next using a spatial grid rebuilt at the start of each of up to 12 sweeps. Crowded colonies can retain overlap. The field diffuses after uptake. Daughter cells first run their biological rules on the next step.
 
 ## Experiment
 
-Set the random seed, thread count, time step in minutes, number of steps, and snapshot interval in steps. Outputs always include the seeded state at step zero and the final step. Each condition specifies interior and boundary concentration in micromolar. All conditions use the same starting populations and execution settings.
+Set a positive random seed, `threads: 1`, the time step in minutes, the number of steps, and the snapshot interval in steps. Outputs always include the seeded state at step zero and the final step. Each condition specifies interior and boundary concentration in micromolar. All conditions use the same starting populations and execution settings. The engine allows up to 65,536 live cells. Validation rejects larger starting populations, and a run fails before any division that would exceed the limit.
 
 Declare `mechanics` and `diffusion` for every V1 model. Add `movement`, `growth`, `division`, `oxygen_response`, `local_interactions`, and `death` when the model uses those rules. An interaction that removes a cell requires both `local_interactions` and `death`.
 
@@ -40,4 +42,4 @@ The example seeds 1,000 tumor cells within 48 µm of the center and 100 immune c
 
 ## Cell division example
 
-[Cell division](../models/cell-division) starts with one 8 µm cell in the center of the world. It grows by 16 µm³ per minute and divides at a diameter of 10 µm. Daughter cells continue the same cycle. The example uses seed 42 and records every two minutes through minute 120. BioDynaMo handles division and mechanical separation. The uniform oxygen field satisfies the V1 schema and has no effect on the cells.
+[Cell division](../models/cell-division) starts with one 8 µm cell in the center of the world. It grows by 16 µm³ per minute and divides at a diameter of 10 µm. Daughter cells continue the same cycle. The example uses seed 42 and records every two minutes through minute 120. The Rust engine handles division and mechanical separation. The uniform oxygen field satisfies the V1 schema and has no effect on the cells.

@@ -89,24 +89,52 @@ def finish():
     wait(outcome, 210)
 
 
+def check_rust_run(condition):
+    path = Path(text(".path"))
+    record = json.loads((path / "run.json").read_text())
+    assert record["engine"] == "rust"
+    assert record["condition"] == condition
+    assert (path / "vtk/cells.pvd").is_file()
+    return str(path)
+
+
+def conditions():
+    return run("return [...document.querySelectorAll('.condition select option')].map(option => option.value)")
+
+
 try:
     wait(lambda: run("return document.querySelector('textarea')?.value.includes('bounds_um')"))
     assert run("return document.querySelector('#example').value") == "cell-division"
-    assert run("return document.querySelector('select option[value=rust]').parentElement.value") == "rust"
+    assert run("return !document.querySelector('[aria-label=Backend]')"), "Studio still offers backend selection"
     wait(lambda: enabled("Run model"))
     select("#example", "tumor-spheroid")
-    wait(lambda: enabled("Run model") and run("return document.querySelectorAll('.condition select').length === 2"))
+    wait(lambda: enabled("Run model") and conditions() == ["normal", "reduced"])
+    if full:
+        assert click("Run model")
+        finish()
+        wait(lambda: "".join(filter(str.isdecimal, text(".counts strong"))) == "1100")
+        check_rust_run("normal")
+    select("#example", "oxygen-spheroid")
+    wait(lambda: enabled("Run model") and conditions() == ["normal", "reduced"])
+    if full:
+        select(".condition select", "reduced")
+        assert click("Run model")
+        finish()
+        wait(lambda: text(".counts strong") == "12 total")
+        assert click("Next frame")
+        wait(lambda: text(".counts tbody tr td:last-child") == "12")
+        assert "Oxygen range" in text(".counts")
+        oxygen_path = check_rust_run("reduced")
     select("#example", "cell-division")
-    wait(lambda: enabled("Run model") and run("return document.querySelectorAll('.condition select').length === 1"))
+    wait(lambda: enabled("Run model") and not conditions())
     run("document.querySelector('.editor').open = true")
     fill("#model-path", str(work / "copied-model"))
     wait(lambda: click("Save as new copy"))
     wait(lambda: "copy saved" in text(".notice"))
     assert (work / "copied-model/cells.yaml").exists()
     assert click("Open")
-    wait(lambda: enabled("Open"))
-    select('[aria-label="Backend"]', "rust")
-    wait(lambda: enabled("Run model"))
+    wait(lambda: enabled("Open") and run("return document.querySelector('#example').value === ''"))
+    assert not enabled("Run model")
     assert click("cells.yaml")
     initial = run("return document.querySelector('textarea').value")
     assert "count: 1" in initial
@@ -128,14 +156,13 @@ try:
         wait(lambda: enabled("Replay"), 35)
         assert text(".timeline output") == "120 / 120 min"
         run("document.querySelector('.run-details').open = true")
-        path = text(".path")
-        record = json.loads((Path(path) / "run.json").read_text())
-        assert record["engine"] == "rust"
-        assert (Path(path) / "vtk/cells.pvd").is_file()
+        path = check_rust_run("standard")
+        fill("#run-path", oxygen_path)
+        wait(lambda: click("Open run"))
+        wait(lambda: text(".path") == oxygen_path and text(".counts strong") == "12 total")
         fill("#run-path", path)
         wait(lambda: click("Open run"))
-        wait(lambda: enabled("Open run"))
-        wait(lambda: bool(text(".counts strong")))
+        wait(lambda: text(".path") == path and text(".counts strong") == "2 total")
         assert run("return document.querySelector('.canvas-host canvas') !== null")
         assert click("cells.yaml")
         cells = run("return document.querySelector('textarea').value")

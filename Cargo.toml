@@ -16,5 +16,4 @@ yaml_serde = "0.10"
 tempfile = "3"
 somasim-model = { path = "crates/model" }
 somasim-validator = { path = "crates/validator" }
-somasim-compiler = { path = "crates/compiler" }
 somasim-runtime = { path = "crates/runtime" }

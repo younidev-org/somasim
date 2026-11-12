@@ -58,7 +58,7 @@ pub struct Environment {
     pub field: Field,
 }
 
-/// A single chemical field on a cubic grid.
+/// An environmental oxygen field on a cubic grid.
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Field {
