@@ -1,8 +1,4 @@
-# R1 Rust cell division
-
-This page records the R1 milestone measurements. Current engine behavior and usage are documented in [the model guide](../model.md) and [the README](../../README.md).
-
-This page describes the R1 engine. See [R2 oxygen](r2.md) for active fields and oxygen-dependent growth.
+# Cell division and spherical contact
 
 Run the existing 120-minute model from the repository root.
 
@@ -11,11 +7,9 @@ mkdir -p runs
 cargo run --locked -p somasim-cli -- run models/cell-division runs/division-rust
 ```
 
-In Studio, choose **Cell division**, then **Run model** and **Play**. Under **Run files**, **Open VTK exports** opens the export directory. Open `cells.pvd` in ParaView to load the time series. The CLI now runs Rust directly. The comparison below records the former backend for historical context.
+In Studio, choose **Cell division**, then **Run model** and **Play**. Under **Run files**, **Open VTK exports** opens the export directory. Open `cells.pvd` in ParaView to load the time series. The comparison below is a reference measurement from an earlier implementation.
 
-## Supported model and numerical contract
-
-The Rust engine resolves spherical populations and supports volume growth, threshold division, and mechanical contact on one thread. The YAML schema still carries a field. For Rust R1 it must be uniform, with zero diffusion and decay. Movement, oxygen response, and local interactions were outside this milestone. All-pairs contact limits this slice to 1,024 live cells. Exceeding the limit fails the run with a diagnostic.
+## Numerical contract
 
 The engine records the seeded state at step zero. Each subsequent fixed step adds growth rate times elapsed minutes to cell volume. Growth is capped at the division threshold when present or at the maximum sphere diameter allowed by the world. At division, the retained parent and new daughter each take half the pre-division volume. Their centers move along a seeded random axis so the spheres initially touch before wall and contact corrections. Daughters first grow on the next step. Cell IDs begin at one, and daughters receive new IDs.
 
@@ -23,7 +17,7 @@ Cells are confined to the world with a radius-wide margin. The contact solver mo
 
 ## BioDynaMo comparison
 
-The reference is BioDynaMo commit `1101305846c22f28cbfa5e8f538e76b7a9100f66`. Its `Cell::Divide` uses a near-equal randomized volume ratio. Rust R1 uses equal halves with independently implemented daughter placement. BioDynaMo computes forces and integrates displacement. Rust R1 resolves geometric penetration directly and has no adhesion force. Its own fixed-step order governs births and snapshots. Growth and sample timing follow the existing YAML conventions. Cross-engine equality is outside this slice.
+The reference is BioDynaMo commit `1101305846c22f28cbfa5e8f538e76b7a9100f66`. Its `Cell::Divide` uses a near-equal randomized volume ratio. SomaSim uses equal halves with independently implemented daughter placement. BioDynaMo computes forces and integrates displacement. The measured Rust solver resolves geometric penetration directly and has no adhesion force. Its own fixed-step order governs births and snapshots. Growth and sample timing follow the existing YAML conventions. These algorithms yield different contact trajectories.
 
 Upstream source references: [cell lifecycle](https://github.com/BioDynaMo/biodynamo/blob/1101305846c22f28cbfa5e8f538e76b7a9100f66/src/core/agent/cell.h), [interaction forces](https://github.com/BioDynaMo/biodynamo/blob/1101305846c22f28cbfa5e8f538e76b7a9100f66/src/core/interaction_force.cc), [scheduler](https://github.com/BioDynaMo/biodynamo/blob/1101305846c22f28cbfa5e8f538e76b7a9100f66/src/core/scheduler.cc), [export adapter](https://github.com/BioDynaMo/biodynamo/blob/1101305846c22f28cbfa5e8f538e76b7a9100f66/src/core/visualization/paraview/adaptor.cc).
 
@@ -38,7 +32,7 @@ Two Rust runs with the same input produced identical viewer and VTK files. The C
 ## Run files
 
 - `inputs/` and `run.json` record the input YAML, selected condition, engine version, seed, time step, thread count, and output paths.
-- `results/` contains the viewer index, per-frame JSON, and `counts.csv`. Rust frames have stable cell IDs. V1 frames can omit them.
+- `results/` contains the viewer index, per-frame JSON, and `counts.csv`. Rust frames have stable cell IDs. Archived frames can omit them.
 - `vtk/cells.pvd` indexes the full-resolution VTK PolyData files by simulated time in minutes. Points use micrometers. Point arrays carry `cell_id`, `diameter_um`, the zero-based `population` index from `run.json`, and the `arrested` flag. The inert field is summarized in the result index.
 - `run.log` records progress. `somasim stop RUN_DIR` requests cancellation at the next step boundary.
 

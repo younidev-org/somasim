@@ -12,7 +12,7 @@ use std::{
 /// A renderable cell in micrometers with a population index and arrest flag.
 #[derive(Debug, Deserialize, Serialize)]
 pub struct Cell {
-    /// Stable across frames. Archived V1 frames can omit this field.
+    /// Stable across frames. Archived frames can omit this field.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub id: Option<u64>,
     pub position_um: [f64; 3],

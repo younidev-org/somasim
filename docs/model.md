@@ -33,7 +33,7 @@ The Rust engine evaluates local interactions from the start-of-step positions. A
 
 Set a positive random seed, `threads: 1`, the time step in minutes, the number of steps, and the snapshot interval in steps. Outputs always include the seeded state at step zero and the final step. Each condition specifies interior and boundary concentration in micromolar. All conditions use the same starting populations and execution settings. The engine allows up to 65,536 live cells. Validation rejects larger starting populations, and a run fails before any division that would exceed the limit.
 
-Declare `mechanics` and `diffusion` for every V1 model. Add `movement`, `growth`, `division`, `oxygen_response`, `local_interactions`, and `death` when the model uses those rules. An interaction that removes a cell requires both `local_interactions` and `death`.
+Declare `mechanics` and `diffusion` for every YAML model. Add `movement`, `growth`, `division`, `oxygen_response`, `local_interactions`, and `death` when the model uses those rules. An interaction that removes a cell requires both `local_interactions` and `death`.
 
 ## Reference assumptions
 
@@ -42,4 +42,4 @@ The example seeds 1,000 tumor cells within 48 µm of the center and 100 immune c
 
 ## Cell division example
 
-[Cell division](../models/cell-division) starts with one 8 µm cell in the center of the world. It grows by 16 µm³ per minute and divides at a diameter of 10 µm. Daughter cells continue the same cycle. The example uses seed 42 and records every two minutes through minute 120. The Rust engine handles division and mechanical separation. The uniform oxygen field satisfies the V1 schema and has no effect on the cells.
+[Cell division](../models/cell-division) starts with one 8 µm cell in the center of the world. It grows by 16 µm³ per minute and divides at a diameter of 10 µm. Daughter cells continue the same cycle. The example uses seed 42 and records every two minutes through minute 120. The Rust engine handles division and mechanical separation. The uniform oxygen field satisfies the YAML schema and has no effect on the cells.

@@ -25,7 +25,7 @@ fn preparation_preserves_inputs_and_never_reuses_a_run_directory() {
 }
 
 #[test]
-fn opens_archived_v1_results_without_an_engine_installation() {
+fn opens_archived_results_without_an_engine_installation() {
     let tmp = tempfile::tempdir().unwrap();
     let path = tmp.path();
     let model = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../models/cell-division");

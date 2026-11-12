@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "title": "SomaSim V1 cells.yaml",
+  "title": "SomaSim cells.yaml",
   "type": "object",
   "additionalProperties": false,
   "required": ["schema_version", "types", "populations"],

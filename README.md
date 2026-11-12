@@ -5,6 +5,8 @@
 </p>
 SomaSim Studio is an agent-based biological simulator for cells and populations. Its Rust engine models growth, division, movement, cell interactions, and oxygen-dependent arrest and survival. The CLI and Studio run the same YAML models and produce viewer snapshots, CSV counts, and VTK datasets.
 
+The planned Studio workflow combines a Monaco-based `.soma` editor, user-authored tissue microenvironments, the Rust biological engine, vtk.js playback, and VTK export. See the [MVP checklist](docs/MVP_CHECKLIST.md).
+
 ## Run a simulation
 
 Install Rust and run these commands from the repository root.
@@ -36,7 +38,9 @@ For ParaView, open `vtk/cells.pvd` and, on active-oxygen runs, `vtk/oxygen.pvd`.
 
 - [Model authoring and biological rules](docs/model.md)
 - [Source files and run format](docs/source.md)
-- [R1 cell-division measurements](docs/v2/r1.md)
-- [R2 oxygen measurements](docs/v2/r2.md)
+- [MVP checklist · v0.1.0 to v1.0.0](docs/MVP_CHECKLIST.md)
+- [Repository layout](docs/architecture.md)
+- [Cell division and contact measurements](docs/engine/cell-division.md)
+- [Oxygen-limited growth measurements](docs/engine/oxygen.md)
 
 The examples are illustrative biological models with uncalibrated parameters.

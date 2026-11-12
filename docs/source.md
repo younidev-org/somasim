@@ -33,4 +33,4 @@ The supervisor atomically records transitions from prepared to running and then 
 
 ## Archived results
 
-Completed older runs remain readable in Studio and through `somasim inspect`. Archived V1 frames can omit cell IDs and may point to the old VTK export layout. New runs use the Rust engine and `somasim run`; generation, build, start, and backend-selection commands were retired.
+Completed older runs remain readable in Studio and through `somasim inspect`. Archived frames can omit cell IDs and may point to the old VTK export layout. New runs use the Rust engine and `somasim run`; generation, build, start, and backend-selection commands were retired.

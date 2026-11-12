@@ -1,4 +1,4 @@
-# The uniform field satisfies the V1 schema and does not affect this model.
+# The uniform field satisfies the YAML schema and does not affect this model.
 schema_version: 1
 bounds_um: [-80, 80]
 field:

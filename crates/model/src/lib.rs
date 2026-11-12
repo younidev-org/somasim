@@ -1,4 +1,4 @@
-//! SomaSim V1 YAML documents and their typed, engine-independent representation.
+//! SomaSim YAML documents and their typed, engine-independent representation.
 
 use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
@@ -13,7 +13,7 @@ pub struct Sources {
 }
 
 impl Sources {
-    /// Read the three V1 documents from one model directory.
+    /// Read the three YAML documents from one model directory.
     pub fn read(dir: &Path) -> Result<Self> {
         let read = |name| {
             let path = dir.join(name);

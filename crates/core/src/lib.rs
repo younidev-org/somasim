@@ -12,7 +12,7 @@ use std::f64::consts::PI;
 
 /// Bound the number of live agents before creating any new cells.
 pub const MAX_CELLS: usize = 65_536;
-pub const VERSION: &str = concat!("somasim-rust-", env!("CARGO_PKG_VERSION"), "-r2.1");
+pub const VERSION: &str = concat!("somasim-core-", env!("CARGO_PKG_VERSION"));
 
 /// Resolved seed geometry and volume rules for one population.
 pub struct Population {

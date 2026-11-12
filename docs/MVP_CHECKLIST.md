@@ -1,0 +1,100 @@
+# SomaSim MVP checklist · v0.1.0 to v1.0.0
+
+SomaSim is an agent-based biological simulator. The MVP is a NetLogo-style desktop workbench. A user writes a `.soma` project in Studio, defines cell populations and a tissue microenvironment, runs the Rust engine, inspects the results with vtk.js, and opens full-resolution VTK exports in ParaView. Environmental fields support biological processes such as oxygen-dependent growth and survival. The engine scope is a selective Rust reimplementation of BioDynaMo's CPU agent architecture and mechanisms for three-dimensional spherical cells.
+
+The full pipeline is **Monaco editor and project files → parser and diagnostics → typed model and validation → resolved experiment → Rust engine → run results → vtk.js playback and VTK export**. The CLI uses the same parser, validator, and runtime. The core consumes typed numerical inputs and emits state snapshots. File I/O, parsing, graphics, and exports stay outside it. Use YAML models as executable fixtures while the language is under construction. Activate scaffold files as their milestones begin. Keep GPU simulation, distributed execution, arbitrary user code, detailed molecular chemistry, and non-spherical contact outside the MVP.
+
+## Studio workflow and modeling scope
+
+1. Create a project and edit `.soma` in a bundled Monaco editor. Navigate project files, see source diagnostics, and save a reproducible model.
+2. Declare or import cell types and their behaviors. Seed user-defined tumor, bacterial, and other supported populations into named regions.
+3. Define the microenvironment in code. Set physical bounds, named geometric regions, environmental field values and sources, and boundary conditions. The same cell model can run against different user-defined environments. Lung and kidney tissue regions serve as authored examples, with geometry and parameters supplied explicitly.
+4. Choose an experiment and condition. Validate and run the project, monitor progress, and cancel when needed.
+5. Replay cells, region overlays, and field slices in vtk.js. Compare population counts and field measurements across conditions. Export full-resolution cell, field, and region data from the Rust runtime for ParaView.
+
+For the MVP, represent tissue microenvironments as bounded 3D domains with named box and sphere regions. Define how overlapping regions are resolved and where populations may seed. Document the boundaries and parameters of each illustrative tissue model. Model bacteria with spherical agents for the first release and document the geometric approximation.
+
+## v0.1.0 — Establish the working baseline
+
+- [x] Run the existing YAML fixtures from the CLI and replay them in Studio through the same Rust runtime.
+- [x] Record full-resolution cell data, active oxygen grids, CSV counts, and run metadata. Check the VTK files in ParaView.
+- [x] Create the source and project scaffolding. Record the ownership and activation rules in the [repository layout](architecture.md).
+- [ ] Freeze representative input fixtures, reference outputs, and repeatability tolerances before replacing numerical algorithms.
+- [ ] Record the commands and host configuration needed to reproduce benchmarks. Keep generated results and private paths out of Git.
+
+## v0.2.0 — Study BioDynaMo and specify the Rust subset
+
+- [ ] Pin the upstream source and license at commit `1101305846c22f28cbfa5e8f538e76b7a9100f66`. Keep any upstream checkout outside the runtime dependency graph. Review LICENSE and NOTICE before reusing source and retain attribution for any adapted code. [Pinned upstream tree](https://github.com/BioDynaMo/biodynamo/tree/1101305846c22f28cbfa5e8f538e76b7a9100f66) · [License](https://github.com/BioDynaMo/biodynamo/blob/1101305846c22f28cbfa5e8f538e76b7a9100f66/LICENSE) · [NOTICE](https://github.com/BioDynaMo/biodynamo/blob/1101305846c22f28cbfa5e8f538e76b7a9100f66/NOTICE)
+- [ ] For each subsystem below, trace entry points, state ownership, update order, equations, units, boundaries, and upstream unit tests. In [the port notes](research/biodynamo.md), record exact source locations, expected behavior, what to reimplement or defer, and a proposed Rust test and tolerance.
+- [ ] Use analytic checks first. For matched upstream comparisons, supply the same initial agents and field values, configure the same time step and rules, and record any deliberate differences. Compare stochastic distributions or seeded repeatability where the random streams differ.
+- [ ] Write the engine contract around general cell types, populations, fields, and behavior rules. Check that the same implementation can represent a founder cell, two unrelated interacting populations, and a population coupled to an environmental field.
+
+| Subsystem | Upstream study | Rust implementation and acceptance |
+| --- | --- | --- |
+| Agent identity and ownership | Study agent UIDs, handle lookup, resource-manager add/remove, and execution-context commits. [Agent storage](https://github.com/BioDynaMo/biodynamo/tree/1101305846c22f28cbfa5e8f538e76b7a9100f66/src/core/agent) · [Resource manager](https://github.com/BioDynaMo/biodynamo/blob/1101305846c22f28cbfa5e8f538e76b7a9100f66/src/core/resource_manager.cc) | Keep stable IDs independent of array slots. Test birth, deletion, stale lookup, population inheritance, and empty worlds. |
+| Scheduling and seeded randomness | Trace `Scheduler::Execute` through pre-, main-, and post-operations and execution-context teardown. Inspect seeding and random distribution helpers. [Scheduler](https://github.com/BioDynaMo/biodynamo/blob/1101305846c22f28cbfa5e8f538e76b7a9100f66/src/core/scheduler.cc) · [Execution contexts](https://github.com/BioDynaMo/biodynamo/tree/1101305846c22f28cbfa5e8f538e76b7a9100f66/src/core/execution_context) · [Random](https://github.com/BioDynaMo/biodynamo/blob/1101305846c22f28cbfa5e8f538e76b7a9100f66/src/core/util/random.h) | Define a fixed step schedule, visibility of births and deaths, and seeded ordering. Test snapshot timing and replay of an identical run. |
+| Spatial queries and mechanics | Inspect uniform-grid neighbor enumeration, `InteractionForce::Calculate`, spherical cell displacement, and the mechanics operation. [Uniform grid](https://github.com/BioDynaMo/biodynamo/blob/1101305846c22f28cbfa5e8f538e76b7a9100f66/src/core/environment/uniform_grid_environment.cc) · [Interaction force](https://github.com/BioDynaMo/biodynamo/blob/1101305846c22f28cbfa5e8f538e76b7a9100f66/src/core/interaction_force.cc) · [Mechanics operation](https://github.com/BioDynaMo/biodynamo/blob/1101305846c22f28cbfa5e8f538e76b7a9100f66/src/core/operation/mechanical_forces_op.h) | Reimplement the selected spherical force law and displacement integration. Test separation, any selected adhesion, symmetry, coincident centers, wall handling, mixed radii, and indexed queries against brute force. |
+| Cell behavior and division | Study behavior execution and inheritance, `Cell::Divide`, and division events. [Behaviors](https://github.com/BioDynaMo/biodynamo/tree/1101305846c22f28cbfa5e8f538e76b7a9100f66/src/core/behavior) · [Cell](https://github.com/BioDynaMo/biodynamo/blob/1101305846c22f28cbfa5e8f538e76b7a9100f66/src/core/agent/cell.h) | Implement composable movement, growth, division, arrest, death, and local interaction rules. Test volume conservation, daughter placement, thresholds, event conflicts, and rule inheritance. |
+| Environmental fields | Trace grid indexing, field initialization, Euler diffusion, decay, boundaries, and cell uptake or secretion hooks. [Grid](https://github.com/BioDynaMo/biodynamo/blob/1101305846c22f28cbfa5e8f538e76b7a9100f66/src/core/diffusion/diffusion_grid.cc) · [Euler solver](https://github.com/BioDynaMo/biodynamo/blob/1101305846c22f28cbfa5e8f538e76b7a9100f66/src/core/diffusion/euler_grid.cc) | Implement the supported grid and boundary rules in Rust. Test uniform preservation, 3D spread, positivity, stability, and cell-field exchange with explicit units. |
+| Observations and export | Trace sampling and metadata in the ParaView adaptor and grid and agent writers. [Visualization sources](https://github.com/BioDynaMo/biodynamo/tree/1101305846c22f28cbfa5e8f538e76b7a9100f66/src/core/visualization/paraview) | Take a typed snapshot at the documented step boundary. Check timestamps, IDs, units, coordinate order, and values across viewer, CSV, and VTK output. |
+
+## v0.3.0 — General Rust agent engine
+
+- [ ] Separate world state, agent storage, rule configuration, and step scheduling. Document the phase and mutation contract for each operation.
+- [ ] Support typed populations and stable IDs with staged additions and removals. Preserve deterministic outcomes for the supported single-threaded scheduler.
+- [ ] Specify domain and sphere boundary semantics. Implement named regions with membership queries and seeding constraints. Compare spatial queries against brute force with randomized and adversarial fixtures.
+- [ ] Port and validate the selected contact equations before replacing the current positional solver. Document retained differences and numerical limits.
+- [ ] Exercise empty, sparse, dense, and mixed-radius worlds independently of any biological example.
+
+## v0.4.0 — General biological mechanisms
+
+- [ ] Implement reusable lifecycle and interaction rules with explicit composition, priority, inheritance, and units.
+- [ ] Expose configurable spherical movement, division, and cell fate. Validate force, volume, threshold, and probability behavior in isolated tests.
+- [ ] Extract a reusable environmental field grid. Add oxygen uptake, diffusion, and decay as the first biological field model. Document uptake units and how they depend on discretization.
+- [ ] Test regional field initialization and sources. Verify that changing a user-authored region can change the field seen by the same population. Cover overlap precedence, units, and empty regions.
+- [ ] Add general acceptance fixtures for founder division, mixed-population interactions, tumor growth in an authored lung tissue region, and bacterial colony growth in an authored kidney tissue region. Use illustrative parameters and record their assumptions.
+- [ ] Measure scaling, time-step sensitivity, and peak memory for those fixtures. Publish limitations alongside the numerical contract.
+
+## v0.5.0 — Language and parser
+
+- [ ] Define the first `.soma` grammar for units, cell types, populations, environment, named regions, regional field initialization and sources, conditions, and experiments. Publish examples and diagnostic conventions.
+- [ ] Build a lexer, source spans, AST, parser, and actionable syntax diagnostics. Test valid, invalid, incomplete, and ambiguous input.
+- [ ] Lower parsed declarations into the shared model. Validate references, dimensions, physical ranges, numerical stability, and unsupported behavior before execution.
+- [ ] Show that an equivalent YAML fixture and `.soma` fixture resolve to equivalent engine inputs and produce equivalent runs.
+
+## v0.6.0 — Projects and biological library
+
+- [ ] Define `soma.toml` with an entry point and explicit project-format and library versions. Add a loader for relative source paths, package boundaries, and readable errors.
+- [ ] Resolve local imports and bundled library presets offline. Detect missing imports, cycles, duplicate definitions, and invalid paths.
+- [ ] Define a small library for spherical cells, tumor growth, bacterial division, and oxygen-dependent behaviors. Users may define their own types and environmental parameters. Document units, provenance, applicability, and overridable parameters for each preset.
+- [ ] Create working source projects for cell division, mixed-population interactions, oxygen-limited growth, tumor in a lung tissue region, and bacteria in a kidney tissue region. Test initialization, opening, and relocating a project directory.
+
+## v0.7.0 — End-to-end CLI and scientific output
+
+- [ ] Run project initialization, validation, execution, cancellation, and inspection through the shared runtime. Preserve useful diagnostics and partial run metadata on failure.
+- [ ] Capture input files, library and engine versions, seed, units, and resolved conditions in each run record.
+- [ ] Export cells, fields, and region metadata through the Rust VTK adapter. Round-trip datasets, counts, times, region labels, and geometry in ParaView and validate empty or all-dead snapshots. Verify that Studio and the export refer to the same run ID and simulation time.
+- [ ] Test `project → parse → validate → simulate → export → reopen` from a clean checkout without external simulation tools.
+
+## v0.8.0 — NetLogo-style Studio authoring and analysis
+
+- [ ] Package Monaco with the desktop app for offline use. Register `.soma` syntax highlighting and show diagnostics from the shared Rust parser at the correct source ranges. Create and open projects, browse files, and edit and save source. [Monaco Editor](https://github.com/microsoft/monaco-editor)
+- [ ] Deliver the first integrated Studio workflow with the founder-cell project. Open it, edit a rule, validate, run, scrub the vtk.js timeline, and export the same run for ParaView.
+- [ ] Extend the editor and viewer to preview named tissue regions. Let users edit region geometry, population placements, and environmental field settings in source. Use the same typed model for preview and execution.
+- [ ] Render cell glyphs by population and state, show field slices and region overlays, and manage time steps through the run index. Check full-resolution PolyData and ImageData compatibility with vtk.js, including encoding, cell IDs, units, and empty frames. [PolyData reader](https://kitware.github.io/vtk-js/api/IO_XML_XMLPolyDataReader.html) · [ImageData reader](https://kitware.github.io/vtk-js/api/IO_XML_XMLImageDataReader.html)
+- [ ] Inspect progress and failures, compare two conditions, reopen saved runs, and export the full run. Confirm vtk.js playback and the ParaView time series agree on time, fields, regions, and cell counts.
+- [ ] Smoke-test packaged Studio from editing and invalid input recovery through running, playback, and export. Exercise authored tumor and bacterial projects with distinct microenvironments.
+
+## v0.9.0 — Release candidate
+
+- [ ] Run the Nextest workspace suite, formatting, Clippy, pnpm builds, packaged Studio smoke tests, and ParaView readback.
+- [ ] Verify the language and run-file contracts, seeded behavior, fixture tolerances, and memory and performance on release builds.
+- [ ] Publish install instructions and packages for the platforms verified end to end. Check distribution contents for private paths, credentials, and generated data.
+- [ ] Review licenses, notices, documentation, and sample projects. Record known limits and the procedure for reporting issues.
+
+## v1.0.0 — MVP acceptance
+
+- [ ] A user can create a project, write or edit a biological model in `.soma`, validate it, and run an experiment through the CLI or Studio.
+- [ ] A user can author separate lung and kidney tissue microenvironments in Studio and run tumor and bacterial models in them through the same parser, validator, Rust core, run format, and exports. The founder and mixed-population fixtures use the same pipeline. Scientific tests cover mechanisms independently of the fixtures.
+- [ ] A user can reproduce a seeded run, inspect it with vtk.js in Studio, and open the matching VTK results in ParaView.
+- [ ] Tag and publish only after release artifacts, install docs, licenses, and acceptance evidence have been reviewed.

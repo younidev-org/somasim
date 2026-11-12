@@ -163,7 +163,7 @@ impl Run {
         read_json(&self.root.join("run.json"))
     }
 
-    /// The fixed export directory for a completed run, including archived V1 runs.
+    /// The fixed export directory for a completed run, including archived runs.
     pub fn exports(&self) -> Result<PathBuf> {
         let record = self.record()?;
         ensure!(

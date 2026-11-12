@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "title": "SomaSim V1 experiment.yaml",
+  "title": "SomaSim experiment.yaml",
   "type": "object",
   "additionalProperties": false,
   "required": ["schema_version", "seed", "threads", "time_step_min", "steps", "snapshot_interval", "capabilities", "conditions"],
