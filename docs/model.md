@@ -36,3 +36,8 @@ Declare `mechanics` and `diffusion` for every V1 model. Add `movement`, `growth`
 ## Reference assumptions
 
 The example seeds 1,000 tumor cells within 48 µm of the center and 100 immune cells within 68 µm. Both conditions use a 200 µm cube, an 18³ grid, seed 42, one thread, and thirty one-minute steps. The normal and reduced conditions begin at 40 µM and 8 µM respectively and hold the same concentrations at their boundaries. The tumor arrests below 15 µM and dies below 2 µM. Immune cells use a per-neighbor removal probability of 0.001 within 10 µm. All parameter values are editable in the example.
+
+
+## Cell division example
+
+[Cell division](../models/cell-division) starts with one 8 µm cell in the center of the world. It grows by 16 µm³ per minute and divides at a diameter of 10 µm. Daughter cells continue the same cycle. The example uses seed 42 and records every two minutes through minute 120. BioDynaMo handles division and mechanical separation. The uniform oxygen field satisfies the V1 schema and has no effect on the cells.

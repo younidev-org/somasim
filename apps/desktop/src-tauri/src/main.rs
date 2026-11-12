@@ -17,11 +17,6 @@ use std::{
 };
 use tauri::{AppHandle, Manager, State};
 
-const EXAMPLE_ENVIRONMENT: &str =
-    include_str!("../../../../models/tumor-spheroid/environment.yaml");
-const EXAMPLE_CELLS: &str = include_str!("../../../../models/tumor-spheroid/cells.yaml");
-const EXAMPLE_EXPERIMENT: &str = include_str!("../../../../models/tumor-spheroid/experiment.yaml");
-
 type Ipc<T> = std::result::Result<T, String>;
 
 fn ipc<T>(result: Result<T>) -> Ipc<T> {
@@ -29,12 +24,26 @@ fn ipc<T>(result: Result<T>) -> Ipc<T> {
 }
 
 #[tauri::command]
-fn example() -> Sources {
-    Sources {
-        environment: EXAMPLE_ENVIRONMENT.into(),
-        cells: EXAMPLE_CELLS.into(),
-        experiment: EXAMPLE_EXPERIMENT.into(),
-    }
+fn example(model: &str) -> Ipc<Sources> {
+    // Bundle the same editable files used by the CLI and regression tests.
+    let (environment, cells, experiment) = match model {
+        "cell-division" => (
+            include_str!("../../../../models/cell-division/environment.yaml"),
+            include_str!("../../../../models/cell-division/cells.yaml"),
+            include_str!("../../../../models/cell-division/experiment.yaml"),
+        ),
+        "tumor-spheroid" => (
+            include_str!("../../../../models/tumor-spheroid/environment.yaml"),
+            include_str!("../../../../models/tumor-spheroid/cells.yaml"),
+            include_str!("../../../../models/tumor-spheroid/experiment.yaml"),
+        ),
+        _ => return Err("Unknown bundled example".into()),
+    };
+    Ok(Sources {
+        environment: environment.into(),
+        cells: cells.into(),
+        experiment: experiment.into(),
+    })
 }
 
 #[tauri::command]

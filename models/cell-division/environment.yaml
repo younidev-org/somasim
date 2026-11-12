@@ -1,0 +1,8 @@
+# The uniform field satisfies the V1 schema and does not affect this model.
+schema_version: 1
+bounds_um: [-80, 80]
+field:
+  name: oxygen
+  resolution: 5
+  diffusion_um2_per_min: 0
+  decay_per_min: 0

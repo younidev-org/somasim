@@ -82,6 +82,9 @@ def finish():
 
 try:
     wait(lambda: run("return document.querySelector('textarea')?.value.includes('bounds_um')"))
+    assert run("return document.querySelector('#example').value") == "cell-division"
+    wait(lambda: enabled("Run model"))
+    run("document.querySelector('.editor').open = true")
     fill("#model-path", str(work / "copied-model"))
     wait(lambda: click("Save as new copy"))
     wait(lambda: "copy saved" in text(".notice"))
@@ -90,17 +93,20 @@ try:
     wait(lambda: enabled("Open"))
     assert click("cells.yaml")
     initial = run("return document.querySelector('textarea').value")
-    assert "count: 1000" in initial
-    fill("textarea", initial.replace("count: 1000", "count: 1001"))
+    assert "count: 1" in initial
+    fill("textarea", initial.replace("count: 1", "count: 2"))
     wait(lambda: click("Validate"))
     wait(lambda: "validated" in text(".notice"))
     if full:
         assert click("Run model")
         finish()
-        wait(lambda: int("".join(filter(str.isdecimal, text(".counts strong"))) or 0) == 1101)
+        wait(lambda: int("".join(filter(str.isdecimal, text(".counts strong"))) or 0) == 2)
         assert click("Play")
-        wait(lambda: text(".timeline output") != "0 min")
+        wait(lambda: not text(".timeline output").startswith("0 /"))
         assert click("Pause")
+        assert "120 min" in text(".timeline output")
+        assert click("Fit cells")
+        run("document.querySelector('.run-details').open = true")
         path = text(".path")
         fill("#run-path", path)
         wait(lambda: click("Open run"))

@@ -27,7 +27,9 @@ pnpm install --frozen-lockfile
 pnpm tauri dev
 ```
 
-Choose **Load example** to restore the bundled model, enter a new directory and **Save as new copy**, then open and edit the copy in the YAML editor. **Validate** populates the condition selector. **Run model** starts a new run, and the timeline appears when conversion finishes. Use **Open run** with a saved run path to inspect it again. The viewer supports drag to orbit and scroll to zoom.
+Studio opens the **Cell division** example. Click **Run model** to simulate 120 minutes starting from one cell. When the run finishes, press **Play**, step through frames, or drag the timeline. Drag the 3D view to orbit, scroll to zoom, and use **Fit cells** to center the current colony.
+
+Use the example picker to load **Tumor spheroid**. Expand **Model editor** to save a copy, edit YAML, or open another model directory. Click **Validate** after editing. Expand **Run files** to reopen a saved run or access the native exports.
 
 Build a Debian package on Ubuntu 24.04 using `pnpm tauri build --bundles deb` from `apps/desktop`. The package uses the separately built rootless Podman image.
 

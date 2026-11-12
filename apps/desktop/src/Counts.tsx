@@ -51,6 +51,7 @@ export function Counts({ data, selected }: { data: Results; selected: Snapshot }
         <h2>Cell counts</h2><strong>{selected.total.toLocaleString()} total</strong>
       </div>
       <canvas ref={canvas} aria-label="Total cell count over simulation time" />
+      <div className="chart-time"><span>0 min</span><span>{data.snapshots.at(-1)?.time_min.toLocaleString()} min</span></div>
       <table>
         <thead><tr><th scope="col">Population</th><th scope="col">Cells</th><th scope="col">Arrested</th></tr></thead>
         <tbody>{data.populations.map((name, index) => (

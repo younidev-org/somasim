@@ -38,6 +38,7 @@ jobs:
       - run: podman build -t localhost/somasim-biodynamo:v1.04 backends/biodynamo
       - run: backends/biodynamo/tests/official-demos.sh
       - run: cargo build --locked -p somasim-cli && tests/engine-smoke.sh target/debug/somasim
+      - run: tests/cell-division-smoke.sh target/debug/somasim
       - uses: actions/download-artifact@v4
         with:
           name: studio-deb

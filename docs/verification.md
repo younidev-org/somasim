@@ -11,6 +11,7 @@ cargo build --locked -p somasim-cli
 podman build -t localhost/somasim-biodynamo:v1.04 backends/biodynamo
 backends/biodynamo/tests/official-demos.sh
 tests/engine-smoke.sh target/debug/somasim
+tests/cell-division-smoke.sh target/debug/somasim
 tests/benchmark.sh target/debug/somasim
 ```
 
