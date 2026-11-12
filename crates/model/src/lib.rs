@@ -1,0 +1,145 @@
+//! SomaSim V1 YAML documents and their typed, engine-independent representation.
+
+use anyhow::{Context, Result};
+use serde::{Deserialize, Serialize, de::DeserializeOwned};
+use std::{fs, path::Path};
+
+/// The three source documents, kept verbatim for the run record and desktop editor.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Sources {
+    pub environment: String,
+    pub cells: String,
+    pub experiment: String,
+}
+
+impl Sources {
+    /// Read the three V1 documents from one model directory.
+    pub fn read(dir: &Path) -> Result<Self> {
+        let read = |name| {
+            let path = dir.join(name);
+            fs::read_to_string(&path).with_context(|| format!("reading {}", path.display()))
+        };
+        Ok(Self {
+            environment: read("environment.yaml")?,
+            cells: read("cells.yaml")?,
+            experiment: read("experiment.yaml")?,
+        })
+    }
+}
+
+/// Parsed model. Pass this through the validator before generating engine code.
+#[derive(Debug)]
+pub struct Model {
+    pub environment: Environment,
+    pub cells: Cells,
+    pub experiment: Experiment,
+}
+
+impl Model {
+    /// Parse all documents with filename and YAML location in errors.
+    pub fn parse(sources: &Sources) -> Result<Self> {
+        fn parse<T: DeserializeOwned>(name: &str, input: &str) -> Result<T> {
+            yaml_serde::from_str(input).with_context(|| format!("parsing {name}"))
+        }
+        Ok(Self {
+            environment: parse("environment.yaml", &sources.environment)?,
+            cells: parse("cells.yaml", &sources.cells)?,
+            experiment: parse("experiment.yaml", &sources.experiment)?,
+        })
+    }
+}
+
+/// A cube with the same lower and upper bound on all three axes.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Environment {
+    pub schema_version: u32,
+    pub bounds_um: [i32; 2],
+    pub field: Field,
+}
+
+/// A single chemical field on a cubic grid.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Field {
+    pub name: String,
+    pub resolution: u32,
+    pub diffusion_um2_per_min: f64,
+    pub decay_per_min: f64,
+}
+
+/// Reusable types and their starting populations.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Cells {
+    pub schema_version: u32,
+    pub types: Vec<CellType>,
+    pub populations: Vec<Population>,
+}
+
+/// Movement distance is per step. Growth is a volume rate.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CellType {
+    pub id: String,
+    pub diameter_um: f64,
+    #[serde(default)]
+    pub movement_um: f64,
+    #[serde(default)]
+    pub growth_um3_per_min: f64,
+    pub divide_at_um: Option<f64>,
+    pub oxygen: Option<OxygenResponse>,
+    pub interaction: Option<Interaction>,
+}
+
+/// Oxygen concentrations are in micromolar. Death takes precedence over arrest.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct OxygenResponse {
+    pub consume_um_per_min: f64,
+    pub arrest_below_um: f64,
+    pub die_below_um: Option<f64>,
+}
+
+/// Per-neighbor chance to remove a cell of the target type on each step.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Interaction {
+    pub target_type: String,
+    pub radius_um: f64,
+    pub kill_probability: f64,
+}
+
+/// A seeded, uniformly sampled sphere of cells.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Population {
+    pub id: String,
+    pub cell_type: String,
+    pub count: u32,
+    pub center_um: [f64; 3],
+    pub radius_um: f64,
+}
+
+/// Shared execution settings and named conditions.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Experiment {
+    pub schema_version: u32,
+    pub seed: u32,
+    pub threads: u32,
+    pub time_step_min: f64,
+    pub steps: u32,
+    pub snapshot_interval: u32,
+    pub capabilities: Vec<String>,
+    pub conditions: Vec<Condition>,
+}
+
+/// Starting interior concentration and constant edge concentration, in micromolar.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Condition {
+    pub id: String,
+    pub initial_oxygen_um: f64,
+    pub boundary_oxygen_um: f64,
+}

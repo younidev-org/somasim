@@ -1,0 +1,13 @@
+[package]
+name = "somasim-compiler"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+somasim-validator.workspace = true
+
+[dev-dependencies]
+somasim-model.workspace = true
+tempfile.workspace = true

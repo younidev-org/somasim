@@ -1,0 +1,69 @@
+//! Exercises model loading and validation through the API shared by both entry points.
+
+use somasim_model::{Model, Sources};
+use somasim_validator::validate;
+
+fn example() -> Sources {
+    Sources {
+        environment: include_str!("../../../models/tumor-spheroid/environment.yaml").into(),
+        cells: include_str!("../../../models/tumor-spheroid/cells.yaml").into(),
+        experiment: include_str!("../../../models/tumor-spheroid/experiment.yaml").into(),
+    }
+}
+
+#[test]
+fn accepts_the_two_spheroid_conditions() {
+    let model = validate(Model::parse(&example()).unwrap()).unwrap();
+    assert_eq!(model.cells.populations[0].count, 1000);
+    assert_eq!(model.experiment.conditions.len(), 2);
+}
+
+#[test]
+fn rejects_unknown_cell_references() {
+    let mut sources = example();
+    sources.cells = sources
+        .cells
+        .replace("cell_type: tumor", "cell_type: missing");
+    let error = validate(Model::parse(&sources).unwrap()).unwrap_err();
+    assert!(error.to_string().contains("populations[0].cell_type"));
+}
+
+#[test]
+fn rejects_unknown_behavior_fields() {
+    let mut sources = example();
+    sources.cells = sources.cells.replace("movement_um:", "chemotaxis:");
+    let error = Model::parse(&sources).unwrap_err();
+    let message = format!("{error:#}");
+    assert!(message.contains("cells.yaml") && message.contains("chemotaxis"));
+}
+
+#[test]
+fn rejects_unstable_diffusion() {
+    let mut sources = example();
+    sources.environment = sources
+        .environment
+        .replace("diffusion_um2_per_min: 20", "diffusion_um2_per_min: 10000");
+    let error = validate(Model::parse(&sources).unwrap()).unwrap_err();
+    assert!(error.to_string().contains("diffusion_um2_per_min"));
+}
+
+#[test]
+fn rejects_diffusion_at_the_engines_strict_stability_limit() {
+    let mut sources = example();
+    sources.environment = sources
+        .environment
+        .replace("[-100, 100]", "[-3, 3]")
+        .replace("resolution: 18", "resolution: 3")
+        .replace("diffusion_um2_per_min: 20", "diffusion_um2_per_min: 1.5")
+        .replace("decay_per_min: 0.005", "decay_per_min: 0");
+    sources.cells = sources
+        .cells
+        .replace("diameter_um: 8", "diameter_um: 4")
+        .replace("diameter_um: 7", "diameter_um: 4")
+        .replace("divide_at_um: 10", "divide_at_um: 5")
+        .replace("radius_um: 10", "radius_um: 2")
+        .replace("radius_um: 48", "radius_um: 2")
+        .replace("radius_um: 68", "radius_um: 2");
+    let error = validate(Model::parse(&sources).unwrap()).unwrap_err();
+    assert!(error.to_string().contains("diffusion_um2_per_min"));
+}

@@ -1,0 +1,3 @@
+# Vite uses esbuild's install script to check its platform binary.
+allowBuilds:
+  esbuild@0.25.12: true

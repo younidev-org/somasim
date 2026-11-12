@@ -1,0 +1,7 @@
+<!-- BioDynaMo uses these dictionaries to copy agents and export their data. -->
+<lcgdict>
+  <selection>
+    <class name="bdm::SomaCell"/>
+    <class name="bdm::SomaBehavior"/>
+  </selection>
+</lcgdict>

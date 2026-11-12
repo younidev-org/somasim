@@ -1,0 +1,26 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "SomaSim V1 environment.yaml",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "bounds_um", "field"],
+  "properties": {
+    "schema_version": { "const": 1 },
+    "bounds_um": {
+      "type": "array", "minItems": 2, "maxItems": 2,
+      "items": { "type": "integer", "minimum": -1000000, "maximum": 1000000 },
+      "description": "Lower and upper world coordinate on all three axes, in micrometers."
+    },
+    "field": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "resolution", "diffusion_um2_per_min", "decay_per_min"],
+      "properties": {
+        "name": { "type": "string", "pattern": "^[A-Za-z0-9_-]{1,64}$" },
+        "resolution": { "type": "integer", "minimum": 3, "maximum": 256 },
+        "diffusion_um2_per_min": { "type": "number", "minimum": 0 },
+        "decay_per_min": { "type": "number", "minimum": 0 }
+      }
+    }
+  }
+}
