@@ -1,5 +1,8 @@
-# SomaSim
-
+<p align="center">
+  <img src=".github/workflows/assets/soma-simulator-studio-banner.png"
+       alt="SomaSim Studio Banner"
+       width="100%">
+</p>
 SomaSim turns three YAML files into a CPU BioDynaMo simulation. The CLI and SomaSim Studio share the model validator, compiler, and runtime. Studio edits model parameters and plays back 3D cell snapshots derived from the engine's ParaView exports.
 
 ## Run the tumor spheroid
