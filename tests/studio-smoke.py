@@ -46,7 +46,8 @@ def run(js, *args):
 
 def click(label):
     return run("""
-    const button = [...document.querySelectorAll('button')].find(button => button.textContent === arguments[0]);
+    const button = [...document.querySelectorAll('button')]
+      .find(button => (button.getAttribute('aria-label') || button.textContent) === arguments[0]);
     if (!button || button.disabled) return false;
     button.click();
     return true;
@@ -55,7 +56,7 @@ def click(label):
 def enabled(label):
     return run("""
     return [...document.querySelectorAll('button')]
-      .some(button => button.textContent === arguments[0] && !button.disabled);
+      .some(button => (button.getAttribute('aria-label') || button.textContent) === arguments[0] && !button.disabled);
     """, label)
 
 
@@ -71,6 +72,14 @@ def text(selector):
     return run("return document.querySelector(arguments[0])?.textContent", selector) or ""
 
 
+def select(selector, value):
+    run("""
+    const input = document.querySelector(arguments[0]);
+    input.value = arguments[1];
+    input.dispatchEvent(new Event('change', { bubbles: true }));
+    """, selector, value)
+
+
 def finish():
     def outcome():
         status = text(".status").strip()
@@ -84,6 +93,10 @@ try:
     wait(lambda: run("return document.querySelector('textarea')?.value.includes('bounds_um')"))
     assert run("return document.querySelector('#example').value") == "cell-division"
     wait(lambda: enabled("Run model"))
+    select("#example", "tumor-spheroid")
+    wait(lambda: enabled("Run model") and run("return document.querySelector('.condition select')?.options.length === 2"))
+    select("#example", "cell-division")
+    wait(lambda: enabled("Run model") and not run("return !!document.querySelector('.condition select')"))
     run("document.querySelector('.editor').open = true")
     fill("#model-path", str(work / "copied-model"))
     wait(lambda: click("Save as new copy"))
@@ -106,6 +119,11 @@ try:
         assert click("Pause")
         assert "120 min" in text(".timeline output")
         assert click("Fit cells")
+        assert click("Next frame")
+        select('[aria-label="Playback speed"]', "2")
+        wait(lambda: click("Play") or click("Replay"))
+        wait(lambda: enabled("Replay"), 35)
+        assert text(".timeline output") == "120 / 120 min"
         run("document.querySelector('.run-details').open = true")
         path = text(".path")
         fill("#run-path", path)
