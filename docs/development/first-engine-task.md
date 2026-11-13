@@ -30,7 +30,7 @@ Start with the [BioDynaMo study notes](../research/biodynamo.md). For one step, 
 ## 3. Implement and verify one slice
 
 - [x] Cover survivor IDs and daughter activation after removal, step-zero and off-interval final snapshots, and repeatable exports with a fixed seed. Existing tests cover removal before uptake and capacity failure.
-- [x] Extract the ordered phases into [`scheduler.rs`](../../crates/core/src/scheduler.rs) and the cell representation into [`agent.rs`](../../crates/core/src/agent.rs). The colony retains its monotonic ID counter and existing public entry points. Add lookup machinery when a behavior or observation needs it.
+- [x] Extract the ordered phases into [`scheduler.rs`](../../crates/core/src/scheduler.rs) and the cell representation into [`state/agent.rs`](../../crates/core/src/state/agent.rs). The colony retains its monotonic ID counter and existing public entry points. Add lookup machinery when a behavior or observation needs it.
 - [x] Rerun the three baseline models. The viewer JSON, counts CSV, and VTK exports matched byte for byte on the same build platform.
 - [x] Run the workspace Nextest suite, Clippy, formatting check, and pnpm build. Record the verified slice in the [MVP checklist](../MVP_CHECKLIST.md).
 

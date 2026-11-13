@@ -6,9 +6,9 @@
 
 use super::{
     Cell, MAX_CELLS, ScalarField,
-    agent::{Agents, sample_ball, sample_direction, sphere_volume},
     behavior::{CellState, Rules, killed_cells, observe_fates},
-    mechanics::{confine, relax_contacts},
+    environment::mechanics::{confine, relax_contacts},
+    state::agent::{Agents, sample_ball, sample_direction, sphere_volume},
 };
 use anyhow::{Result, ensure};
 use nalgebra::Vector3;
@@ -37,6 +37,7 @@ pub(super) fn step(
     let killed = killed_cells(&agents.cells, rules, &mut trial_rng);
     let states = observe_fates(&agents.cells, rules, fields, &killed);
     check_capacity(&agents.cells, rules, &states)?;
+    // Both fallible checks precede this commit. A rejected step needs no state rollback.
     *rng = trial_rng;
     apply_cell_states(&mut agents.cells, rules, states, fields);
     move_grow_and_divide(agents, rules, bounds_um, rng);
@@ -50,7 +51,7 @@ pub(super) fn step(
     Ok(())
 }
 
-/// Read the planned fates and growth rules before reserving any daughter IDs.
+/// Use post-fate survivor counts so deaths free capacity for same-step births.
 fn check_capacity(cells: &[Cell], rules: &[Rules], states: &[CellState]) -> Result<()> {
     let existing = cells.len();
     if existing > MAX_CELLS / 2 {
@@ -85,7 +86,8 @@ fn check_capacity(cells: &[Cell], rules: &[Rules], states: &[CellState]) -> Resu
     Ok(())
 }
 
-/// Exchange at start-of-step centers and remove deaths while preserving survivor order.
+/// Consume one fate per original slot. Stable compaction preserves the order
+/// of cell exchange and the random draws in subsequent phases.
 fn apply_cell_states(
     cells: &mut Vec<Cell>,
     rules: &[Rules],
@@ -115,7 +117,6 @@ fn apply_cell_states(
     }
 }
 
-/// Mutate active survivors and append daughters after traversal so they first act next step.
 fn move_grow_and_divide(
     agents: &mut Agents,
     rules: &[Rules],
@@ -143,6 +144,7 @@ fn move_grow_and_divide(
         {
             let direction = sample_direction(rng);
             cell.volume_um3 *= 0.5;
+            // Equal offsets by the new radius make the equal-volume daughters tangent before walls.
             let offset = (direction * cell.diameter_um()) / 2.0;
             let center = Vector3::from(cell.position_um);
             let position_um = (center + offset).into();

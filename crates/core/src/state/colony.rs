@@ -1,11 +1,12 @@
-//! Seeds agent storage and supplies the fixed run inputs to the shared scheduler.
+//! Holds the inputs shared by all steps. The scheduler borrows the rules so
+//! individual cells need only carry a population index.
 
-use super::{
+use crate::{
     Cell, MAX_CELLS, Population, ScalarField,
-    agent::{Agents, sample_ball, sphere_volume},
     behavior::Rules,
-    mechanics::confine,
+    environment::mechanics::confine,
     scheduler,
+    state::agent::{Agents, sample_ball, sphere_volume},
 };
 use anyhow::{Result, ensure};
 use rand::{SeedableRng, rngs::SmallRng};
@@ -24,8 +25,8 @@ pub struct Colony {
 impl Colony {
     /// Seed a colony from resolved, validated model parameters.
     ///
-    /// Population and cell traversal order defines which agents receive each
-    /// seeded random draw.
+    /// Keep declaration order for rule lookup and seeded traversal, including
+    /// populations whose initial count is zero.
     pub fn new(bounds_um: [f64; 2], seed: u32, populations: &[Population]) -> Result<Self> {
         let mut colony = Self {
             agents: Agents::new(),
@@ -40,6 +41,7 @@ impl Colony {
             );
             colony.rules.push(Rules::from_population(population));
             for _ in 0..population.count {
+                // Consume the same draw sequence for a point seed and a seed ball.
                 let offset = sample_ball(&mut colony.rng);
                 let mut cell = Cell {
                     id: colony.agents.next_id,
@@ -62,7 +64,7 @@ impl Colony {
         &self.agents.cells
     }
 
-    /// Run the shared scheduler against this colony and the caller's fields.
+    /// Run the same transition as [crate::World], with caller-owned field slots.
     pub fn step(&mut self, fields: &mut [Option<ScalarField>]) -> Result<()> {
         scheduler::step(
             &mut self.agents,
@@ -75,5 +77,5 @@ impl Colony {
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/colony.rs"]
+#[path = "../../tests/unit/colony.rs"]
 mod tests;

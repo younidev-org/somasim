@@ -1,23 +1,23 @@
 //! Spherical contact and wall confinement for the current positional solver.
 //!
-//! This baseline corrects sphere overlap after movement and division. It has
-//! no force integration or adhesion. The scheduler owns when contact runs so
-//! the numerical solver can be ported independently of the lifecycle.
+//! The scheduler owns when contact runs so the BioDynaMo force law can replace
+//! positional relaxation independently of biological rules and lifecycle timing.
 
-use super::{
+use crate::{
     Cell,
-    agent::{displacement, sample_direction},
-    spatial::SpatialGrid,
+    environment::spatial::SpatialGrid,
+    state::agent::{displacement, sample_direction},
 };
 use nalgebra::Vector3;
 use rand::rngs::SmallRng;
 
-/// Update centers after lifecycle commits, using the RNG only for degenerate directions.
-pub(super) fn relax_contacts(cells: &mut [Cell], bounds_um: [f64; 2], rng: &mut SmallRng) {
+/// Only centers change here, so radii remain valid for every sweep.
+pub(crate) fn relax_contacts(cells: &mut [Cell], bounds_um: [f64; 2], rng: &mut SmallRng) {
     let radii: Vec<_> = cells.iter().map(|cell| cell.diameter_um() / 2.0).collect();
     if radii.len() < 2 {
         return;
     }
+    // The largest diameter bounds the sum of any two radii.
     let max_diameter = 2.0 * radii.iter().copied().fold(0.0, f64::max);
     // shortcut: bounded relaxation can leave overlap in crowded domains, revisit if packing accuracy is required.
     for _ in 0..12 {
@@ -38,6 +38,7 @@ pub(super) fn relax_contacts(cells: &mut [Cell], bounds_um: [f64; 2], rng: &mut 
                 }
                 let distance = distance_squared.sqrt();
                 let overlap = contact_distance - distance;
+                // Scale the stopping tolerance to the smaller cell so small pairs still separate.
                 let tolerance = (0.01 * radius_a.min(radius_b)).min(0.01);
                 if overlap <= tolerance {
                     continue;
@@ -49,6 +50,7 @@ pub(super) fn relax_contacts(cells: &mut [Cell], bounds_um: [f64; 2], rng: &mut 
                     // Coincident centers have no geometric direction.
                     sample_direction(rng)
                 };
+                // Equal and opposite corrections preserve the pair midpoint before wall clamping.
                 let correction = (direction * overlap) / 2.0;
                 a.position_um = (Vector3::from(a.position_um) - correction).into();
                 b.position_um = (Vector3::from(b.position_um) + correction).into();
@@ -62,7 +64,7 @@ pub(super) fn relax_contacts(cells: &mut [Cell], bounds_um: [f64; 2], rng: &mut 
     }
 }
 
-pub(super) fn confine(cell: &mut Cell, bounds: [f64; 2]) {
+pub(crate) fn confine(cell: &mut Cell, bounds: [f64; 2]) {
     let radius = cell.diameter_um() / 2.0;
     confine_center(&mut cell.position_um, radius, bounds);
 }

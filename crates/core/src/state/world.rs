@@ -1,9 +1,10 @@
 //! Owns the colony, scalar fields, and the index of their last completed transition.
 
-use super::{Cell, Colony, Population, ScalarField};
+use crate::{Cell, Colony, Population, ScalarField};
 use anyhow::{Context, Result};
 
-/// A seeded simulation. Read cells and fields together at a completed step boundary.
+/// Owns both sides of the cell–field exchange so the runtime reads matching
+/// cells, concentrations, and time from a single completed transition.
 pub struct World {
     colony: Colony,
     fields: Vec<Option<ScalarField>>,
@@ -41,6 +42,7 @@ impl World {
 
     /// Advance one transition. A rejected step leaves the last completed state available.
     pub fn step(&mut self) -> Result<()> {
+        // Reject index overflow before the scheduler can commit any effects.
         let next = self
             .step_index
             .checked_add(1)

@@ -1,18 +1,22 @@
-//! Uniform buckets for finding nearby cells before applying exact distance tests.
+//! Uniform buckets limit the candidate search to occupied nearby space.
+//! The caller chooses the maximum search range as the bucket width and
+//! applies the exact distance test for its rule.
 
 use std::collections::HashMap;
 
 /// Index of cell centers at the start of a contact sweep or interaction pass.
-pub(super) struct SpatialGrid {
+pub(crate) struct SpatialGrid {
     buckets: Vec<Vec<usize>>,
     neighbors: Vec<Vec<usize>>,
     cell_buckets: Vec<usize>,
 }
 
 impl SpatialGrid {
-    pub(super) fn new(positions: impl Iterator<Item = [f64; 3]>, width: f64) -> Self {
+    pub(crate) fn new(positions: impl Iterator<Item = [f64; 3]>, width: f64) -> Self {
         let mut buckets: Vec<Vec<usize>> = Vec::new();
         let mut keys = Vec::new();
+        // Hash lookup maps coordinates to buckets. The vectors control traversal
+        // because hash iteration order would change which cells receive random draws.
         let mut by_key = HashMap::new();
         let cell_buckets = positions
             .enumerate()
@@ -52,9 +56,8 @@ impl SpatialGrid {
         }
     }
 
-    /// Return candidates in bucket-offset and insertion order so seeded
-    /// interaction draws do not depend on hash-map iteration order.
-    pub(super) fn candidates(&self, index: usize) -> impl Iterator<Item = usize> + '_ {
+    /// Candidates come from the starting positions and may include the query cell.
+    pub(crate) fn candidates(&self, index: usize) -> impl Iterator<Item = usize> + '_ {
         self.neighbors[self.cell_buckets[index]]
             .iter()
             .flat_map(|&bucket| self.buckets[bucket].iter().copied())

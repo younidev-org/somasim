@@ -1,6 +1,6 @@
 # Rust world transition contract
 
-[World](../../crates/core/src/world.rs) owns one seeded colony, its scalar fields, and the completed-step index. The colony stores the ordered live cells, the next agent ID, and the seeded RNG. [Behavior configuration](../../crates/core/src/behavior.rs) defines resolved population rules. The [scheduler](../../crates/core/src/scheduler.rs) applies them. The runtime reads cells, fields, and time from one completed world state. See the [mathematical model](../architecture.md#mathematical-agent-model) for the state notation.
+[World](../../crates/core/src/state/world.rs) owns one seeded colony, its scalar fields, and the completed-step index. The colony stores the ordered live cells, the next agent ID, and the seeded RNG. [Behavior configuration](../../crates/core/src/behavior.rs) defines resolved population rules. The [scheduler](../../crates/core/src/scheduler.rs) applies them. The runtime reads cells, fields, and time from one completed world state. See the [mathematical model](../architecture.md#mathematical-agent-model) for the state notation.
 
 ## Phase and mutation contract
 
@@ -44,15 +44,17 @@ Each world has one `SmallRng` initialized from the experiment seed. Seeding and 
 
 ## Source and test layout
 
+`state/` owns data that persists across steps. `environment/` contains the spatial index and numerical operations on the shared domain. `behavior.rs` and `scheduler.rs` stay at the crate root because rules read both groups and the scheduler coordinates their updates. `lib.rs` re-exports the public types, so callers can keep using the same imports.
+
 | Source | Responsibility |
 | --- | --- |
-| [Agent storage](../../crates/core/src/agent.rs) | Keep the ordered live cells and next ID together. Storage slots can shift when agents die. |
-| [Colony](../../crates/core/src/colony.rs) | Seed the agents and supply storage, RNG, bounds, and fixed rules to the scheduler. The public colony API and world use the same scheduler. |
-| [World](../../crates/core/src/world.rs) | Own the colony and field grids and publish the completed index. |
+| [Agent storage](../../crates/core/src/state/agent.rs) | Keep the ordered live cells and next ID together. Storage slots can shift when agents die. |
+| [Colony](../../crates/core/src/state/colony.rs) | Seed the agents and supply storage, RNG, bounds, and fixed rules to the scheduler. The public colony API and world use the same scheduler. |
+| [World](../../crates/core/src/state/world.rs) | Own the colony and field grids and publish the completed index. |
 | [Rules](../../crates/core/src/behavior.rs) | Compile per-population rules and evaluate interactions and field responses through read-only cell and field slices. |
 | [Scheduler](../../crates/core/src/scheduler.rs) | Order observation, validation, and mutation. Accept shared rules and mutable agent storage, fields, and RNG as explicit inputs. |
-| [Spatial index](../../crates/core/src/spatial.rs) and [mechanics](../../crates/core/src/mechanics.rs) | Separate candidate enumeration from overlap and wall handling so each can be checked independently. |
-| [Field](../../crates/core/src/field.rs) | Own scalar storage, point lookup, sources, diffusion, and fixed boundary values. |
+| [Spatial index](../../crates/core/src/environment/spatial.rs) and [mechanics](../../crates/core/src/environment/mechanics.rs) | Separate candidate enumeration from overlap and wall handling so each can be checked independently. |
+| [Field](../../crates/core/src/environment/field.rs) | Own scalar storage, point lookup, sources, diffusion, and fixed boundary values. |
 
 Field buffers use `ndarray::Array3<f64>` in contiguous `(z, y, x)` order. The stencil refers directly to each axis, and export still reads a flat slice with x varying fastest. Agent geometry uses `nalgebra::Vector3<f64>` for distances, movement, division, and contact corrections. Public cell coordinates remain `[x, y, z]` arrays. The kernels preserve the order of random draws and neighbor sums because small changes can affect threshold decisions or seeded replay.
 
@@ -73,3 +75,20 @@ Field buffers use `ndarray::Array3<f64>` in contiguous `(z, y, x)` order. The st
 When adding a mechanism, document its observations and units at its source, the reason it runs in its phase, and when its effects become visible. Put private numerical checks in `crates/core/tests/unit/` and checks of the public world transition directly under `crates/core/tests/`.
 
 BioDynaMo’s force law and grid-box sampling are separate numerical changes. Use the [porting guide](../research/biodynamo.md) for their reference equations and comparison procedure.
+
+## Engine tooling
+
+Proptest runs through Nextest. The generated layouts vary bucket width, center positions, and cell radii. The test compares exact overlaps found through the index against a brute-force scan. The fixed cases still cover strict-radius interactions and known boundary layouts.
+
+```sh
+cargo nextest run --locked -p somasim-core -E 'test(spatial_candidates)'
+```
+
+Criterion measures a step from a fresh seeded colony or a fresh concentration grid. The contact cases include neighbor-index construction and overlap correction. The diffusion cases use an empty colony and measure the six-neighbor field update. Both exclude setup and file export. These benchmarks track kernel runtime. Full biological fixtures still supply scaling, peak memory, and time-step sensitivity evidence.
+
+```sh
+cargo bench --locked -p somasim-core --bench engine
+cargo bench --locked -p somasim-core --bench engine -- --test
+```
+
+The second command checks that each benchmark case runs. Criterion writes measurement artifacts under `target/criterion/` during full runs. Proptest and Criterion are development dependencies. See the [MVP checklist](../MVP_CHECKLIST.md) for when to introduce Miette in the CLI, Rayon for parallel runs, and Polars for results analysis.

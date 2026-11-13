@@ -17,7 +17,7 @@ pub struct Cell {
     pub position_um: [f64; 3],
     pub population: usize,
     pub arrested: bool,
-    pub(super) volume_um3: f64,
+    pub(crate) volume_um3: f64,
 }
 
 impl Cell {
@@ -26,18 +26,19 @@ impl Cell {
     }
 }
 
-pub(super) fn sphere_volume(diameter: f64) -> f64 {
+pub(crate) fn sphere_volume(diameter: f64) -> f64 {
     (PI / 6.0) * diameter.powi(3)
 }
 
-/// Storage order determines traversal. Removal can shift slots without changing cell IDs.
-pub(super) struct Agents {
-    pub(super) cells: Vec<Cell>,
-    pub(super) next_id: u64,
+/// Keep cells contiguous for ordered sweeps. An index is valid only until the
+/// next removal or insertion, so exported observations use monotonic IDs.
+pub(crate) struct Agents {
+    pub(crate) cells: Vec<Cell>,
+    pub(crate) next_id: u64,
 }
 
 impl Agents {
-    pub(super) fn new() -> Self {
+    pub(crate) fn new() -> Self {
         Self {
             cells: Vec::new(),
             next_id: 1,
@@ -45,13 +46,15 @@ impl Agents {
     }
 }
 
-/// Work with fixed-size vectors internally while keeping public cell coordinates in x, y, z order.
-pub(super) fn displacement(from: &Cell, to: &Cell) -> Vector3<f64> {
+/// Point from the first center toward the second so contact can subtract the
+/// correction from the first cell and add it to the second.
+pub(crate) fn displacement(from: &Cell, to: &Cell) -> Vector3<f64> {
     Vector3::from(to.position_um) - Vector3::from(from.position_um)
 }
 
-/// Rejection sampling preserves the cube draw order used by seeded simulations.
-pub(super) fn sample_ball(rng: &mut SmallRng) -> Vector3<f64> {
+/// Reject cube points outside the unit ball to sample movement without favoring
+/// any axis. Draw coordinates in x, y, z order for seeded replay.
+pub(crate) fn sample_ball(rng: &mut SmallRng) -> Vector3<f64> {
     loop {
         let vector = Vector3::new(
             rng.random_range(-1.0..1.0),
@@ -65,7 +68,7 @@ pub(super) fn sample_ball(rng: &mut SmallRng) -> Vector3<f64> {
 }
 
 /// Normalize away from zero so division and coincident contacts have a unit axis.
-pub(super) fn sample_direction(rng: &mut SmallRng) -> Vector3<f64> {
+pub(crate) fn sample_direction(rng: &mut SmallRng) -> Vector3<f64> {
     loop {
         let vector = sample_ball(rng);
         let length = vector.norm();

@@ -50,6 +50,7 @@ Use the [frozen engine baseline](development/baseline.md) to verify behavior-pre
 - [ ] Support typed populations and stable IDs with staged additions and removals. Preserve deterministic outcomes for the supported single-threaded scheduler.
 - [ ] Specify domain and sphere boundary semantics. Implement named regions with membership queries and seeding constraints. Compare spatial queries against brute force with randomized and adversarial fixtures.
   - [x] Support named box and sphere regions and validate seed placement within them. [Microenvironment regions](model.md#microenvironment-regions)
+  - [x] Use Proptest to compare mixed-radius contact candidates against brute force, including coincident centers and bucket boundaries. [Engine tooling](development/world-transition.md#engine-tooling)
 - [ ] Port and validate the selected contact equations before replacing the current positional solver. Document retained differences and numerical limits.
 - [ ] Exercise empty, sparse, dense, and mixed-radius worlds independently of any biological example.
 
@@ -64,11 +65,14 @@ Use the [frozen engine baseline](development/baseline.md) to verify behavior-pre
 - [x] Verify amount-based cellular uptake and secretion across two grid resolutions, including uptake limited by available concentration. [Named fields](model.md#named-fields)
 - [ ] Add general acceptance fixtures for founder division, mixed-population interactions, tumor growth in an authored lung tissue region, and bacterial colony growth in an authored kidney tissue region. Use illustrative parameters and record their assumptions.
 - [ ] Measure scaling, time-step sensitivity, and peak memory for those fixtures. Publish limitations alongside the numerical contract.
+  - [x] Add Criterion benchmarks for contact steps across cell counts and diffusion steps across grid resolutions. [Engine tooling](development/world-transition.md#engine-tooling)
+  - [ ] Evaluate Rayon for independent runs when adding seed sweeps. Benchmark within-run parallel diffusion separately and require equivalent results across thread counts before enabling it.
 
 ## v0.5.0 — Language and parser
 
 - [ ] Define the first `.soma` grammar for units, cell types, populations, environment, named regions, regional field initialization and sources, conditions, and experiments. Publish examples and diagnostic conventions.
 - [ ] Build a lexer, source spans, AST, parser, and actionable syntax diagnostics. Test valid, invalid, incomplete, and ambiguous input.
+  - [ ] Use Miette to render the shared source-span diagnostics in the CLI. Keep the structured diagnostics available to Studio for Monaco markers.
 - [ ] Lower parsed declarations into the shared model. Validate references, dimensions, physical ranges, numerical stability, and unsupported behavior before execution.
 - [ ] Show that an equivalent YAML fixture and `.soma` fixture resolve to equivalent engine inputs and produce equivalent runs.
 
@@ -93,6 +97,7 @@ Use the [frozen engine baseline](development/baseline.md) to verify behavior-pre
 - [ ] Extend the editor and viewer to preview named tissue regions. Let users edit region geometry, population placements, and environmental field settings in source. Use the same typed model for preview and execution.
 - [ ] Render cell glyphs by population and state, show field slices and region overlays, and manage time steps through the run index. Check full-resolution PolyData and ImageData compatibility with vtk.js, including encoding, cell IDs, units, and empty frames. [PolyData reader](https://kitware.github.io/vtk-js/api/IO_XML_XMLPolyDataReader.html) · [ImageData reader](https://kitware.github.io/vtk-js/api/IO_XML_XMLImageDataReader.html)
 - [ ] Inspect progress and failures, compare two conditions, reopen saved runs, and export the full run. Confirm vtk.js playback and the ParaView time series agree on time, fields, regions, and cell counts.
+  - [ ] Use Polars in results analysis when comparing many saved runs. Group by condition, seed, population, and time and test the summaries against known run outputs.
 - [ ] Smoke-test packaged Studio from editing and invalid input recovery through running, playback, and export. Exercise authored tumor and bacterial projects with distinct microenvironments.
 
 ## v0.9.0 — Release candidate

@@ -1,12 +1,13 @@
 //! Configured cell rules and field-dependent outcomes.
 //!
-//! Each population shares one set of resolved rules. Field and population indices
-//! bind those rules to the model declarations before simulation starts.
+//! Resolve configuration once so the step loop can use indices and share
+//! parameters across parents and daughters. Evaluation stages decisions
+//! against the starting state for the scheduler to commit in order.
 
 use super::{
     Cell, ScalarField,
-    agent::{displacement, sphere_volume},
-    spatial::SpatialGrid,
+    environment::spatial::SpatialGrid,
+    state::agent::{displacement, sphere_volume},
 };
 use rand::{RngExt, rngs::SmallRng};
 
@@ -86,6 +87,7 @@ impl Rules {
         Self {
             movement_um: population.movement_um,
             per_step: population.growth_um3_per_step,
+            // Compare against the same volume used for growth and daughter allocation.
             division_volume: population.divide_at_um.map(sphere_volume),
             field_rules: population.field_rules.clone(),
             interaction: population
@@ -117,6 +119,7 @@ pub(super) fn killed_cells(cells: &[Cell], rules: &[Rules], rng: &mut SmallRng) 
         let radius_squared = rule.radius_um * rule.radius_um;
         for j in grid.candidates(i) {
             let target = &cells[j];
+            // Skip marked targets so a successful attack ends draws for that target.
             if j != i
                 && !killed[j]
                 && rule.target_populations.contains(&target.population)

@@ -1,8 +1,10 @@
 use super::*;
 use crate::{
-    FieldRule, InteractionRule, behavior::killed_cells, mechanics::relax_contacts,
-    spatial::SpatialGrid,
+    FieldRule, InteractionRule,
+    behavior::killed_cells,
+    environment::{mechanics::relax_contacts, spatial::SpatialGrid},
 };
+use proptest::prelude::*;
 use rand::RngExt;
 
 fn population(count: u32) -> Population {
@@ -148,6 +150,38 @@ fn spatial_candidates_cover_brute_force_neighbors() {
             let mut neighbors: Vec<_> = grid.candidates(i).filter(|&j| in_range(j)).collect();
             neighbors.sort_unstable();
             assert_eq!(neighbors, expected);
+        }
+    }
+}
+
+proptest! {
+    #[test]
+    fn spatial_candidates_cover_mixed_radius_contacts(
+        width in prop_oneof![Just(0.05), Just(1.0), Just(45.0), 0.05_f64..45.0],
+        layout in prop::collection::vec(
+            (prop::array::uniform3(-32_i16..=32), 1_u8..=16),
+            0..48,
+        ),
+    ) {
+        // Quantized centers exercise exact bucket faces and coincident cells.
+        // The radii sum never exceeds the bucket width, as in the contact solver.
+        let cells: Vec<_> = layout.into_iter()
+            .map(|(center, radius)| {
+                (center.map(|axis| f64::from(axis) * width / 8.0), f64::from(radius) * width / 32.0)
+            })
+            .collect();
+        let grid = SpatialGrid::new(cells.iter().map(|&(center, _)| center), width);
+        for (i, &(center, radius)) in cells.iter().enumerate() {
+            let overlaps = |j: usize| {
+                let (other, other_radius) = cells[j];
+                i != j
+                    && norm(std::array::from_fn(|axis| center[axis] - other[axis]))
+                        < radius + other_radius
+            };
+            let expected: Vec<_> = (0..cells.len()).filter(|&j| overlaps(j)).collect();
+            let mut actual: Vec<_> = grid.candidates(i).filter(|&j| overlaps(j)).collect();
+            actual.sort_unstable();
+            prop_assert_eq!(actual, expected, "cell {}", i);
         }
     }
 }

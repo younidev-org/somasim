@@ -18,6 +18,7 @@ pub struct ScalarField {
     // Row-major (z, y, x) keeps x contiguous for the flat VTK export.
     values: Array3<f64>,
     next: Array3<f64>,
+    // Allocate another cubic buffer only for fields with a regional source.
     sources: Option<Array3<f64>>,
 }
 
@@ -117,6 +118,7 @@ impl ScalarField {
     }
 
     // Sensing and exchange share the lookup so a cell reads the node it can change.
+    // Clamp at the faces to preserve the prescribed boundary value for edge samples.
     fn node(&self, position_um: [f64; 3]) -> [usize; 3] {
         let n = self.resolution;
         let axes = position_um.map(|position| {
@@ -128,12 +130,13 @@ impl ScalarField {
         [z, y, x]
     }
 
-    pub(super) fn sample(&self, position_um: [f64; 3]) -> f64 {
+    pub(crate) fn sample(&self, position_um: [f64; 3]) -> f64 {
         self.values[self.node(position_um)]
     }
 
-    /// Apply one exchange during lifecycle commit, after all cells have sampled the field.
-    pub(super) fn exchange(&mut self, position_um: [f64; 3], consume: f64, secrete: f64) {
+    /// Limit uptake to what remains after earlier exchanges. Keep face nodes
+    /// fixed because they represent the external supply.
+    pub(crate) fn exchange(&mut self, position_um: [f64; 3], consume: f64, secrete: f64) {
         let index = self.node(position_um);
         if index
             .into_iter()
@@ -144,7 +147,7 @@ impl ScalarField {
     }
 
     /// Advance the post-exchange grid for the next step's observations.
-    pub(super) fn advance(&mut self) {
+    pub(crate) fn advance(&mut self) {
         // Supply enters before diffusion so it can spread during this step.
         if let Some(sources) = &self.sources {
             Zip::from(&mut self.values)
@@ -180,5 +183,5 @@ impl ScalarField {
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/field.rs"]
+#[path = "../../tests/unit/field.rs"]
 mod tests;
