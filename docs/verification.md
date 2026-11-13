@@ -18,6 +18,8 @@ The [frozen engine baseline](development/baseline.md) describes the reference pl
 
 The Rust tests cover cell division and mechanics, oxygen diffusion and response, spatial candidates, run supervision, and archived viewer data. The benchmark runs the full tumor and immune example under both conditions and reports wall time, peak RSS, and endpoint counts on Linux. The timer includes simulation and export.
 
+Use release builds for all performance benchmarks. For the CLI, use `target/release/somasim` from the build above. For Studio, use a release package or launch it with `pnpm --dir apps/desktop tauri dev --release`. When comparing CLI and Studio timings, use the same host, engine revision, model inputs, condition, seed, and thread count. Repeat each run and compare median timings.
+
 A release run of the bundled 30-minute tumor and immune model produced these endpoints with seed 42.
 
 | Supply | Initial cells | Final cells | Arrested at minute 30 |
@@ -28,6 +30,19 @@ A release run of the bundled 30-minute tumor and immune model produced these end
 Run `pvpython tests/rust-vtk-smoke.py RUN_DIR` to check the cell and oxygen time series in ParaView. The smoke test compares physical times, cell IDs, and oxygen ranges against the viewer snapshots.
 
 ## Desktop package
+
+### Run the release executable locally
+
+From the repository root, build Studio with its frontend embedded and then launch it.
+
+```sh
+pnpm --dir apps/desktop tauri build --no-bundle
+./target/release/somasim-studio
+```
+
+`tauri dev --release` uses the optimized Rust profile and still loads the frontend from the Vite server at `127.0.0.1:1420`. Both commands can write to the same `target/release/somasim-studio` path. If opening the executable shows **Connection refused**, rebuild it with `tauri build --no-bundle` before opening it again.
+
+### Build an installer
 
 From the repository root, use Tauri's target for the host distribution.
 
