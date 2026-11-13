@@ -2,9 +2,11 @@
 //!
 //! Fixed face nodes represent the exterior supply. Interior nodes accept
 //! cell exchanges and regional sources, then advance together with an
-//! explicit diffusion and decay update.
+//! explicit diffusion and decay update. The buffers use three-dimensional
+//! ndarray indexing so each stencil offset identifies a physical axis.
 
 use anyhow::{Result, ensure};
+use ndarray::{Array3, Zip, s};
 
 /// A node-centered field with fixed concentrations on all six faces.
 pub struct ScalarField {
@@ -13,9 +15,10 @@ pub struct ScalarField {
     resolution: usize,
     diffusion_step: f64,
     decay_step: f64,
-    values: Vec<f64>,
-    next: Vec<f64>,
-    sources: Vec<f64>,
+    // Row-major (z, y, x) keeps x contiguous for the flat VTK export.
+    values: Array3<f64>,
+    next: Array3<f64>,
+    sources: Option<Array3<f64>>,
 }
 
 impl ScalarField {
@@ -44,13 +47,11 @@ impl ScalarField {
             (0.0..1.0 / 6.0).contains(&diffusion_step) && decay_step >= 0.0 && loss <= 1.0,
             "unstable explicit field diffusion/decay"
         );
-        let mut values = vec![boundary; resolution.pow(3)];
-        for z in 1..resolution - 1 {
-            for y in 1..resolution - 1 {
-                let start = resolution * (y + resolution * z);
-                values[start + 1..start + resolution - 1].fill(initial);
-            }
-        }
+        let mut values = Array3::from_elem((resolution, resolution, resolution), boundary);
+        let last = resolution - 1;
+        values
+            .slice_mut(s![1..last, 1..last, 1..last])
+            .fill(initial);
         Ok(Self {
             min_um: min,
             spacing_um: (max - min) / (resolution - 1) as f64,
@@ -58,7 +59,7 @@ impl ScalarField {
             diffusion_step,
             decay_step,
             next: values.clone(),
-            sources: Vec::new(),
+            sources: None,
             values,
         })
     }
@@ -73,20 +74,21 @@ impl ScalarField {
         source_um_per_step: f64,
     ) {
         let n = self.resolution;
-        if source_um_per_step > 0.0 && self.sources.is_empty() {
-            self.sources.resize(self.values.len(), 0.0);
-        }
+        let mut sources = (source_um_per_step > 0.0).then(|| {
+            self.sources
+                .get_or_insert_with(|| Array3::zeros(self.values.raw_dim()))
+        });
         for z in 1..n - 1 {
             for y in 1..n - 1 {
                 for x in 1..n - 1 {
                     let position = [x, y, z].map(|i| self.min_um + i as f64 * self.spacing_um);
                     if contains(position) {
-                        let i = x + n * (y + n * z);
+                        let index = [z, y, x];
                         if let Some(value) = initial_um {
-                            self.values[i] = value;
+                            self.values[index] = value;
                         }
-                        if source_um_per_step > 0.0 {
-                            self.sources[i] += source_um_per_step;
+                        if let Some(sources) = &mut sources {
+                            sources[index] += source_um_per_step;
                         }
                     }
                 }
@@ -101,7 +103,9 @@ impl ScalarField {
 
     /// Concentrations in x-fastest order, with index `x + n * (y + n * z)`.
     pub fn values(&self) -> &[f64] {
-        &self.values
+        self.values
+            .as_slice()
+            .expect("field buffers use contiguous (z, y, x) layout")
     }
 
     pub fn range_um(&self) -> [f64; 2] {
@@ -113,7 +117,7 @@ impl ScalarField {
     }
 
     // Sensing and exchange share the lookup so a cell reads the node it can change.
-    fn node(&self, position_um: [f64; 3]) -> ([usize; 3], usize) {
+    fn node(&self, position_um: [f64; 3]) -> [usize; 3] {
         let n = self.resolution;
         let axes = position_um.map(|position| {
             ((position - self.min_um) / self.spacing_um)
@@ -121,16 +125,17 @@ impl ScalarField {
                 .clamp(0.0, (n - 1) as f64) as usize
         });
         let [x, y, z] = axes;
-        (axes, x + n * (y + n * z))
+        [z, y, x]
     }
 
     pub(super) fn sample(&self, position_um: [f64; 3]) -> f64 {
-        self.values[self.node(position_um).1]
+        self.values[self.node(position_um)]
     }
 
+    /// Apply one exchange during lifecycle commit, after all cells have sampled the field.
     pub(super) fn exchange(&mut self, position_um: [f64; 3], consume: f64, secrete: f64) {
-        let (axes, index) = self.node(position_um);
-        if axes
+        let index = self.node(position_um);
+        if index
             .into_iter()
             .all(|axis| (1..self.resolution - 1).contains(&axis))
         {
@@ -138,31 +143,33 @@ impl ScalarField {
         }
     }
 
+    /// Advance the post-exchange grid for the next step's observations.
     pub(super) fn advance(&mut self) {
         // Supply enters before diffusion so it can spread during this step.
-        for (value, source) in self.values.iter_mut().zip(&self.sources) {
-            *value += source;
+        if let Some(sources) = &self.sources {
+            Zip::from(&mut self.values)
+                .and(sources)
+                .for_each(|value, source| *value += source);
         }
         if self.diffusion_step == 0.0 && self.decay_step == 0.0 {
             return;
         }
         let n = self.resolution;
-        let plane = n * n;
-        // Separate buffers keep each node's update independent of traversal order.
+        // Read one grid and write the other so every update sees the same concentrations.
         let c = &self.values;
         for z in 1..n - 1 {
             for y in 1..n - 1 {
-                let row = plane * z + n * y;
-                for i in row + 1..row + n - 1 {
-                    let center = c[i];
-                    // Exact zero on a uniform grid prevents roundoff from triggering arrest.
-                    let laplacian = (c[i - 1] - center)
-                        + (c[i + 1] - center)
-                        + (c[i - n] - center)
-                        + (c[i + n] - center)
-                        + (c[i - plane] - center)
-                        + (c[i + plane] - center);
-                    self.next[i] = (center + self.diffusion_step * laplacian
+                for x in 1..n - 1 {
+                    let center = c[[z, y, x]];
+                    // Keep the neighbor order for reproducible rounding. Subtracting the center
+                    // first also makes a uniform grid's Laplacian exactly zero.
+                    let laplacian = (c[[z, y, x - 1]] - center)
+                        + (c[[z, y, x + 1]] - center)
+                        + (c[[z, y - 1, x]] - center)
+                        + (c[[z, y + 1, x]] - center)
+                        + (c[[z - 1, y, x]] - center)
+                        + (c[[z + 1, y, x]] - center);
+                    self.next[[z, y, x]] = (center + self.diffusion_step * laplacian
                         - self.decay_step * center)
                         .max(0.0);
                 }

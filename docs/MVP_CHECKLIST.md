@@ -43,7 +43,7 @@ Use the [frozen engine baseline](development/baseline.md) to verify behavior-pre
 ## v0.3.0 — General Rust agent engine
 
 - [x] Define the [mathematical agent model](architecture.md#mathematical-agent-model) for each currently implemented mechanism. Specify local observations, cell state, actions, the world transition, units, and seeded randomness. Verify observations and actions in isolated tests before evaluating a full colony. [Equations and test coverage](development/world-transition.md#mathematical-specification)
-- [ ] Separate world state, agent storage, rule configuration, and step scheduling. Document the phase and mutation contract for each operation.
+- [x] Separate world state, agent storage, rule configuration, and step scheduling. Document the [phase and mutation contract](development/world-transition.md#phase-and-mutation-contract) for each operation.
   - [x] Extract cell identity and the current step schedule. Verify birth and removal timing and byte-identical baseline results. [First engine task](development/first-engine-task.md)
   - [x] Put the colony, fields, and completed-step index under one Rust world. Sample them together in the runtime and verify the frozen exports.
   - [x] Isolate the current contact solver and keep engine test bodies under `crates/core/tests/`. Document [where each operation and its checks belong](development/world-transition.md#source-and-test-layout).

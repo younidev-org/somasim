@@ -1,6 +1,16 @@
 use super::*;
 
 #[test]
+fn concentrations_keep_x_fastest_export_order() {
+    let mut field = ScalarField::new([0.0, 4.0], 5, [0.0; 2], 0.0, 0.0).unwrap();
+    field.configure_region(|p| p == [1.0, 2.0, 3.0], Some(7.0), 0.0);
+
+    assert_eq!(field.sample([1.0, 2.0, 3.0]), 7.0);
+    assert_eq!(field.sample([3.0, 2.0, 1.0]), 0.0);
+    assert_eq!(field.values()[1 + 5 * (2 + 5 * 3)], 7.0);
+}
+
+#[test]
 fn regional_overrides_follow_order_and_sources_add_only_at_interior_nodes() {
     let mut grid = ScalarField::new([0.0, 4.0], 5, [0.0, 10.0], 0.0, 0.0).unwrap();
     grid.configure_region(|[x, _, _]| x <= 2.0, Some(1.0), 2.0);
@@ -34,7 +44,7 @@ fn diffusion_moves_a_gradient_and_preserves_fixed_faces() {
 #[test]
 fn diffusion_spreads_an_impulse_to_all_six_axis_neighbors() {
     let mut field = ScalarField::new([0.0, 4.0], 5, [0.0, 0.0], 0.125, 0.0).unwrap();
-    let (_, center) = field.node([2.0; 3]);
+    let center = field.node([2.0; 3]);
     field.values[center] = 8.0;
     field.advance();
     assert_eq!(field.sample([2.0; 3]), 2.0);

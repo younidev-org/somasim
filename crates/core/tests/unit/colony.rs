@@ -1,4 +1,9 @@
 use super::*;
+use crate::{
+    FieldRule, InteractionRule, behavior::killed_cells, mechanics::relax_contacts,
+    spatial::SpatialGrid,
+};
+use rand::RngExt;
 
 fn population(count: u32) -> Population {
     Population {
@@ -12,6 +17,11 @@ fn population(count: u32) -> Population {
         field_rules: Vec::new(),
         interaction: None,
     }
+}
+
+// Scalar reference used by the brute-force neighbor check.
+fn norm([x, y, z]: [f64; 3]) -> f64 {
+    (x * x + y * y + z * z).sqrt()
 }
 
 fn distance(a: &Cell, b: &Cell) -> f64 {
@@ -161,7 +171,7 @@ fn contact_splits_overlap_equally_for_a_mixed_radius_pair() {
     small.center_um = [4.0, 0.0, 0.0];
     let mut colony = Colony::new([-80.0, 80.0], 42, &[large, small]).unwrap();
 
-    colony.relax_contacts();
+    relax_contacts(&mut colony.agents.cells, colony.bounds_um, &mut colony.rng);
 
     assert_eq!(colony.cells()[0].position_um, [-1.0, 0.0, 0.0]);
     assert_eq!(colony.cells()[1].position_um, [5.0, 0.0, 0.0]);
@@ -350,7 +360,7 @@ fn cell_limit_leaves_the_previous_generation_intact() {
     assert_eq!(colony.cells().len(), MAX_CELLS / 2 + 1);
     assert_eq!(colony.cells()[0].volume_um3, volume);
     assert_eq!(colony.cells()[0].position_um, [0.0; 3]);
-    assert_eq!(colony.next_id, (MAX_CELLS / 2 + 2) as u64);
+    assert_eq!(colony.agents.next_id, (MAX_CELLS / 2 + 2) as u64);
 }
 
 #[test]
@@ -370,7 +380,7 @@ fn rejected_capacity_discards_staged_interaction_draws() {
     let mut control = colony.rng.clone();
     let mut trial = colony.rng.clone();
     control.random::<f64>();
-    colony.killed_cells(&mut trial);
+    killed_cells(colony.cells(), &colony.rules, &mut trial);
     assert_eq!(trial.random::<u64>(), control.random::<u64>());
 
     let next = colony.rng.clone().random::<u64>();

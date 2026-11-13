@@ -1,4 +1,4 @@
-//! Owns one simulation's cells, scalar fields, random state, and completed step count.
+//! Owns the colony, scalar fields, and the index of their last completed transition.
 
 use super::{Cell, Colony, Population, ScalarField};
 use anyhow::{Context, Result};

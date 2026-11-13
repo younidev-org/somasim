@@ -6,4 +6,6 @@ license.workspace = true
 
 [dependencies]
 anyhow.workspace = true
+nalgebra = { version = "0.34", default-features = false, features = ["std"] }
+ndarray = "0.17"
 rand = { version = "0.10.3", default-features = false }
