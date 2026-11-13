@@ -329,3 +329,63 @@ fn amount_exchange_balances_across_grid_resolutions() {
         );
     }
 }
+
+/// Request force mechanics in a model and verify that a capped step reaches the CLI export.
+#[test]
+fn spherical_mechanics_is_selected_from_the_experiment() {
+    let tmp = tempfile::tempdir().unwrap();
+    let model = tmp.path().join("model");
+    let output = tmp.path().join("run");
+    fs::create_dir(&model).unwrap();
+    fs::write(
+        model.join("environment.yaml"),
+        "schema_version: 1\nbounds_um: [-20, 20]\nfields: [{name: signal, resolution: 3, diffusion_um2_per_min: 0, decay_per_min: 0}]\n",
+    ).unwrap();
+    fs::write(
+        model.join("cells.yaml"),
+        r#"schema_version: 1
+types: [{id: cell, diameter_um: 8}]
+populations:
+  - {id: left, cell_type: cell, count: 1, center_um: [-1, 0, 0], radius_um: 0}
+  - {id: right, cell_type: cell, count: 1, center_um: [1, 0, 0], radius_um: 0}
+"#,
+    )
+    .unwrap();
+    fs::write(
+        model.join("experiment.yaml"),
+        r#"schema_version: 1
+seed: 42
+threads: 1
+time_step_min: 100
+steps: 1
+snapshot_interval: 1
+capabilities: [mechanics, diffusion]
+spherical_mechanics: {adherence: 0, max_displacement_um: 0.25}
+conditions:
+  - id: standard
+    fields: {signal: {initial_um: 0, boundary_um: 0}}
+"#,
+    )
+    .unwrap();
+    let result = Command::new(env!("CARGO_BIN_EXE_somasim"))
+        .arg("run")
+        .arg(&model)
+        .arg(&output)
+        .output()
+        .unwrap();
+    assert!(
+        result.status.success(),
+        "{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+    let frame: Value =
+        serde_json::from_slice(&fs::read(output.join("results/1.json")).unwrap()).unwrap();
+    assert_eq!(
+        frame["cells"][0]["position_um"],
+        serde_json::json!([-1.25, 0.0, 0.0])
+    );
+    assert_eq!(
+        frame["cells"][1]["position_um"],
+        serde_json::json!([1.25, 0.0, 0.0])
+    );
+}

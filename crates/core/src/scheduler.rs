@@ -12,10 +12,12 @@ use super::{
     MAX_CELLS,
     // Advance only the grids that occupy active field slots.
     ScalarField,
+    // Carry the resolved force settings without parsing model data here.
+    SphericalMechanics,
     // Stage biological decisions before exchange or removal.
     behavior::{CellState, Rules, killed_cells, observe_fates},
     // Constrain full spheres and resolve overlap after lifecycle commits.
-    environment::mechanics::{confine, relax_contacts},
+    environment::mechanics::{confine, integrate_forces, relax_contacts},
     // Reuse ordered agent storage and shared geometry for motion and birth.
     state::agent::{Agents, sample_ball, sample_direction, sphere_volume},
 };
@@ -35,6 +37,7 @@ use rand::rngs::SmallRng;
 /// - `rules` — Fixed rules indexed by population ID.
 /// - `fields` — Mutable field slots in declaration order, including inactive slots.
 /// - `bounds_um` — Inclusive lower and upper coordinates shared by the three axes, in µm.
+/// - `mechanics` — Resolved force settings, or positional relaxation when absent.
 /// - `rng` — Committed random stream for this run.
 ///
 /// # Returns
@@ -48,6 +51,7 @@ pub(super) fn step(
     rules: &[Rules],
     fields: &mut [Option<ScalarField>],
     bounds_um: [f64; 2],
+    mechanics: Option<SphericalMechanics>,
     rng: &mut SmallRng,
 ) -> Result<()> {
     // Validate all rule references before any stochastic or mutable phase starts.
@@ -83,7 +87,13 @@ pub(super) fn step(
         confine(cell, bounds_um);
     }
     // Use the confined, post-division geometry for contact.
-    relax_contacts(&mut agents.cells, bounds_um, rng);
+    if let Some(settings) = mechanics {
+        // Evaluate forces on one snapshot and apply the bounded displacement separately.
+        integrate_forces(&mut agents.cells, bounds_um, settings, rng);
+    } else {
+        // Preserve the legacy positional trajectory for existing models.
+        relax_contacts(&mut agents.cells, bounds_um, rng);
+    }
     // Advance each active grid while preserving inactive declaration slots.
     for field in fields.iter_mut().flatten() {
         // Transport post-exchange concentrations for the next observation phase.

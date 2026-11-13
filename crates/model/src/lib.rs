@@ -179,7 +179,19 @@ pub struct Experiment {
     pub steps: u32,
     pub snapshot_interval: u32,
     pub capabilities: Vec<String>,
+    /// Optional force solver settings. Omission selects positional relaxation.
+    pub spherical_mechanics: Option<SphericalMechanics>,
     pub conditions: Vec<Condition>,
+}
+
+/// Experiment-wide mechanical parameters for the spherical force solver.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SphericalMechanics {
+    /// Strict net force threshold for mechanical motion, in model force units.
+    pub adherence: f64,
+    /// Maximum mechanical displacement in µm per step.
+    pub max_displacement_um: f64,
 }
 
 /// Starting interior concentration and constant edge concentration, in micromolar.

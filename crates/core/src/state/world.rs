@@ -1,7 +1,7 @@
 //! Owns the colony, scalar fields, and the index of their last completed transition.
 
 // Compose the same colony and fields used by the shared scheduler.
-use crate::{Cell, Colony, Population, ScalarField};
+use crate::{Cell, Colony, Population, ScalarField, SphericalMechanics};
 // Report step-index overflow before advancing the state.
 use anyhow::{Context, Result};
 
@@ -14,6 +14,8 @@ pub struct World {
     fields: Vec<Option<ScalarField>>,
     /// Index of the last completed state, with zero reserved for initialization.
     step_index: u32,
+    /// Optional force settings selected at run construction.
+    spherical_mechanics: Option<SphericalMechanics>,
 }
 
 // Expose observation and transition through one owner so cells, fields, and time stay aligned.
@@ -47,7 +49,24 @@ impl World {
             fields,
             // Expose the initialized state as the first snapshot before any rules act.
             step_index: 0,
+            // Preserve the positional baseline for callers without force settings.
+            spherical_mechanics: None,
         })
+    }
+
+    /// Select the spherical force solver when building a world for a run.
+    ///
+    /// # Parameters
+    /// - `self` — Initialized world.
+    /// - `settings` — Validated force integration settings for the experiment.
+    ///
+    /// # Returns
+    /// The world configured to use snapshot-based force integration.
+    pub fn with_spherical_mechanics(mut self, settings: SphericalMechanics) -> Self {
+        // Keep the same settings for every subsequent world step.
+        self.spherical_mechanics = Some(settings);
+        // Preserve the initialized agents and field state.
+        self
     }
 
     /// Return the number of completed transitions. Use it with the configured time step to
@@ -128,7 +147,8 @@ impl World {
             // Return a specific error while the world still holds the preceding state.
             .context("step index overflow")?;
         // Publish neither a new index nor a snapshot if the transition is rejected.
-        self.colony.step(&mut self.fields)?;
+        self.colony
+            .step_with_mechanics(&mut self.fields, self.spherical_mechanics)?;
         // Readers use this index to associate both cell and field snapshots with time.
         self.step_index = next;
         // Report success only after the state and index refer to the same step.

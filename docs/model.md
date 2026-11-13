@@ -57,6 +57,17 @@ The Rust engine evaluates local interactions from the start-of-step positions. A
 
 Set a positive random seed, `threads: 1`, the time step in minutes, the number of steps, and the snapshot interval in steps. Outputs always include the seeded state at step zero and the final step. Each condition specifies interior and boundary concentration in micromolar. All conditions use the same starting populations and execution settings. The engine allows up to 65,536 live cells. Validation rejects larger starting populations, and a run fails before any division that would exceed the limit.
 
+Add the following optional settings to `experiment.yaml` to use spherical force mechanics. Omit the block to use positional relaxation.
+
+```yaml
+spherical_mechanics:
+  adherence: 0
+  max_displacement_um: 0.25
+```
+
+Adherence is a finite nonnegative net-force threshold. The cap is a finite positive mechanical displacement in µm per step. Active movement is configured separately and the engine still confines the full sphere to the domain. The values above illustrate the syntax. See the [spherical force phase](development/world-transition.md#spherical-force-phase) for the law, units, and numerical differences.
+
+
 Declare `mechanics` and `diffusion` for every YAML model. Add `movement`, `growth`, `division`, `oxygen_response`, `local_interactions`, and `death` when the model uses those rules. An interaction that removes a cell requires both `local_interactions` and `death`.
 
 ## Reference assumptions

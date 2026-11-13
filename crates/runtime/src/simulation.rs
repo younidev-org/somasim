@@ -6,7 +6,9 @@ use crate::{
     vtk::{Series, write_cells, write_field},
 };
 use anyhow::{Context, Result, ensure};
-use somasim_core::{FieldRule, InteractionRule, Population, PopulationId, ScalarField, World};
+use somasim_core::{
+    FieldRule, InteractionRule, Population, PopulationId, ScalarField, SphericalMechanics, World,
+};
 use somasim_validator::ValidatedModel;
 use std::{
     fs::{self, OpenOptions},
@@ -120,6 +122,15 @@ pub(crate) fn run(
         })
         .collect::<Result<Vec<_>>>()?;
     let mut world = World::new(bounds, model.experiment.seed, &populations, fields)?;
+    // Select the force phase only when the archived experiment requests it.
+    if let Some(settings) = &model.experiment.spherical_mechanics {
+        // Use the same physical time step as the rest of the resolved experiment.
+        world = world.with_spherical_mechanics(SphericalMechanics {
+            time_step_min: dt,
+            adherence: settings.adherence,
+            max_displacement_um: settings.max_displacement_um,
+        });
+    }
     let mut output = results::Writer::new(root, record, if legacy { &[] } else { declarations })?;
     let directory = root.join("vtk");
     fs::create_dir(&directory)?;

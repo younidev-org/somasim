@@ -13,6 +13,7 @@ use crate::{
     PopulationId,
     // Let callers supply the grids advanced alongside the colony.
     ScalarField,
+    SphericalMechanics,
     // Resolve shared population settings before any cell acts.
     behavior::Rules,
     // Apply the same wall constraint to founders as to later cells.
@@ -156,6 +157,27 @@ impl Colony {
     /// Returns an error for an unavailable required field or an oversized projected
     /// generation. No state is committed on rejection.
     pub fn step(&mut self, fields: &mut [Option<ScalarField>]) -> Result<()> {
+        // Standalone colony callers retain the positional contact policy.
+        self.step_with_mechanics(fields, None)
+    }
+
+    /// Advance a colony with the contact policy selected by its world.
+    ///
+    /// # Parameters
+    /// - `self` — Colony supplying ordered storage, rules, bounds, and RNG.
+    /// - `fields` — Mutable grid slots in declaration order.
+    /// - `mechanics` — Validated force settings, or positional contact when absent.
+    ///
+    /// # Returns
+    /// Success after the scheduler commits the complete step.
+    ///
+    /// # Errors
+    /// Returns the scheduler error if field slots or projected live count are invalid.
+    pub(super) fn step_with_mechanics(
+        &mut self,
+        fields: &mut [Option<ScalarField>],
+        mechanics: Option<SphericalMechanics>,
+    ) -> Result<()> {
         // Delegate all mutation order to the shared scheduler.
         scheduler::step(
             // Allow lifecycle changes to update both live storage and the next ID.
@@ -166,6 +188,8 @@ impl Colony {
             fields,
             // Use the same walls as initialization.
             self.bounds_um,
+            // Use the world’s chosen contact policy at the existing mechanics boundary.
+            mechanics,
             // Continue the run’s random stream across step boundaries.
             &mut self.rng,
         )

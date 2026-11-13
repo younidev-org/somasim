@@ -149,6 +149,23 @@ pub fn validate(model: Model) -> Result<ValidatedModel> {
         "experiment.yaml.time_step_min",
     )?;
     let dt = experiment.time_step_min;
+    // Validate mechanics before the core receives its infallible step settings.
+    if let Some(settings) = &experiment.spherical_mechanics {
+        // Zero allows any nonzero net force to move a cell.
+        number(
+            settings.adherence,
+            0.0,
+            f64::MAX,
+            "experiment.yaml.spherical_mechanics.adherence",
+        )?;
+        // Require a finite positive displacement cap for every mechanical step.
+        number(
+            settings.max_displacement_um,
+            f64::MIN_POSITIVE,
+            f64::MAX,
+            "experiment.yaml.spherical_mechanics.max_displacement_um",
+        )?;
+    }
     let mut field_names = HashSet::new();
     let mut nodes = 0;
     for field in fields {

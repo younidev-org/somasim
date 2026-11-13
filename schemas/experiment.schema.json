@@ -11,6 +11,15 @@
     "time_step_min": { "type": "number", "exclusiveMinimum": 0 },
     "steps": { "type": "integer", "minimum": 1, "maximum": 4294967295 },
     "snapshot_interval": { "type": "integer", "minimum": 1, "maximum": 4294967295 },
+    "spherical_mechanics": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["adherence", "max_displacement_um"],
+      "properties": {
+        "adherence": { "type": "number", "minimum": 0 },
+        "max_displacement_um": { "type": "number", "exclusiveMinimum": 0 }
+      }
+    },
     "capabilities": {
       "type": "array", "uniqueItems": true,
       "items": { "enum": ["mechanics", "movement", "growth", "division", "death", "diffusion", "oxygen_response", "local_interactions", "field_response"] },

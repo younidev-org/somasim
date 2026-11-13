@@ -12,3 +12,5 @@ pub(crate) mod spatial;
 
 /// Expose field construction and observation while keeping stencil details local.
 pub use field::ScalarField;
+/// Expose the resolved parameters for the selectable force solver.
+pub use mechanics::SphericalMechanics;
