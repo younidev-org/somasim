@@ -258,6 +258,28 @@ impl Run {
         Ok(self.root.join(relative))
     }
 
+    /// Read the timing artifact after execution. Older runs may lack it.
+    ///
+    /// # Parameters
+    /// - `self` — Open run to inspect.
+    ///
+    /// # Returns
+    /// The original JSON text, or `None` if no report was written.
+    ///
+    /// # Errors
+    /// Returns an error if the report cannot be read for a reason other than absence.
+    pub fn timing_report(&self) -> Result<Option<String>> {
+        // Use the same fixed artifact name as the shared executor.
+        match fs::read_to_string(self.root.join("timing.json")) {
+            // Preserve the original JSON for display and copying.
+            Ok(report) => Ok(Some(report)),
+            // Allow inspection of archived runs without timing data.
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
+            // Keep other I/O errors visible to the caller.
+            Err(error) => Err(error).context("reading timing.json"),
+        }
+    }
+
     /// Read up to 64 KiB from the end of the log for progress display. Decode lossily because
     /// the bounded read can start within a UTF-8 character.
     pub fn logs(&self) -> Result<String> {

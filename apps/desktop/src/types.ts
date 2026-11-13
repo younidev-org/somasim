@@ -7,6 +7,7 @@ export type Status = "prepared" | "building" | "built" | "running" | "converting
 export interface Inspection {
   record: { status: Status; condition: string; error: string | null; steps: number };
   log: string;
+  timing_report: string | null;
 }
 
 export interface Snapshot {

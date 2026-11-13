@@ -242,6 +242,7 @@ function App() {
               })}>Open VTK exports</button>}
             </div>
             {runPath && <p className="path">{runPath}</p>}
+            {inspection?.timing_report && <details><summary>Timing report</summary><pre>{inspection.timing_report}</pre></details>}
             {inspection && <details><summary>Run log</summary><pre>{inspection.log || "Waiting for simulation output…"}</pre></details>}
           </details>
         </aside>

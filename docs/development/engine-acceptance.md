@@ -38,5 +38,6 @@ All six VTK grids contained finite nonnegative values and conserved the expected
 ## Per-run timing report
 
 Open `timing.json` at the run root for elapsed wall time in seconds. It records setup, engine stepping, snapshot generation and export, each scheduler phase, and field transport totals by field name. The transport total sums the per-field values. A field with no transport calls reports zero. Engine stepping includes scheduler and timing overhead, so phase totals can be smaller than the engine total. Total wall time covers the simulation runtime through export finalization, excluding initial run preparation and writing the timing report itself.
+In Studio, click **Run model**, then expand **Run files → Timing report** after the run finishes. Studio displays the JSON saved in the run directory.
 
 The report records completed steps, simulated minutes, and successfully exported snapshots. A run that fails or is cancelled after entering the simulation runtime attempts to write a partial report. Setup is null if it did not finish. Phase totals include completed work from any interrupted or rejected step. Compare these measurements on the same host and build. Timing reports are outside the frozen scientific output directories because wall time varies across runs.

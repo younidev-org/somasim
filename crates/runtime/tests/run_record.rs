@@ -46,6 +46,10 @@ fn opens_archived_results_without_an_engine_installation() {
     fs::write(path.join("results/0.json"), r#"{"step":0,"time_min":0,"field_range_um":[40,40],"cells":[{"position_um":[0,0,0],"diameter_um":8,"population":0,"arrested":false}]}"#).unwrap();
 
     let archive = Run::open(path).unwrap();
+    assert_eq!(archive.timing_report().unwrap(), None);
+    let report = r#"{"total_seconds":1.25}"#;
+    fs::write(path.join("timing.json"), report).unwrap();
+    assert_eq!(archive.timing_report().unwrap().as_deref(), Some(report));
     assert_eq!(archive.frame(0).unwrap().cells[0].id, None);
     assert_eq!(
         archive.exports().unwrap(),

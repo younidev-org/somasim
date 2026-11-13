@@ -143,6 +143,8 @@ fn launch(
 struct Inspection {
     record: Record,
     log: String,
+    /// Saved runtime report, when available.
+    timing_report: Option<String>,
 }
 
 /// Read a run record and its recent log for progress polling. Reopen the directory for every
@@ -151,8 +153,18 @@ struct Inspection {
 fn inspect(path: PathBuf) -> Ipc<Inspection> {
     ipc((|| {
         let run = Run::open(&path)?;
+        // The executor writes timing data before publishing a terminal status.
+        let record = run.record()?;
+        // Avoid rereading the artifact during progress polling.
+        let timing_report = match record.status {
+            somasim_runtime::Status::Succeeded
+            | somasim_runtime::Status::Failed
+            | somasim_runtime::Status::Cancelled => run.timing_report()?,
+            _ => None,
+        };
         Ok(Inspection {
-            record: run.record()?,
+            record,
+            timing_report,
             log: run.logs()?,
         })
     })())
