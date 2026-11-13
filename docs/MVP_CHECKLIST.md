@@ -1,8 +1,8 @@
-# SomaSim development checklist · v0.1.0 to v1.1.0
+# SomaSim development checklist · v0.1.0 to v1.0.0
 
 SomaSim is an agent-based biological simulator. The MVP is a NetLogo-style desktop workbench. A user writes a `.soma` project in Studio, defines cell populations and a tissue microenvironment, runs the Rust engine, inspects the results with vtk.js, and opens full-resolution VTK exports in ParaView. Environmental fields support biological processes such as oxygen-dependent growth and survival. The engine scope is a selective Rust reimplementation of BioDynaMo's CPU agent architecture and mechanisms for three-dimensional spherical cells.
 
-The full pipeline is **Monaco editor and project files → parser and diagnostics → typed model and validation → resolved experiment → Rust engine → run results → vtk.js playback and VTK export**. The CLI uses the same parser, validator, and runtime. The core consumes typed numerical inputs and emits state snapshots. File I/O, parsing, graphics, and exports stay outside it. Use YAML models as executable fixtures while the language is under construction. At v1.0.0, users author and run only `.soma` projects, with `soma.toml` for project metadata. Activate scaffold files as their milestones begin. Keep GPU simulation, distributed execution, arbitrary user code, detailed molecular chemistry, and non-spherical contact outside the MVP.
+The full pipeline is **Monaco editor and project files → parser and diagnostics → typed model and validation → resolved experiment → Rust engine → run results → vtk.js playback and VTK export**. The CLI uses the same parser, validator, and runtime. The MVP supports both sequential and multicore CPU execution of an individual simulation. The core consumes typed numerical inputs and emits state snapshots. File I/O, parsing, graphics, and exports stay outside it. Use YAML models as executable fixtures while the language is under construction. At v1.0.0, users author and run only `.soma` projects, with `soma.toml` for project metadata. Activate scaffold files as their milestones begin. Keep GPU simulation, distributed execution, arbitrary user code, detailed molecular chemistry, and non-spherical contact outside the MVP.
 
 ## Studio workflow and modeling scope
 
@@ -82,62 +82,57 @@ Use the [frozen engine baseline](development/baseline.md) to verify behavior-pre
 - [ ] Measure scaling, time-step sensitivity, and peak memory for those fixtures. Publish limitations alongside the numerical contract.
   - [x] Add Criterion benchmarks for contact steps across cell counts and diffusion steps across grid resolutions. [Engine tooling](development/world-transition.md#engine-tooling)
 
-## v0.5.0 — Language and parser
+## v0.5.0 — Versioned language and model lowering
 
-- [ ] Define the first `.soma` grammar for units, cell types, populations, environment, named regions, regional field initialization and sources, conditions, and experiments. Publish examples and diagnostic conventions.
-- [ ] Build a lexer, source spans, AST, parser, and actionable syntax diagnostics. Test valid, invalid, incomplete, and ambiguous input.
-  - [ ] Use Miette to render the shared source-span diagnostics in the CLI. Keep the structured diagnostics available to Studio for Monaco markers.
-- [ ] Lower parsed declarations into the shared model. Validate references, dimensions, physical ranges, numerical stability, and unsupported behavior before execution.
-- [ ] Define language-version handling and the diagnostic for a project using an unsupported version. Keep the first grammar focused on declaring supported mechanisms and composing them through the typed model.
-- [ ] Show that an equivalent YAML fixture and `.soma` fixture resolve to equivalent engine inputs and produce equivalent runs.
+- [ ] **Language contract.** In `crates/language`, define grammar and language-version handling for units, populations, typed behaviors, fields, named regions, boundary policies, mechanics settings, and experiments. Use small valid examples that cover the supported v0.3 and v0.4 mechanisms. Reject unknown language versions with an actionable diagnostic.
+- [ ] **Parsing and diagnostics.** Build the lexer, source spans, AST, and parser. Test valid, invalid, ambiguous, and incomplete input, including Unicode and errors across multiple files. Keep structured spans for Monaco and render CLI diagnostics with Miette.
+- [ ] **Shared semantics.** Lower declarations into the shared model and use the validator for references, dimensions, capability combinations, and numerical stability. Test equivalent YAML and `.soma` fixtures against the same resolved settings, seeded results, and export values. Exercise at least one coupled field and behavior fixture in addition to founder division.
+- [ ] **Language acceptance.** Author a model with two named fields and two populations, rename a declaration and update its references, and verify equivalent results. Break one reference or unit and verify the diagnostic identifies the declaration or use site before execution.
 
-## v0.6.0 — Projects and biological library
+## v0.6.0 — Portable projects and biological library
 
-- [ ] Define `soma.toml` with an entry point and explicit project-format and library versions. Add a loader for relative source paths, package boundaries, and readable errors.
-- [ ] Resolve local imports and bundled library presets offline. Detect missing imports, cycles, duplicate definitions, and invalid paths.
-- [ ] Define a small library for spherical cells, tumor growth, bacterial division, and oxygen-dependent behaviors. Users may define their own types and environmental parameters. Document units, provenance, applicability, and overridable parameters for each preset.
-- [ ] Create working source projects for cell division, mixed-population interactions, oxygen-limited growth, tumor in a lung tissue region, and bacteria in a kidney tissue region. Test initialization, opening, and relocating a project directory.
+- [ ] **Project manifest and loading.** In `crates/project`, define `soma.toml` with a relative entry point and explicit project-format, language, and library versions. Open relocated projects offline and test missing files, duplicate declarations, cycles, and imports that escape the project boundary.
+- [ ] **Versioned presets.** Bundle reusable spherical-cell, tumor, bacterial, and oxygen-response definitions. Document parameter units, provenance, applicability, and allowed overrides. Verify that a project override affects the resolved value and that reordering unrelated imports preserves behavior.
+- [ ] **Authored fixtures.** Ship founder division, mixed-population interaction, oxygen-limited growth, tumor in an authored lung environment, and bacteria in an authored kidney environment. Declare geometry and parameters in project data. Verify that a shared cell definition can be reused across environments and record each example’s biological assumptions.
+- [ ] **Project acceptance.** Initialize, validate, run, relocate, and reopen a bundled project without network access. Check that an incompatible manifest or library version produces a diagnostic with a recovery step.
 
-## v0.7.0 — End-to-end CLI and scientific output
+## v0.7.0 — Shared run lifecycle and scientific output
 
-- [ ] Run project initialization, validation, execution, cancellation, and inspection through the shared runtime. Preserve useful diagnostics and partial run metadata on failure.
-- [ ] Capture input files, language, library and engine versions, seed, units, and resolved conditions in each run record. Define a separate result schema version and test reopening a supported older run and reporting an unsupported version.
-- [ ] Export cells, fields, and region metadata through the Rust VTK adapter. Round-trip datasets, counts, times, region labels, and geometry in ParaView and validate empty or all-dead snapshots. Verify that Studio and the export refer to the same run ID and simulation time.
-- [ ] Test `project → parse → validate → simulate → export → reopen` from a clean checkout without external simulation tools.
+- [ ] **CLI and runtime contract.** Route project initialization, validation, execution, cancellation, and inspection through shared model and runtime APIs. Test duplicate output directories, invalid input, interrupted execution, and failure after preparation. Preserve diagnostics and meaningful terminal metadata for inspection.
+- [ ] **Replay and format compatibility.** Record authored inputs and their resolved parameters, versions, condition, seed, time step, units, and effective execution settings. Version the persisted result schema independently. Verify reopening a supported older run and reporting an unsupported schema version.
+- [ ] **Scientific export.** Produce cell PolyData, field ImageData, region metadata, counts, and a time series from the same completed-step snapshots. Check stable IDs, units, dimensions, coordinate ordering, exact times, and empty or all-dead frames. Read back representative exports in ParaView and compare them with the saved viewer data.
+- [ ] **Headless acceptance.** From a clean checkout, exercise `project → parse → validate → simulate → export → reopen` with no external simulation engine. Compare repeated runs with the same resolved inputs and seed.
 
 ## v0.8.0 — NetLogo-style Studio authoring and analysis
 
-- [ ] Package Monaco with the desktop app for offline use. Register `.soma` syntax highlighting and show diagnostics from the shared Rust parser at the correct source ranges. Create and open projects, browse files, and edit and save source. [Monaco Editor](https://github.com/microsoft/monaco-editor)
-- [ ] Deliver the first integrated Studio workflow with the founder-cell project. Open it, edit a rule, validate, run, scrub the vtk.js timeline, and export the same run for ParaView.
-- [ ] Extend the editor and viewer to preview named tissue regions. Let users edit region geometry, population placements, and environmental field settings in source. Use the same typed model for preview and execution.
-- [ ] Render cell glyphs by population and state, show field slices and region overlays, and manage time steps through the run index. Check full-resolution PolyData and ImageData compatibility with vtk.js, including encoding, cell IDs, units, and empty frames. [PolyData reader](https://kitware.github.io/vtk-js/api/IO_XML_XMLPolyDataReader.html) · [ImageData reader](https://kitware.github.io/vtk-js/api/IO_XML_XMLImageDataReader.html)
-- [ ] Inspect progress and failures, compare two conditions, reopen saved runs, and export the full run. Confirm vtk.js playback and the ParaView time series agree on time, fields, regions, and cell counts.
-  - [ ] Use Polars in results analysis when comparing many saved runs. Group by condition, seed, population, and time and test the summaries against known run outputs.
-- [ ] Smoke-test packaged Studio from editing and invalid input recovery through running, playback, and export. Exercise authored tumor and bacterial projects with distinct microenvironments.
+- [ ] **Offline authoring.** Bundle Monaco and register `.soma` syntax and diagnostics. Verify that users can create, open, browse, edit, and save projects offline. Check source spans against editor ranges and recover from incomplete input without losing edits. [Monaco Editor](https://microsoft.github.io/monaco-editor/)
+- [ ] **Experiment workflow.** Use the shared validator and runtime to preview population placement and named regions, choose a condition, run, inspect progress, and cancel. Verify the same resolved settings through CLI and Studio and recover from an invalid or cancelled run.
+- [ ] **Scientific playback.** Render cell populations and state, field slices, and region overlays in vtk.js using the saved run index. Verify empty frames, scrubbing, and full-resolution export compatibility. Open the same run in ParaView and compare IDs, time, field values, geometry, and cell counts. [PolyData reader](https://kitware.github.io/vtk-js/api/IO_XML_XMLPolyDataReader.html) · [ImageData reader](https://kitware.github.io/vtk-js/api/IO_XML_XMLImageDataReader.html)
+- [ ] **Run comparison.** Reopen saved runs and compare two conditions using the same units and explicit time alignment. Verify summaries against known results. Use Polars when supporting many-run analysis by condition, seed, population, and time.
+- [ ] **Studio acceptance.** On a packaged build, edit a founder rule, validate, simulate, scrub playback, and export. Repeat with authored tumor and bacterial projects in distinct environments. Exercise invalid input, cancellation, and reopening after restart.
 
-## v0.9.0 — Release candidate
+## v0.9.0 — Multicore CPU and release candidate
 
-- [ ] Run the Nextest workspace suite, formatting, Clippy, pnpm builds, packaged Studio smoke tests, and ParaView readback.
-- [ ] Verify the language and run-file contracts, seeded behavior, fixture tolerances, and memory and performance on release builds.
-- [ ] Publish install instructions and packages for the platforms verified end to end. Check distribution contents for private paths, credentials, and generated data.
-- [ ] Review licenses, notices, documentation, and sample projects. Record known limits and the procedure for reporting issues.
+### Multicore CPU
+
+Keep one-thread execution as the reference and fallback. Add parallel execution inside a single simulation, and validate it before exposing it as a supported run mode. BioDynaMo’s neighbor indexing and thread-local result merging inform this work. [BioDynaMo parallel execution study](https://blog.biodynamo.org/2023/04/PPoPP23-best-artifact-biodynamo.html)
+
+- [ ] **Reference and thread budget.** Profile the sequential release by phase on representative v0.3 and v0.4 fixtures. Record runtime, peak memory, and expected outputs. Resolve a validated thread count in the runtime, use a bounded Rayon pool, and record the requested and effective counts and execution mode. Exercise selection through CLI and Studio.
+- [ ] **Parallel field transport.** Split the destination buffer into disjoint slabs, read the same old grid, and preserve per-node arithmetic order. Check exact grid values across thread counts for transport in isolation and check coupled behavior when using the parallel transport phase.
+- [ ] **Parallel force evaluation.** Partition candidate pairs from an immutable phase snapshot. Stage pair results and merge them in stable traversal order before displacement. Preserve coincident-pair draw assignment, or version and test any revised stream. Keep birth and removal commits, ID allocation, and contested exchange ordered.
+- [ ] **Independent work.** Run independent seeds and conditions on the bounded CPU budget with separate worlds and output directories. Preserve deterministic per-run results and cancellation and failure reporting. Parallelize additional within-run observations only when profiling identifies useful work and their read and draw contracts are explicit.
+- [ ] **Parallel acceptance.** Run the same coupled fixture at one thread and at multiple supported worker counts. Require exact IDs, fates, counts, and sample times. Require exact values where arithmetic order is preserved and predeclare tolerances for any other numerical comparison. Verify repeatability at each worker count, cancellation, peak memory, and a measured speedup on a representative single run.
+
+### Release candidate verification
+
+- [ ] **Build and tests.** Run Nextest, formatting, Clippy, Rustdoc, pnpm builds, and frozen and analytic fixtures on release candidates. Check sequential and multicore repeatability, numerical limits, and runtime and peak-memory measurements.
+- [ ] **Packages and readback.** Build installable packages for the platforms verified end to end. On a clean installation, exercise offline authoring, execution with more than one CPU worker, vtk.js playback, and ParaView readback. Inspect distribution contents for private paths, credentials, and generated run data.
+- [ ] **Release documentation.** Publish install and run instructions, supported thread settings, tested numerical limits, sample projects, licenses, and notices. Record known limits and the procedure for reporting issues.
 
 ## v1.0.0 — MVP acceptance
 
-- [ ] Pass the sequential engine acceptance checks from v0.3 and the composed biology and environment fixtures from v0.4 on the release build. Publish tested numerical limits and representative runtime and peak-memory measurements.
-- [ ] A user can create a project, write or edit a biological model in `.soma`, validate it, and run an experiment through the CLI or Studio. Retire the public YAML authoring and run paths after equivalent `.soma` fixtures pass.
-- [ ] A user can author separate lung and kidney tissue microenvironments in Studio and run tumor and bacterial models in them through the same parser, validator, Rust core, run format, and exports. The founder and mixed-population fixtures use the same pipeline. Scientific tests cover mechanisms independently of the fixtures.
-- [ ] Add a named field and a population to an example using supported rules entirely in project data. Confirm CLI and Studio agree on the resolved experiment and that the exported results identify both additions.
-- [ ] Run the same cell model in two user-authored microenvironments while keeping its cell rules and seed fixed. Change one environmental parameter and check a predeclared expected effect against an independent test. Run a different cell type through the same pipeline and verify matching simulation times and data in Studio and ParaView.
-- [ ] A user can reproduce a seeded run, inspect it with vtk.js in Studio, and open the matching VTK results in ParaView.
-- [ ] Tag and publish only after release artifacts, install docs, licenses, and acceptance evidence have been reviewed.
-
-## v1.1.0 — Multicore CPU execution
-
-Keep the sequential scheduler as the reference and fallback. Introduce parallel work in dependency order and benchmark each phase on representative models. BioDynaMo’s neighbor indexing and thread-local result merging inform this stage. [BioDynaMo parallel execution study](https://blog.biodynamo.org/2023/04/PPoPP23-best-artifact-biodynamo.html)
-
-- [ ] Profile the sequential release. Record the reference inputs, per-phase wall time, total runtime, peak memory, and expected results before enabling workers.
-- [ ] Run independent seeds and conditions on a bounded Rayon pool. Give each run its own seed, world, and output directory. Verify identical per-run results across worker counts and preserve cancellation and failure reporting.
-- [ ] Parallelize field transport within a run first. Partition destination cells into disjoint slabs, read the same old grid, and keep per-node arithmetic order. Require exact field values across supported thread counts on the same build before enabling the path.
-- [ ] Parallelize independent observations and force evaluation against an immutable phase snapshot. Stage per-worker outputs and merge by stable agent or pair order. Keep births, deaths, ID allocation, contested uptake, and other order-sensitive commits ordered. Preserve the serial random draw order where practical. Any replacement stream requires explicit versioning and replay tests.
-- [ ] Record the execution mode and effective thread count. Verify repeated runs and compare against the sequential reference across supported thread counts. Require exact IDs, fates, counts, and sample times. Compare numeric values using exact checks where operation order is identical and predeclared tolerances where it differs. Enable the parallel path only after it shows a measured benefit and passes cancellation and memory checks.
+- [ ] **Engine.** Pass the v0.3 sequential engine checks, v0.4 composed biology and environment fixtures, and v0.9 multicore gates on the release build. A user can run one simulation with more than one CPU worker from CLI and Studio and reproduce it using the saved execution settings.
+- [ ] **Authoring.** Create or edit a `.soma` project, validate it, run it from CLI and Studio, and recover from a source error. Retire public YAML authoring and run paths after equivalent `.soma` fixtures pass.
+- [ ] **Extensibility.** Add a named field and population using supported rules in project data. Reuse a cell model in authored lung and kidney environments with its rules and seed fixed, then verify a predeclared effect of one environmental change. Run a different cell type through the same pipeline.
+- [ ] **Scientific results.** Reopen the completed run, compare conditions, inspect it in vtk.js, and open matching VTK outputs in ParaView. Verify shared run identity, times, cell IDs, units, and field values.
+- [ ] **Release.** Review installation artifacts, licenses, numerical and performance evidence, and the documented limits before tagging and publishing.

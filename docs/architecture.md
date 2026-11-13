@@ -90,9 +90,9 @@ The MVP should prove that the same biological mechanisms can be composed into di
 3. **Commit and publish.** The scheduler owns when mutations take effect. Specify the state that a rejected step retains and the first completed snapshot that exposes the effect. Add output fields when there is a consumer for them.
 4. **Verify and record.** Test the smallest world with a known result, then a composition with another rule, then replay through the public pipeline. Record effective parameters and version information needed to interpret the run. A changed numerical default or phase order needs an explicit compatibility decision and an expected result.
 
-Implement the MVP with typed Rust rules and the documented single-threaded schedule. Introduce a shared interface when two concrete mechanisms need it and their tests establish the common contract. External plugins, arbitrary user code, and user-defined phase scheduling remain outside the MVP.
+Implement typed Rust rules against the documented sequential schedule first. Introduce a shared interface when two concrete mechanisms need it and their tests establish the common contract. External plugins, arbitrary user code, and user-defined phase scheduling remain outside the MVP.
 
-Design the force and transport phases with explicit input snapshots and output buffers. These boundaries make it possible to distribute work later while preserving observation timing and ordered lifecycle commits. The [multicore CPU milestone](MVP_CHECKLIST.md#v110--multicore-cpu-execution) uses the sequential scheduler as the reference and fallback.
+Design the force and transport phases with explicit input snapshots and output buffers. The MVP’s [multicore CPU milestone](MVP_CHECKLIST.md#multicore-cpu) distributes work within a simulation while preserving observation timing and ordered lifecycle commits. The sequential scheduler remains the reference and fallback.
 
 ## Studio and scientific output
 
