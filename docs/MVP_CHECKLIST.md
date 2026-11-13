@@ -60,7 +60,7 @@ Start with the [first engine task](development/first-engine-task.md).
 - [x] Replace the dedicated oxygen grid with named scalar fields. Resolve field names to IDs during validation, and make sampling, uptake, and secretion rules target those IDs. Use oxygen as the first configured field and test a second field with the same solver. Document uptake units and how they depend on discretization.
 - [x] Test regional field initialization and sources. Verify that changing a user-authored region can change the field seen by the same population. Cover overlap precedence, units, and empty regions.
 - [x] Test a model-defined sender and receiver with two named fields. Verify that release changes the intended field, that the receiver changes state at the declared step, and that the separate field follows its own transport and exchange rules.
-- [ ] Verify amount balance when implementing conservative exchange. [Extension contracts](architecture.md#extension-contracts)
+- [x] Verify amount-based cellular uptake and secretion across two grid resolutions, including uptake limited by available concentration. [Named fields](model.md#named-fields)
 - [ ] Add general acceptance fixtures for founder division, mixed-population interactions, tumor growth in an authored lung tissue region, and bacterial colony growth in an authored kidney tissue region. Use illustrative parameters and record their assumptions.
 - [ ] Measure scaling, time-step sensitivity, and peak memory for those fixtures. Publish limitations alongside the numerical contract.
 

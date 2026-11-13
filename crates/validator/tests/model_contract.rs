@@ -116,3 +116,28 @@ fn rejects_invalid_region_references_and_seed_geometry() {
         assert!(error.to_string().contains(expected), "{error}");
     }
 }
+
+#[test]
+fn rejects_ambiguous_or_unrepresentable_field_exchange_rates() {
+    let fixture = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../tests/fixtures/engine/signaling");
+    for (replacement, expected) in [
+        (
+            "secrete_um_per_min: 0, secrete_fmol_per_min: 0.001",
+            "use only one of secrete_um_per_min and secrete_fmol_per_min",
+        ),
+        (
+            "secrete_fmol_per_min: -1",
+            "secrete_fmol_per_min: expected a finite value",
+        ),
+        (
+            "secrete_fmol_per_min: 1e308",
+            "exchange per step must be finite after unit conversion",
+        ),
+    ] {
+        let mut sources = Sources::read(&fixture).unwrap();
+        sources.cells = sources.cells.replace("secrete_um_per_min: 2", replacement);
+        let error = validate(Model::parse(&sources).unwrap()).unwrap_err();
+        assert!(error.to_string().contains(expected), "{error:#}");
+    }
+}

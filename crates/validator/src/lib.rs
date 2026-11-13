@@ -62,6 +62,8 @@ impl Deref for ValidatedModel {
 
 // Bound per-step secretion so accumulation over the maximum run cannot overflow.
 const MAX_SECRETION_PER_STEP_UM: f64 = 1e15;
+// 1 µM in 1 µm³ is 10⁻⁶ fmol.
+const FMOL_PER_MICROMOLAR_CUBIC_MICROMETER: f64 = 1e-6;
 
 const CAPABILITIES: &[&str] = &[
     "mechanics",
@@ -322,8 +324,8 @@ pub fn validate(model: Model) -> Result<ValidatedModel> {
             require("oxygen_response", &path)?;
             rules.push((
                 0,
-                rule.consume_um_per_min,
-                0.0,
+                [Some(rule.consume_um_per_min), None],
+                [None, None],
                 Some(rule.arrest_below_um),
                 rule.die_below_um,
             ));
@@ -346,8 +348,8 @@ pub fn validate(model: Model) -> Result<ValidatedModel> {
                 );
                 rules.push((
                     index,
-                    rule.consume_um_per_min,
-                    rule.secrete_um_per_min,
+                    [rule.consume_um_per_min, rule.consume_fmol_per_min],
+                    [rule.secrete_um_per_min, rule.secrete_fmol_per_min],
                     rule.arrest_below_um,
                     rule.die_below_um,
                 ));
@@ -358,19 +360,28 @@ pub fn validate(model: Model) -> Result<ValidatedModel> {
                 .into_iter()
                 .map(|(index, consume, secrete, arrest, die)| {
                     let rule = format!("field_rules[{}]", fields[index].name);
-                    for (rate, name) in [
-                        (consume, "consume_um_per_min"),
-                        (secrete, "secrete_um_per_min"),
-                    ] {
-                        number_at(rate, 0.0, f64::MAX, &format!("{rule}.{name}"))?;
+                    let spacing_um = width / f64::from(fields[index].resolution - 1);
+                    let fmol_per_um = spacing_um.powi(3) * FMOL_PER_MICROMOLAR_CUBIC_MICROMETER;
+                    let exchange = |[concentration, amount]: [Option<f64>; 2], verb| {
                         ensure!(
-                            (rate * dt).is_finite(),
-                            "{path}.{rule}.{name}: exchange per step must be finite"
+                            concentration.is_none() || amount.is_none(),
+                            "{path}.{rule}: use only one of {verb}_um_per_min and {verb}_fmol_per_min"
                         );
-                    }
+                        let (rate, units, divisor) = match amount {
+                            Some(rate) => (rate, "fmol", fmol_per_um),
+                            None => (concentration.unwrap_or_default(), "um", 1.0),
+                        };
+                        let key = format!("{rule}.{verb}_{units}_per_min");
+                        number_at(rate, 0.0, f64::MAX, &key)?;
+                        let per_step = rate * dt / divisor;
+                        ensure!(per_step.is_finite(), "{path}.{key}: exchange per step must be finite after unit conversion");
+                        Ok(per_step)
+                    };
+                    let consume_per_step = exchange(consume, "consume")?;
+                    let secrete_per_step = exchange(secrete, "secrete")?;
                     ensure!(
-                        secrete * dt <= MAX_SECRETION_PER_STEP_UM,
-                        "{path}.{rule}.secrete_um_per_min: secretion per step must be at most {MAX_SECRETION_PER_STEP_UM}"
+                        secrete_per_step <= MAX_SECRETION_PER_STEP_UM,
+                        "{path}.{rule}: converted secretion must be at most {MAX_SECRETION_PER_STEP_UM} µM per step"
                     );
                     if let Some(threshold) = arrest {
                         number_at(threshold, 0.0, 1e15, &format!("{rule}.arrest_below_um"))?;
@@ -386,8 +397,8 @@ pub fn validate(model: Model) -> Result<ValidatedModel> {
                     }
                     Ok(ResolvedFieldRule {
                         field_index: index,
-                        consume_per_step: consume * dt,
-                        secrete_per_step: secrete * dt,
+                        consume_per_step,
+                        secrete_per_step,
                         arrest_below: arrest,
                         die_below: die,
                     })

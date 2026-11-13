@@ -255,3 +255,63 @@ fn regional_supply_changes_cell_response_in_the_same_model() {
         );
     }
 }
+
+#[test]
+fn amount_exchange_balances_across_grid_resolutions() {
+    let tmp = tempfile::tempdir().unwrap();
+    let fixture =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/fixtures/engine/signaling");
+    let model = tmp.path().join("model");
+    fs::create_dir(&model).unwrap();
+    let environment = fs::read_to_string(fixture.join("environment.yaml")).unwrap();
+    let cells = fs::read_to_string(fixture.join("cells.yaml")).unwrap();
+    let experiment = fs::read_to_string(fixture.join("experiment.yaml")).unwrap();
+    fs::write(model.join("experiment.yaml"), experiment).unwrap();
+    fs::write(
+        model.join("cells.yaml"),
+        cells
+            .replace("secrete_um_per_min: 2", "secrete_fmol_per_min: 0.001")
+            .replace("consume_um_per_min: 1", "consume_fmol_per_min: 0.001"),
+    )
+    .unwrap();
+
+    for (resolution, volume_um3, cue_max, nutrient_min) in
+        [(5, 1000.0, 1.0, 9.0), (9, 125.0, 8.0, 2.0)]
+    {
+        fs::write(
+            model.join("environment.yaml"),
+            environment
+                .replace("resolution: 5", &format!("resolution: {resolution}"))
+                .replace("decay_per_min: 0.5", "decay_per_min: 0"),
+        )
+        .unwrap();
+        let output = tmp.path().join(format!("run-{resolution}"));
+        let result = Command::new(env!("CARGO_BIN_EXE_somasim"))
+            .arg("run")
+            .arg(&model)
+            .arg(&output)
+            .output()
+            .unwrap();
+        assert!(
+            result.status.success(),
+            "{}",
+            String::from_utf8_lossy(&result.stderr)
+        );
+        let index: Value =
+            serde_json::from_slice(&fs::read(output.join("results/index.json")).unwrap()).unwrap();
+        let frames = index["snapshots"].as_array().unwrap();
+        let after = &frames[1]["field_ranges_um"];
+        assert_eq!(after["cue"], serde_json::json!([0.0, cue_max]));
+        assert_eq!(after["nutrient"], serde_json::json!([nutrient_min, 10.0]));
+        assert!((after["cue"][1].as_f64().unwrap() * volume_um3 * 1e-6 - 0.001).abs() < 1e-12);
+        assert!(
+            ((10.0 - after["nutrient"][0].as_f64().unwrap()) * volume_um3 * 1e-6 - 0.001).abs()
+                < 1e-12
+        );
+        let expected_remaining = if resolution == 5 { 8.0 } else { 0.0 };
+        assert_eq!(
+            frames[2]["field_ranges_um"]["nutrient"],
+            serde_json::json!([expected_remaining, 10.0])
+        );
+    }
+}

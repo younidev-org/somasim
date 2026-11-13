@@ -110,15 +110,15 @@ pub struct OxygenResponse {
     pub die_below_um: Option<f64>,
 }
 
-/// Local exchanges and thresholds for one named field, in micromolar.
+/// Local exchange rates in concentration or amount units, with micromolar thresholds.
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct FieldResponse {
     pub field: String,
-    #[serde(default)]
-    pub consume_um_per_min: f64,
-    #[serde(default)]
-    pub secrete_um_per_min: f64,
+    pub consume_um_per_min: Option<f64>,
+    pub secrete_um_per_min: Option<f64>,
+    pub consume_fmol_per_min: Option<f64>,
+    pub secrete_fmol_per_min: Option<f64>,
     pub arrest_below_um: Option<f64>,
     pub die_below_um: Option<f64>,
 }

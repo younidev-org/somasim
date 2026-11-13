@@ -40,10 +40,18 @@
       "type": "object",
       "additionalProperties": false,
       "required": ["field"],
+      "not": {
+        "anyOf": [
+          { "required": ["consume_um_per_min", "consume_fmol_per_min"], "properties": { "consume_um_per_min": { "type": "number" }, "consume_fmol_per_min": { "type": "number" } } },
+          { "required": ["secrete_um_per_min", "secrete_fmol_per_min"], "properties": { "secrete_um_per_min": { "type": "number" }, "secrete_fmol_per_min": { "type": "number" } } }
+        ]
+      },
       "properties": {
         "field": { "$ref": "#/$defs/id" },
-        "consume_um_per_min": { "type": "number", "minimum": 0 },
-        "secrete_um_per_min": { "type": "number", "minimum": 0 },
+        "consume_um_per_min": { "type": ["number", "null"], "minimum": 0 },
+        "secrete_um_per_min": { "type": ["number", "null"], "minimum": 0 },
+        "consume_fmol_per_min": { "type": ["number", "null"], "minimum": 0 },
+        "secrete_fmol_per_min": { "type": ["number", "null"], "minimum": 0 },
         "arrest_below_um": { "type": ["number", "null"], "minimum": 0, "maximum": 1e15 },
         "die_below_um": { "type": ["number", "null"], "minimum": 0, "maximum": 1e15 }
       }
