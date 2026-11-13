@@ -1,17 +1,24 @@
 //! Ordered simulation phases. The runtime samples state after a completed step.
 
 use super::{
-    Cell, CellState, Colony, MAX_CELLS, OxygenGrid, confine, sample_ball, sample_direction,
+    Cell, CellState, Colony, MAX_CELLS, ScalarField, confine, sample_ball, sample_direction,
     sphere_volume,
 };
 use anyhow::{Result, ensure};
 
 impl Colony {
     /// Evaluate cell responses, commit lifecycle changes, then advance contact and fields.
-    pub fn step(&mut self, mut oxygen: Option<&mut OxygenGrid>) -> Result<()> {
+    pub fn step(&mut self, fields: &mut [Option<ScalarField>]) -> Result<()> {
+        ensure!(
+            self.rules
+                .iter()
+                .flat_map(|rule| &rule.field_rules)
+                .all(|rule| fields.get(rule.field_index).is_some_and(Option::is_some)),
+            "cell rule references an unavailable scalar field"
+        );
         let mut rng = self.rng.clone();
         let killed = self.killed_cells(&mut rng);
-        let states = if oxygen.is_some() || !killed.is_empty() {
+        let states = if !fields.is_empty() || !killed.is_empty() {
             self.cells
                 .iter()
                 .enumerate()
@@ -19,12 +26,18 @@ impl Colony {
                     if killed.get(index) == Some(&true) {
                         return CellState::Killed;
                     }
-                    let rule = self.rules[cell.population].oxygen.zip(oxygen.as_ref());
-                    match rule {
-                        Some((rule, field)) => rule.response(field.sample(cell.position_um)),
-                        None if oxygen.is_none() && cell.arrested => CellState::Arrested,
-                        None => CellState::Growing,
+                    let mut state = CellState::Growing;
+                    for rule in &self.rules[cell.population].field_rules {
+                        let field = fields[rule.field_index]
+                            .as_ref()
+                            .expect("available scalar field");
+                        match rule.response(field.sample(cell.position_um)) {
+                            CellState::Dead => return CellState::Dead,
+                            CellState::Arrested => state = CellState::Arrested,
+                            _ => {}
+                        }
                     }
+                    state
                 })
                 .collect()
         } else {
@@ -32,13 +45,13 @@ impl Colony {
         };
         self.check_capacity(&states)?;
         self.rng = rng;
-        self.apply_cell_states(states, oxygen.as_deref_mut());
+        self.apply_cell_states(states, fields);
         self.move_grow_and_divide();
         for cell in &mut self.cells {
             confine(cell, self.bounds_um);
         }
         self.relax_contacts();
-        if let Some(field) = oxygen {
+        for field in fields.iter_mut().flatten() {
             field.advance();
         }
         Ok(())
@@ -47,7 +60,7 @@ impl Colony {
     fn check_capacity(&self, states: &[CellState]) -> Result<()> {
         let existing = self.cells.len();
         if existing > MAX_CELLS / 2 {
-            // Check capacity before changing agents, oxygen, or RNG state.
+            // Check capacity before changing agents, fields, or RNG state.
             let next_count = self
                 .cells
                 .iter()
@@ -79,7 +92,7 @@ impl Colony {
         Ok(())
     }
 
-    fn apply_cell_states(&mut self, states: Vec<CellState>, mut oxygen: Option<&mut OxygenGrid>) {
+    fn apply_cell_states(&mut self, states: Vec<CellState>, fields: &mut [Option<ScalarField>]) {
         if !states.is_empty() {
             let mut states = states.into_iter();
             self.cells.retain_mut(|cell| {
@@ -87,11 +100,15 @@ impl Colony {
                 if state == CellState::Killed {
                     return false;
                 }
-                if let Some((rule, field)) = self.rules[cell.population]
-                    .oxygen
-                    .zip(oxygen.as_deref_mut())
-                {
-                    field.consume(cell.position_um, rule.consume_um_per_step);
+                for rule in &self.rules[cell.population].field_rules {
+                    let field = fields[rule.field_index]
+                        .as_mut()
+                        .expect("available scalar field");
+                    field.exchange(
+                        cell.position_um,
+                        rule.consume_um_per_step,
+                        rule.secrete_um_per_step,
+                    );
                 }
                 cell.arrested = state == CellState::Arrested;
                 state != CellState::Dead

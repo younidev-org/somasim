@@ -8,6 +8,14 @@ Copy the [tumor spheroid](../models/tumor-spheroid) directory and edit its three
 
 The Rust solver holds all six faces at the condition's boundary concentration. It samples the nearest grid node for each cell and deducts uptake from interior nodes, with a floor of zero. The validator checks the explicit Euler stability condition using the node spacing, diffusivity, decay, and time step.
 
+## Named fields
+
+Use `environment.yaml.fields` for a list of named concentration grids. Each field has its own resolution, diffusion rate, and decay rate. Each experiment condition supplies `initial_um` and `boundary_um` for every declared field by name. These concentrations are in µM. A cell type may declare `field_rules` that refer to those names. Declare `field_response` in the experiment when using these rules, and `death` when a death threshold is present. See the [two-field signaling fixture](../tests/fixtures/engine/signaling).
+
+A rule can consume or secrete concentration in µM per minute per cell at the nearest interior grid node. Each exchange subtracts uptake down to zero, then adds secretion. Fixed boundary nodes remain unchanged. Rules read the field at the start of the step, so a receiver can respond to a new signal on the next step. Below-threshold death takes priority over arrest across all referenced fields. An arrest threshold pauses growth and movement while allowing exchange. These rules are concentration changes, with amount-based exchange left for a separate numerical contract.
+
+Named runs report each range in `field_ranges_um` and in the counts CSV. Open `vtk/field-<name>.pvd` in ParaView to inspect a field's time series. Existing single-oxygen YAML continues to use its original inputs and output names.
+
 ## Cells
 
 `types` holds reusable definitions. A population references a type by ID and supplies a count, center, and radius in micrometers. The seed fixes uniform sampling inside each sphere. IDs contain ASCII letters, digits, underscores, or hyphens.

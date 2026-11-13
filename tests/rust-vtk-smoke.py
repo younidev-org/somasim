@@ -1,4 +1,4 @@
-"""Read Rust agent and optional oxygen time series using ParaView's headless Python."""
+"""Read Rust agent and optional concentration field time series using ParaView's headless Python."""
 
 import json
 from math import isclose
@@ -50,13 +50,18 @@ for frame in (index[0], index[-1]):
 
 print(f"ParaView read {len(index)} times and both endpoint agent meshes.")
 
-oxygen_series = run / "vtk/oxygen.pvd"
-if oxygen_series.is_file():
-    oxygen = simple.PVDReader(FileName=str(oxygen_series))
-    assert list(oxygen.TimestepValues) == [frame["time_min"] for frame in index]
+series = [
+    (run / f"vtk/field-{name}.pvd", f"{name}_um", name)
+    for name in index[0].get("field_ranges_um", {})
+]
+if (run / "vtk/oxygen.pvd").is_file():
+    series.append((run / "vtk/oxygen.pvd", "oxygen_um", None))
+for path, scalar, field in series:
+    reader = simple.PVDReader(FileName=str(path))
+    assert list(reader.TimestepValues) == [frame["time_min"] for frame in index]
     for frame in (index[0], index[-1]):
-        oxygen.UpdatePipeline(frame["time_min"])
-        grid = servermanager.Fetch(oxygen)
+        reader.UpdatePipeline(frame["time_min"])
+        grid = servermanager.Fetch(reader)
         if grid.IsA("vtkMultiBlockDataSet"):
             assert grid.GetNumberOfBlocks() == 1
             grid = grid.GetBlock(0)
@@ -64,10 +69,8 @@ if oxygen_series.is_file():
         x, y, z = grid.GetDimensions()
         assert x == y == z >= 3
         data = grid.GetPointData().GetScalars()
-        assert data and data.GetName() == "oxygen_um"
+        assert data and data.GetName() == scalar
         assert data.GetNumberOfTuples() == x * y * z
-        assert all(
-            isclose(a, b, abs_tol=1e-12)
-            for a, b in zip(data.GetRange(), frame["field_range_um"])
-        )
-    print(f"ParaView read {len(index)} times and both endpoint oxygen grids.")
+        expected = frame["field_range_um"] if field is None else frame["field_ranges_um"][field]
+        assert all(isclose(a, b, abs_tol=1e-12) for a, b in zip(data.GetRange(), expected))
+    print(f"ParaView read {len(index)} times and both endpoint grids for {scalar}.")

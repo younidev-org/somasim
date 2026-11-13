@@ -22,6 +22,7 @@
         "growth_um3_per_min": { "type": "number", "minimum": 0, "default": 0 },
         "divide_at_um": { "type": ["number", "null"], "minimum": 0.01 },
         "oxygen": { "anyOf": [{ "$ref": "#/$defs/oxygen" }, { "type": "null" }] },
+        "field_rules": { "type": "array", "items": { "$ref": "#/$defs/field_rule" } },
         "interaction": { "anyOf": [{ "$ref": "#/$defs/interaction" }, { "type": "null" }] }
       }
     },
@@ -32,6 +33,18 @@
       "properties": {
         "consume_um_per_min": { "type": "number", "minimum": 0 },
         "arrest_below_um": { "type": "number", "minimum": 0, "maximum": 1e15 },
+        "die_below_um": { "type": ["number", "null"], "minimum": 0, "maximum": 1e15 }
+      }
+    },
+    "field_rule": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["field"],
+      "properties": {
+        "field": { "$ref": "#/$defs/id" },
+        "consume_um_per_min": { "type": "number", "minimum": 0 },
+        "secrete_um_per_min": { "type": "number", "minimum": 0 },
+        "arrest_below_um": { "type": ["number", "null"], "minimum": 0, "maximum": 1e15 },
         "die_below_um": { "type": ["number", "null"], "minimum": 0, "maximum": 1e15 }
       }
     },

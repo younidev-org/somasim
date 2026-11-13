@@ -3,10 +3,10 @@
 use crate::{
     Record,
     results::{self, Cell, Frame},
-    vtk::{Series, write_cells, write_oxygen},
+    vtk::{Series, write_cells, write_field},
 };
 use anyhow::{Context, Result, ensure};
-use somasim_core::{Colony, InteractionRule, OxygenGrid, OxygenRule, Population};
+use somasim_core::{Colony, FieldRule, InteractionRule, Population, ScalarField};
 use somasim_validator::ValidatedModel;
 use std::{
     fs::{self, OpenOptions},
@@ -20,11 +20,11 @@ pub(crate) fn run(
     model: &ValidatedModel,
     cancelled: impl Fn() -> bool,
 ) -> Result<()> {
-    let condition = model
+    let condition_index = model
         .experiment
         .conditions
         .iter()
-        .find(|condition| condition.id == record.condition)
+        .position(|condition| condition.id == record.condition)
         .context("saved model does not contain the recorded condition")?;
     let dt = model.experiment.time_step_min;
     let populations = model
@@ -32,11 +32,12 @@ pub(crate) fn run(
         .populations
         .iter()
         .map(|population| {
-            let cell = model
+            let (type_index, cell) = model
                 .cells
                 .types
                 .iter()
-                .find(|cell| cell.id == population.cell_type)
+                .enumerate()
+                .find(|(_, cell)| cell.id == population.cell_type)
                 .expect("validated cell type reference");
             Population {
                 count: population.count,
@@ -59,44 +60,72 @@ pub(crate) fn run(
                         })
                         .collect(),
                 }),
-                oxygen: cell.oxygen.as_ref().map(|rule| OxygenRule {
-                    consume_um_per_step: rule.consume_um_per_min * dt,
-                    arrest_below_um: rule.arrest_below_um,
-                    die_below_um: rule.die_below_um,
-                }),
+                field_rules: model
+                    .field_rules(type_index)
+                    .iter()
+                    .map(|rule| FieldRule {
+                        field_index: rule.field_index,
+                        consume_um_per_step: rule.consume_per_step,
+                        secrete_um_per_step: rule.secrete_per_step,
+                        arrest_below_um: rule.arrest_below,
+                        die_below_um: rule.die_below,
+                    })
+                    .collect(),
             }
         })
         .collect::<Vec<_>>();
     let bounds = model.environment.bounds_um.map(f64::from);
-    let field = &model.environment.field;
-    let resolution = field.resolution as usize;
-    let spacing = (bounds[1] - bounds[0]) / (resolution - 1) as f64;
-    let concentrations = [condition.initial_oxygen_um, condition.boundary_oxygen_um];
-    let active_field = concentrations[0] != concentrations[1]
-        || field.diffusion_um2_per_min > 0.0
-        || field.decay_per_min > 0.0
-        || populations
-            .iter()
-            .any(|population| population.oxygen.is_some());
-    let mut oxygen = active_field
-        .then(|| {
-            OxygenGrid::new(
-                bounds,
-                resolution,
-                concentrations,
-                field.diffusion_um2_per_min * dt / spacing.powi(2),
-                field.decay_per_min * dt,
-            )
+    let declarations = model.fields();
+    let supplies = model.field_supplies(condition_index);
+    let legacy = model.environment.field.is_some();
+    let mut fields = declarations
+        .iter()
+        .zip(supplies)
+        .enumerate()
+        .map(|(index, (field, &supply))| {
+            let resolution = field.resolution as usize;
+            let spacing = (bounds[1] - bounds[0]) / (resolution - 1) as f64;
+            let active = !legacy
+                || supply[0] != supply[1]
+                || field.diffusion_um2_per_min > 0.0
+                || field.decay_per_min > 0.0
+                || populations
+                    .iter()
+                    .any(|p| p.field_rules.iter().any(|rule| rule.field_index == index));
+            active
+                .then(|| {
+                    ScalarField::new(
+                        bounds,
+                        resolution,
+                        supply,
+                        field.diffusion_um2_per_min * dt / spacing.powi(2),
+                        field.decay_per_min * dt,
+                    )
+                })
+                .transpose()
         })
-        .transpose()?;
+        .collect::<Result<Vec<_>>>()?;
     let mut colony = Colony::new(bounds, model.experiment.seed, &populations)?;
-    let mut output = results::Writer::new(root, record)?;
+    let mut output = results::Writer::new(root, record, if legacy { &[] } else { declarations })?;
     let directory = root.join("vtk");
     fs::create_dir(&directory)?;
     let mut series = Series::create(&directory.join("cells.pvd"))?;
-    let mut oxygen_series = active_field
-        .then(|| Series::create(&directory.join("oxygen.pvd")))
-        .transpose()?;
+    let mut field_series = declarations
+        .iter()
+        .zip(&fields)
+        .map(|(field, grid)| {
+            let stem = if legacy {
+                "oxygen".into()
+            } else {
+                format!("field-{}", field.name)
+            };
+            let series = grid
+                .as_ref()
+                .map(|_| Series::create(&directory.join(format!("{stem}.pvd"))))
+                .transpose()?;
+            Ok((stem, series))
+        })
+        .collect::<Result<Vec<_>>>()?;
     let mut log = OpenOptions::new().append(true).open(root.join("run.log"))?;
     writeln!(log, "Running {} with one thread", somasim_core::VERSION)?;
     let steps = model.experiment.steps;
@@ -104,16 +133,29 @@ pub(crate) fn run(
         ensure!(!cancelled(), "run cancelled");
         if step > 0 {
             colony
-                .step(oxygen.as_mut())
+                .step(&mut fields)
                 .with_context(|| format!("advancing Rust engine at step {step}"))?;
         }
         if step % model.experiment.snapshot_interval != 0 && step != steps {
             continue;
         }
+        let ranges = fields
+            .iter()
+            .zip(supplies)
+            .map(|(grid, &supply)| grid.as_ref().map_or(supply, ScalarField::range_um));
         let frame = Frame {
             step,
             time_min: f64::from(step) * dt,
-            field_range_um: oxygen.as_ref().map_or(concentrations, OxygenGrid::range_um),
+            field_range_um: if legacy { ranges.clone().next() } else { None },
+            field_ranges_um: if legacy {
+                Default::default()
+            } else {
+                declarations
+                    .iter()
+                    .map(|field| field.name.clone())
+                    .zip(ranges)
+                    .collect()
+            },
             cells: colony
                 .cells()
                 .iter()
@@ -130,16 +172,27 @@ pub(crate) fn run(
         let name = format!("cells-{step}.vtp");
         write_cells(&directory.join(&name), &frame)?;
         series.frame(frame.time_min, &name)?;
-        if let (Some(grid), Some(series)) = (&oxygen, &mut oxygen_series) {
-            let name = format!("oxygen-{step}.vti");
-            write_oxygen(&directory.join(&name), grid, bounds[0], spacing, resolution)?;
-            series.frame(frame.time_min, &name)?;
+        for ((field, grid), (stem, series)) in
+            declarations.iter().zip(&fields).zip(&mut field_series)
+        {
+            if let (Some(grid), Some(series)) = (grid, series) {
+                let name = format!("{stem}-{step}.vti");
+                let scalar = if legacy {
+                    "oxygen_um".into()
+                } else {
+                    format!("{}_um", field.name)
+                };
+                write_field(&directory.join(&name), grid, &scalar)?;
+                series.frame(frame.time_min, &name)?;
+            }
         }
         writeln!(log, "SomaSim step {step}/{steps}")?;
     }
     series.finish()?;
-    if let Some(series) = oxygen_series {
-        series.finish()?;
+    for (_, series) in field_series {
+        if let Some(series) = series {
+            series.finish()?;
+        }
     }
     output.finish()
 }

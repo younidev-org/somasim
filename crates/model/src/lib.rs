@@ -2,7 +2,7 @@
 
 use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
-use std::{fs, path::Path};
+use std::{collections::BTreeMap, fs, path::Path};
 
 /// The three source documents, kept verbatim for the run record and desktop editor.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -55,10 +55,11 @@ impl Model {
 pub struct Environment {
     pub schema_version: u32,
     pub bounds_um: [i32; 2],
-    pub field: Field,
+    pub field: Option<Field>,
+    pub fields: Option<Vec<Field>>,
 }
 
-/// An environmental oxygen field on a cubic grid.
+/// A named concentration field in micromolar on a cubic grid.
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Field {
@@ -89,6 +90,8 @@ pub struct CellType {
     pub growth_um3_per_min: f64,
     pub divide_at_um: Option<f64>,
     pub oxygen: Option<OxygenResponse>,
+    #[serde(default)]
+    pub field_rules: Vec<FieldResponse>,
     pub interaction: Option<Interaction>,
 }
 
@@ -99,6 +102,26 @@ pub struct OxygenResponse {
     pub consume_um_per_min: f64,
     pub arrest_below_um: f64,
     pub die_below_um: Option<f64>,
+}
+
+/// Local exchanges and thresholds for one named field, in micromolar.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct FieldResponse {
+    pub field: String,
+    #[serde(default)]
+    pub consume_um_per_min: f64,
+    #[serde(default)]
+    pub secrete_um_per_min: f64,
+    pub arrest_below_um: Option<f64>,
+    pub die_below_um: Option<f64>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct FieldSupply {
+    pub initial_um: f64,
+    pub boundary_um: f64,
 }
 
 /// Per-neighbor chance to remove a cell of the target type on each step.
@@ -140,6 +163,7 @@ pub struct Experiment {
 #[serde(deny_unknown_fields)]
 pub struct Condition {
     pub id: String,
-    pub initial_oxygen_um: f64,
-    pub boundary_oxygen_um: f64,
+    pub initial_oxygen_um: Option<f64>,
+    pub boundary_oxygen_um: Option<f64>,
+    pub fields: Option<BTreeMap<String, FieldSupply>>,
 }

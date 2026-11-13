@@ -67,7 +67,10 @@ pub struct Record {
     pub steps: u32,
     pub snapshot_interval: u32,
     pub time_step_min: f64,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
     pub field: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub fields: Vec<String>,
     pub populations: Vec<String>,
     pub inputs: String,
     pub native: String,
@@ -108,7 +111,18 @@ impl Run {
             steps: model.experiment.steps,
             snapshot_interval: model.experiment.snapshot_interval,
             time_step_min: model.experiment.time_step_min,
-            field: model.environment.field.name.clone(),
+            field: model
+                .environment
+                .field
+                .as_ref()
+                .map(|field| field.name.clone())
+                .unwrap_or_default(),
+            fields: model
+                .environment
+                .fields
+                .as_ref()
+                .map(|fields| fields.iter().map(|field| field.name.clone()).collect())
+                .unwrap_or_default(),
             populations: model
                 .cells
                 .populations

@@ -67,3 +67,18 @@ fn rejects_diffusion_at_the_engines_strict_stability_limit() {
     let error = validate(Model::parse(&sources).unwrap()).unwrap_err();
     assert!(error.to_string().contains("diffusion_um2_per_min"));
 }
+
+#[test]
+fn rejects_unknown_field_rules_and_missing_condition_supplies() {
+    let fixture = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../tests/fixtures/engine/signaling");
+    let mut sources = Sources::read(&fixture).unwrap();
+    sources.cells = sources.cells.replace("field: cue", "field: unknown");
+    let error = validate(Model::parse(&sources).unwrap()).unwrap_err();
+    assert!(error.to_string().contains("unknown field unknown"));
+
+    let mut sources = Sources::read(&fixture).unwrap();
+    sources.experiment = sources.experiment.replace("nutrient:", "unknown:");
+    let error = validate(Model::parse(&sources).unwrap()).unwrap_err();
+    assert!(error.to_string().contains("missing nutrient"));
+}

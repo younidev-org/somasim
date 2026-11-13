@@ -1,12 +1,12 @@
 //! Deterministic, single-threaded spherical cells with local rules and oxygen in micrometers.
 
 mod agent;
-mod oxygen;
+mod field;
 mod scheduler;
 mod spatial;
 
 pub use agent::Cell;
-pub use oxygen::OxygenGrid;
+pub use field::ScalarField;
 
 use agent::sphere_volume;
 use anyhow::{Result, ensure};
@@ -26,7 +26,7 @@ pub struct Population {
     pub movement_um: f64,
     pub growth_um3_per_step: f64,
     pub divide_at_um: Option<f64>,
-    pub oxygen: Option<OxygenRule>,
+    pub field_rules: Vec<FieldRule>,
     pub interaction: Option<InteractionRule>,
 }
 
@@ -38,11 +38,13 @@ pub struct InteractionRule {
     pub kill_probability: f64,
 }
 
-/// A population's legacy concentration decrement and oxygen thresholds.
+/// Per-step exchanges and response thresholds for a resolved scalar field.
 #[derive(Clone, Copy)]
-pub struct OxygenRule {
+pub struct FieldRule {
+    pub field_index: usize,
     pub consume_um_per_step: f64,
-    pub arrest_below_um: f64,
+    pub secrete_um_per_step: f64,
+    pub arrest_below_um: Option<f64>,
     pub die_below_um: Option<f64>,
 }
 
@@ -54,14 +56,17 @@ enum CellState {
     Killed,
 }
 
-impl OxygenRule {
+impl FieldRule {
     fn response(self, concentration: f64) -> CellState {
         if self
             .die_below_um
             .is_some_and(|threshold| concentration < threshold)
         {
             CellState::Dead
-        } else if concentration < self.arrest_below_um {
+        } else if self
+            .arrest_below_um
+            .is_some_and(|threshold| concentration < threshold)
+        {
             CellState::Arrested
         } else {
             CellState::Growing
@@ -73,7 +78,7 @@ struct Rules {
     movement_um: f64,
     per_step: f64,
     division_volume: Option<f64>,
-    oxygen: Option<OxygenRule>,
+    field_rules: Vec<FieldRule>,
     interaction: Option<InteractionRule>,
 }
 
@@ -105,7 +110,7 @@ impl Colony {
                 movement_um: population.movement_um,
                 per_step: population.growth_um3_per_step,
                 division_volume: population.divide_at_um.map(sphere_volume),
-                oxygen: population.oxygen,
+                field_rules: population.field_rules.clone(),
                 interaction: population
                     .interaction
                     .as_ref()
@@ -280,7 +285,7 @@ mod tests {
             movement_um: 0.0,
             growth_um3_per_step: 0.0,
             divide_at_um: None,
-            oxygen: None,
+            field_rules: Vec::new(),
             interaction: None,
         }
     }
@@ -301,8 +306,8 @@ mod tests {
         let mut b = Colony::new([-80.0, 80.0], 42, &[rules]).unwrap();
         for _ in 0..8 {
             let previous = a.cells()[0].position_um;
-            a.step(None).unwrap();
-            b.step(None).unwrap();
+            a.step(&mut []).unwrap();
+            b.step(&mut []).unwrap();
             let position = a.cells()[0].position_um;
             assert_eq!(position, b.cells()[0].position_um);
             let displacement = norm(std::array::from_fn(|axis| position[axis] - previous[axis]));
@@ -320,19 +325,22 @@ mod tests {
         });
         let mut near = population(1);
         near.center_um = [10.0, 0.0, 0.0];
-        near.oxygen = Some(OxygenRule {
+        near.field_rules = vec![FieldRule {
+            field_index: 0,
+            secrete_um_per_step: 0.0,
             consume_um_per_step: 1.0,
-            arrest_below_um: 0.0,
+            arrest_below_um: Some(0.0),
             die_below_um: None,
-        });
+        }];
         let mut edge = population(1);
         edge.center_um = [0.0, 12.0, 0.0];
         let mut non_target = population(1);
         non_target.center_um = [-10.0, 0.0, 0.0];
         let mut colony =
             Colony::new([-80.0, 80.0], 42, &[attacker, near, edge, non_target]).unwrap();
-        let mut oxygen = OxygenGrid::new([-80.0, 80.0], 5, [10.0; 2], 0.0, 0.0).unwrap();
-        colony.step(Some(&mut oxygen)).unwrap();
+        let oxygen = ScalarField::new([-80.0, 80.0], 5, [10.0; 2], 0.0, 0.0).unwrap();
+        let mut fields = [Some(oxygen)];
+        colony.step(&mut fields).unwrap();
         assert_eq!(
             colony
                 .cells()
@@ -341,7 +349,7 @@ mod tests {
                 .collect::<Vec<_>>(),
             [1, 3, 4]
         );
-        assert_eq!(oxygen.range_um(), [10.0; 2]);
+        assert_eq!(fields[0].as_ref().unwrap().range_um(), [10.0; 2]);
     }
 
     #[test]
@@ -362,7 +370,7 @@ mod tests {
             });
             let mut colony =
                 Colony::new([-80.0, 80.0], seed, &[first, second, population(1)]).unwrap();
-            colony.step(None).unwrap();
+            colony.step(&mut []).unwrap();
             colony.cells().len() == 3
         };
         assert!((1..=128).any(|seed| survives(seed, 0.0) && !survives(seed, 0.5)));
@@ -395,7 +403,7 @@ mod tests {
     #[test]
     fn coincident_pair_separates_symmetrically() {
         let mut colony = Colony::new([-80.0, 80.0], 42, &[population(2)]).unwrap();
-        colony.step(None).unwrap();
+        colony.step(&mut []).unwrap();
         let [a, b] = colony.cells() else {
             panic!("expected two cells")
         };
@@ -408,7 +416,7 @@ mod tests {
         let mut rules = population(2);
         rules.diameter_um = 0.01;
         let mut colony = Colony::new([-80.0, 80.0], 42, &[rules]).unwrap();
-        colony.step(None).unwrap();
+        colony.step(&mut []).unwrap();
         let [a, b] = colony.cells() else {
             panic!("expected two cells")
         };
@@ -421,7 +429,7 @@ mod tests {
         rules.divide_at_um = Some(8.0);
         let mut colony = Colony::new([-80.0, 80.0], 42, &[rules]).unwrap();
         let volume = colony.cells()[0].volume_um3;
-        colony.step(None).unwrap();
+        colony.step(&mut []).unwrap();
         let [a, b] = colony.cells() else {
             panic!("expected two cells")
         };
@@ -434,20 +442,23 @@ mod tests {
     fn division_keeps_survivor_ids_after_removal_and_defers_daughter_growth() {
         let survivor = population(1);
         let mut victim = population(1);
-        victim.oxygen = Some(OxygenRule {
+        victim.field_rules = vec![FieldRule {
+            field_index: 0,
+            secrete_um_per_step: 0.0,
             consume_um_per_step: 0.0,
-            arrest_below_um: 1.0,
+            arrest_below_um: Some(1.0),
             die_below_um: Some(1.0),
-        });
+        }];
         let mut parent = population(1);
         parent.center_um = [30.0, 0.0, 0.0];
         parent.divide_at_um = Some(8.0);
         parent.growth_um3_per_step = 10.0;
         let mut colony = Colony::new([-80.0, 80.0], 42, &[survivor, victim, parent]).unwrap();
-        let mut field = OxygenGrid::new([-80.0, 80.0], 5, [0.0; 2], 0.0, 0.0).unwrap();
+        let field = ScalarField::new([-80.0, 80.0], 5, [0.0; 2], 0.0, 0.0).unwrap();
+        let mut fields = [Some(field)];
         let parent_volume = colony.cells()[2].volume_um3;
 
-        colony.step(Some(&mut field)).unwrap();
+        colony.step(&mut fields).unwrap();
         let ids = |colony: &Colony| {
             colony
                 .cells()
@@ -459,7 +470,7 @@ mod tests {
         assert_eq!(colony.cells()[2].population, 2);
         assert_eq!(colony.cells()[2].volume_um3, parent_volume / 2.0);
 
-        colony.step(Some(&mut field)).unwrap();
+        colony.step(&mut fields).unwrap();
         assert_eq!(ids(&colony), [1, 3, 4]);
         assert_eq!(colony.cells()[2].volume_um3, parent_volume / 2.0 + 10.0);
     }
@@ -470,7 +481,7 @@ mod tests {
         rules.center_um = [80.0; 3];
         let mut colony = Colony::new([-80.0, 80.0], 42, &[rules]).unwrap();
         for _ in 0..4 {
-            colony.step(None).unwrap();
+            colony.step(&mut []).unwrap();
         }
         for (index, a) in colony.cells().iter().enumerate() {
             assert!(
@@ -496,33 +507,36 @@ mod tests {
         rules.movement_um = 0.5;
         rules.divide_at_um = Some(9.0);
         rules.growth_um3_per_step = 50.0;
-        rules.oxygen = Some(OxygenRule {
+        rules.field_rules = vec![FieldRule {
+            field_index: 0,
+            secrete_um_per_step: 0.0,
             consume_um_per_step: 3.0,
-            arrest_below_um: 6.0,
+            arrest_below_um: Some(6.0),
             die_below_um: Some(2.0),
-        });
+        }];
         let mut colony = Colony::new([-20.0, 20.0], 42, &[rules]).unwrap();
-        let mut oxygen = OxygenGrid::new([-20.0, 20.0], 5, [8.0, 40.0], 0.0, 0.0).unwrap();
-        colony.step(Some(&mut oxygen)).unwrap();
+        let oxygen = ScalarField::new([-20.0, 20.0], 5, [8.0, 40.0], 0.0, 0.0).unwrap();
+        let mut fields = [Some(oxygen)];
+        colony.step(&mut fields).unwrap();
         let diameter = colony.cells()[0].diameter_um();
         let position = colony.cells()[0].position_um;
         assert_ne!(position, [0.0; 3]);
         assert!(!colony.cells()[0].arrested);
-        assert_eq!(oxygen.range_um(), [5.0, 40.0]);
-        colony.step(Some(&mut oxygen)).unwrap();
-        colony.step(Some(&mut oxygen)).unwrap();
+        assert_eq!(fields[0].as_ref().unwrap().range_um(), [5.0, 40.0]);
+        colony.step(&mut fields).unwrap();
+        colony.step(&mut fields).unwrap();
         assert_eq!(colony.cells().len(), 1);
         assert!(colony.cells()[0].arrested);
         assert_eq!(colony.cells()[0].diameter_um(), diameter);
         assert_eq!(colony.cells()[0].position_um, position);
-        colony.step(Some(&mut oxygen)).unwrap();
+        colony.step(&mut fields).unwrap();
         assert!(colony.cells().is_empty());
     }
 
     #[test]
     fn empty_colony_can_step() {
         let mut colony = Colony::new([-80.0, 80.0], 42, &[]).unwrap();
-        colony.step(None).unwrap();
+        colony.step(&mut []).unwrap();
         assert!(colony.cells().is_empty());
     }
 
@@ -532,7 +546,7 @@ mod tests {
         rules.divide_at_um = Some(8.0);
         let mut colony = Colony::new([-80.0, 80.0], 42, &[rules]).unwrap();
         let volume = colony.cells()[0].volume_um3;
-        assert!(colony.step(None).is_err());
+        assert!(colony.step(&mut []).is_err());
         assert_eq!(colony.cells().len(), MAX_CELLS / 2 + 1);
         assert_eq!(colony.cells()[0].volume_um3, volume);
         assert_eq!(colony.cells()[0].position_um, [0.0; 3]);

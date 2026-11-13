@@ -62,9 +62,16 @@ export function Counts({ data, selected }: { data: Results; selected: Snapshot }
           </tr>
         ))}</tbody>
       </table>
-      <p className="field-range">
-        Oxygen range {selected.field_range_um.map(value => value.toPrecision(3)).join("–")} µM
-      </p>
+      {selected.field_range_um && (
+        <p className="field-range">
+          Oxygen range {selected.field_range_um.map(value => value.toPrecision(3)).join("–")} µM
+        </p>
+      )}
+      {Object.entries(selected.field_ranges_um ?? {}).map(([name, range]) => (
+        <p className="field-range" key={name}>
+          {name} range {range.map(value => value.toPrecision(3)).join("–")} µM
+        </p>
+      ))}
     </section>
   );
 }

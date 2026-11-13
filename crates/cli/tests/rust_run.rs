@@ -169,3 +169,47 @@ fn records_initial_and_off_interval_final_frames_reproducibly() {
         ]
     );
 }
+
+#[test]
+fn named_fields_deliver_a_signal_on_the_next_step() {
+    let tmp = tempfile::tempdir().unwrap();
+    let output = tmp.path().join("run");
+    let model = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/fixtures/engine/signaling");
+    let result = Command::new(env!("CARGO_BIN_EXE_somasim"))
+        .arg("run")
+        .arg(model)
+        .arg(&output)
+        .output()
+        .unwrap();
+    assert!(
+        result.status.success(),
+        "{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+
+    let index: Value =
+        serde_json::from_slice(&fs::read(output.join("results/index.json")).unwrap()).unwrap();
+    let frames = index["snapshots"].as_array().unwrap();
+    assert_eq!(frames[1]["arrested"], serde_json::json!([0, 1]));
+    assert_eq!(frames[2]["arrested"], serde_json::json!([0, 0]));
+    assert_eq!(
+        frames[1]["field_ranges_um"],
+        serde_json::json!({"cue": [0.0, 2.0], "nutrient": [4.5, 10.0]})
+    );
+    assert_eq!(
+        frames[2]["field_ranges_um"],
+        serde_json::json!({"cue": [0.0, 4.0], "nutrient": [1.75, 10.0]})
+    );
+    for field in ["cue", "nutrient"] {
+        assert!(output.join(format!("vtk/field-{field}.pvd")).is_file());
+        assert!(output.join(format!("vtk/field-{field}-2.vti")).is_file());
+    }
+    let csv = fs::read_to_string(output.join("results/counts.csv")).unwrap();
+    assert!(
+        csv.lines()
+            .next()
+            .unwrap()
+            .ends_with("min_cue_um,max_cue_um,min_nutrient_um,max_nutrient_um")
+    );
+    assert!(csv.lines().last().unwrap().ends_with(",0,4,1.75,10"));
+}

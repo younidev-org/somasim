@@ -13,7 +13,7 @@
     "snapshot_interval": { "type": "integer", "minimum": 1, "maximum": 4294967295 },
     "capabilities": {
       "type": "array", "uniqueItems": true,
-      "items": { "enum": ["mechanics", "movement", "growth", "division", "death", "diffusion", "oxygen_response", "local_interactions"] },
+      "items": { "enum": ["mechanics", "movement", "growth", "division", "death", "diffusion", "oxygen_response", "local_interactions", "field_response"] },
       "allOf": [
         { "contains": { "const": "mechanics" } },
         { "contains": { "const": "diffusion" } }
@@ -24,11 +24,28 @@
       "items": {
         "type": "object",
         "additionalProperties": false,
-        "required": ["id", "initial_oxygen_um", "boundary_oxygen_um"],
+        "required": ["id"],
+        "oneOf": [
+          { "required": ["initial_oxygen_um", "boundary_oxygen_um"], "not": { "required": ["fields"] } },
+          { "required": ["fields"], "not": { "anyOf": [{ "required": ["initial_oxygen_um"] }, { "required": ["boundary_oxygen_um"] }] } }
+        ],
         "properties": {
           "id": { "type": "string", "pattern": "^[A-Za-z0-9_-]{1,64}$" },
           "initial_oxygen_um": { "type": "number", "minimum": 0, "maximum": 1e15 },
-          "boundary_oxygen_um": { "type": "number", "minimum": 0, "maximum": 1e15 }
+          "boundary_oxygen_um": { "type": "number", "minimum": 0, "maximum": 1e15 },
+          "fields": {
+            "type": "object",
+            "minProperties": 1,
+            "additionalProperties": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["initial_um", "boundary_um"],
+              "properties": {
+                "initial_um": { "type": "number", "minimum": 0, "maximum": 1e15 },
+                "boundary_um": { "type": "number", "minimum": 0, "maximum": 1e15 }
+              }
+            }
+          }
         }
       }
     }

@@ -2,7 +2,7 @@
 
 use crate::results::Frame;
 use anyhow::{Context, Result};
-use somasim_core::OxygenGrid;
+use somasim_core::ScalarField;
 use std::{
     fs::File,
     io::{BufWriter, Write},
@@ -95,14 +95,9 @@ pub(crate) fn write_cells(path: &Path, frame: &Frame) -> Result<()> {
     Ok(())
 }
 
-pub(crate) fn write_oxygen(
-    path: &Path,
-    grid: &OxygenGrid,
-    origin: f64,
-    spacing: f64,
-    resolution: usize,
-) -> Result<()> {
+pub(crate) fn write_field(path: &Path, grid: &ScalarField, scalar: &str) -> Result<()> {
     // Keep f64 geometry and stream base64 to avoid vtkio's full-document XML buffers.
+    let (origin, spacing, resolution) = grid.geometry();
     let last = resolution - 1;
     let extent = format!("0 {last} 0 {last} 0 {last}");
     let bytes = IOBuffer::F64(grid.values().to_vec()).into_bytes_with_size(
@@ -115,7 +110,7 @@ pub(crate) fn write_oxygen(
         file,
         r#"<VTKFile type="ImageData" version="1.0" byte_order="LittleEndian" header_type="UInt64">
 <ImageData WholeExtent="{extent}" Origin="{origin} {origin} {origin}" Spacing="{spacing} {spacing} {spacing}">
-<Piece Extent="{extent}"><PointData Scalars="oxygen_um"><DataArray type="Float64" Name="oxygen_um" format="binary">"#
+<Piece Extent="{extent}"><PointData Scalars="{scalar}"><DataArray type="Float64" Name="{scalar}" format="binary">"#
     )?;
     let mut encoder = base64::write::EncoderWriter::new(&mut file, base64::STANDARD);
     encoder.write_all(&bytes)?;

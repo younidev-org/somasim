@@ -15,7 +15,8 @@ export interface Snapshot {
   total: number;
   counts: number[];
   arrested: number[];
-  field_range_um: [number, number];
+  field_range_um?: [number, number];
+  field_ranges_um?: Record<string, [number, number]>;
 }
 
 export interface Results {

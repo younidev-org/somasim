@@ -4,6 +4,7 @@ use crate::Record;
 use anyhow::{Result, ensure};
 use serde::{Deserialize, Serialize};
 use std::{
+    collections::BTreeMap,
     fs::{self, File},
     io::{BufWriter, Write},
     path::Path,
@@ -26,7 +27,10 @@ pub struct Cell {
 pub struct Frame {
     pub step: u32,
     pub time_min: f64,
-    pub field_range_um: [f64; 2],
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub field_range_um: Option<[f64; 2]>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub field_ranges_um: BTreeMap<String, [f64; 2]>,
     pub cells: Vec<Cell>,
 }
 
@@ -38,7 +42,10 @@ pub struct Snapshot {
     pub total: usize,
     pub counts: Vec<usize>,
     pub arrested: Vec<usize>,
-    pub field_range_um: [f64; 2],
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub field_range_um: Option<[f64; 2]>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub field_ranges_um: BTreeMap<String, [f64; 2]>,
 }
 
 /// Snapshot order and population names shared by the CLI and desktop.
@@ -53,21 +60,33 @@ pub(crate) struct Writer {
     path: std::path::PathBuf,
     metrics: BufWriter<File>,
     results: Results,
+    fields: Vec<String>,
 }
 
 impl Writer {
-    pub(crate) fn new(root: &Path, record: &Record) -> Result<Self> {
+    pub(crate) fn new(
+        root: &Path,
+        record: &Record,
+        fields: &[somasim_model::Field],
+    ) -> Result<Self> {
         let path = root.join("results");
         fs::create_dir(&path)?;
         let mut metrics = BufWriter::new(File::create(path.join("counts.csv"))?);
-        write!(metrics, "step,time_min,total,field_min_um,field_max_um")?;
+        write!(metrics, "step,time_min,total")?;
+        if fields.is_empty() {
+            write!(metrics, ",field_min_um,field_max_um")?;
+        }
         for name in &record.populations {
             write!(metrics, ",count_{name},arrested_{name}")?;
+        }
+        for field in fields {
+            write!(metrics, ",min_{}_um,max_{}_um", field.name, field.name)?;
         }
         writeln!(metrics)?;
         Ok(Self {
             path,
             metrics,
+            fields: fields.iter().map(|field| field.name.clone()).collect(),
             results: Results {
                 populations: record.populations.clone(),
                 snapshots: Vec::new(),
@@ -77,11 +96,16 @@ impl Writer {
 
     pub(crate) fn frame(&mut self, frame: &Frame) -> Result<()> {
         let step = frame.step;
-        let [min, max] = frame.field_range_um;
-        ensure!(
-            min >= 0.0 && max >= min,
-            "invalid field concentration range at step {step}"
-        );
+        for &[min, max] in frame
+            .field_range_um
+            .iter()
+            .chain(frame.field_ranges_um.values())
+        {
+            ensure!(
+                min >= 0.0 && max >= min && max.is_finite(),
+                "invalid field concentration range at step {step}"
+            );
+        }
         let mut counts = vec![0; self.results.populations.len()];
         let mut arrested = counts.clone();
         for cell in &frame.cells {
@@ -93,13 +117,16 @@ impl Writer {
             arrested[cell.population] += usize::from(cell.arrested);
         }
         let total = frame.cells.len();
-        write!(
-            self.metrics,
-            "{step},{},{total},{min},{max}",
-            frame.time_min
-        )?;
+        write!(self.metrics, "{step},{},{total}", frame.time_min)?;
+        if let Some([min, max]) = frame.field_range_um {
+            write!(self.metrics, ",{min},{max}")?;
+        }
         for (count, arrested) in counts.iter().zip(&arrested) {
             write!(self.metrics, ",{count},{arrested}")?;
+        }
+        for name in &self.fields {
+            let [min, max] = frame.field_ranges_um[name];
+            write!(self.metrics, ",{min},{max}")?;
         }
         writeln!(self.metrics)?;
         let mut snapshot = BufWriter::new(File::create(self.path.join(format!("{step}.json")))?);
@@ -112,6 +139,7 @@ impl Writer {
             counts,
             arrested,
             field_range_um: frame.field_range_um,
+            field_ranges_um: frame.field_ranges_um.clone(),
         });
         Ok(())
     }

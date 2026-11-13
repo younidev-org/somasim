@@ -6,15 +6,49 @@ use std::{collections::HashSet, ops::Deref};
 
 /// A model the simulator can execute. The validated fields are read-only.
 #[derive(Debug)]
-pub struct ValidatedModel(Model);
+pub struct ValidatedModel {
+    model: Model,
+    field_supplies: Vec<Vec<[f64; 2]>>,
+    field_rules: Vec<Vec<ResolvedFieldRule>>,
+}
+
+/// Index into the validated field declaration order and resolved per-step rule.
+#[derive(Debug)]
+pub struct ResolvedFieldRule {
+    pub field_index: usize,
+    pub consume_per_step: f64,
+    pub secrete_per_step: f64,
+    pub arrest_below: Option<f64>,
+    pub die_below: Option<f64>,
+}
+
+impl ValidatedModel {
+    pub fn field_supplies(&self, condition_index: usize) -> &[[f64; 2]] {
+        &self.field_supplies[condition_index]
+    }
+
+    pub fn field_rules(&self, type_index: usize) -> &[ResolvedFieldRule] {
+        &self.field_rules[type_index]
+    }
+
+    pub fn fields(&self) -> &[somasim_model::Field] {
+        self.environment
+            .fields
+            .as_deref()
+            .unwrap_or(self.environment.field.as_slice())
+    }
+}
 
 impl Deref for ValidatedModel {
     type Target = Model;
 
     fn deref(&self) -> &Self::Target {
-        &self.0
+        &self.model
     }
 }
+
+// Bound per-step secretion so accumulation over the maximum run cannot overflow.
+const MAX_SECRETION_PER_STEP_UM: f64 = 1e15;
 
 const CAPABILITIES: &[&str] = &[
     "mechanics",
@@ -24,6 +58,7 @@ const CAPABILITIES: &[&str] = &[
     "death",
     "diffusion",
     "oxygen_response",
+    "field_response",
     "local_interactions",
 ];
 
@@ -50,36 +85,64 @@ pub fn validate(model: Model) -> Result<ValidatedModel> {
         "environment.yaml.bounds_um: expected increasing bounds within ±1000000"
     );
     let width = f64::from(max - min);
-    let field = &environment.field;
-    identifier(&field.name, "environment.yaml.field.name")?;
+    let legacy = environment.field.is_some();
     ensure!(
-        (3..=256).contains(&field.resolution),
-        "environment.yaml.field.resolution: expected 3 to 256"
+        legacy != environment.fields.is_some(),
+        "environment.yaml: specify exactly one of field or fields"
     );
-    number(
-        field.diffusion_um2_per_min,
-        0.0,
-        f64::MAX,
-        "environment.yaml.field.diffusion_um2_per_min",
-    )?;
-    number(
-        field.decay_per_min,
-        0.0,
-        f64::MAX,
-        "environment.yaml.field.decay_per_min",
-    )?;
+    let fields = environment
+        .fields
+        .as_deref()
+        .unwrap_or(environment.field.as_slice());
+    ensure!(
+        !fields.is_empty(),
+        "environment.yaml.fields: expected at least one field"
+    );
     number(
         experiment.time_step_min,
         f64::MIN_POSITIVE,
         f64::MAX,
         "experiment.yaml.time_step_min",
     )?;
-    let spacing = width / f64::from(field.resolution - 1);
     let dt = experiment.time_step_min;
-    let diffusion_step = field.diffusion_um2_per_min * dt / spacing.powi(2);
+    let mut field_names = HashSet::new();
+    let mut nodes = 0;
+    for field in fields {
+        let path = if legacy {
+            "environment.yaml.field".into()
+        } else {
+            format!("environment.yaml.fields[{}]", field.name)
+        };
+        unique(&mut field_names, &field.name, &path)?;
+        ensure!(
+            (3..=256).contains(&field.resolution),
+            "{path}.resolution: expected 3 to 256"
+        );
+        nodes += u64::from(field.resolution).pow(3);
+        number(
+            field.diffusion_um2_per_min,
+            0.0,
+            f64::MAX,
+            &format!("{path}.diffusion_um2_per_min"),
+        )?;
+        number(
+            field.decay_per_min,
+            0.0,
+            f64::MAX,
+            &format!("{path}.decay_per_min"),
+        )?;
+        let spacing = width / f64::from(field.resolution - 1);
+        let diffusion_step = field.diffusion_um2_per_min * dt / spacing.powi(2);
+        ensure!(
+            diffusion_step < 1.0 / 6.0 && 6.0 * diffusion_step + field.decay_per_min * dt <= 1.0,
+            "{path}.diffusion_um2_per_min: unstable diffusion/decay at this resolution and time_step_min"
+        );
+    }
+    // shortcut: cap both grid buffers at the existing maximum single-grid allocation.
+    const MAX_FIELD_NODES: u64 = 256u64.pow(3);
     ensure!(
-        diffusion_step < 1.0 / 6.0 && 6.0 * diffusion_step + field.decay_per_min * dt <= 1.0,
-        "environment.yaml.field.diffusion_um2_per_min: unstable diffusion/decay at this resolution and time_step_min"
+        nodes <= MAX_FIELD_NODES,
+        "environment.yaml.fields: at most {MAX_FIELD_NODES} total grid nodes"
     );
     ensure!(
         experiment.seed > 0,
@@ -122,26 +185,69 @@ pub fn validate(model: Model) -> Result<ValidatedModel> {
         !experiment.conditions.is_empty(),
         "experiment.yaml.conditions: expected at least one condition"
     );
+    let mut field_supplies = Vec::new();
     for condition in &experiment.conditions {
-        unique(&mut ids, &condition.id, "experiment.yaml.conditions")?;
-        number(
-            condition.initial_oxygen_um,
-            0.0,
-            1e15,
-            "experiment.yaml.conditions.initial_oxygen_um",
-        )?;
-        number(
-            condition.boundary_oxygen_um,
-            0.0,
-            1e15,
-            "experiment.yaml.conditions.boundary_oxygen_um",
-        )?;
+        let path = format!("experiment.yaml.conditions[{}]", condition.id);
+        unique(&mut ids, &condition.id, &path)?;
+        let supplies = if legacy {
+            ensure!(
+                condition.fields.is_none(),
+                "{path}: use legacy oxygen values with environment.field"
+            );
+            vec![[
+                condition
+                    .initial_oxygen_um
+                    .ok_or_else(|| anyhow::anyhow!("{path}: missing initial_oxygen_um"))?,
+                condition
+                    .boundary_oxygen_um
+                    .ok_or_else(|| anyhow::anyhow!("{path}: missing boundary_oxygen_um"))?,
+            ]]
+        } else {
+            ensure!(
+                condition.initial_oxygen_um.is_none() && condition.boundary_oxygen_um.is_none(),
+                "{path}: use named field supplies with environment.fields"
+            );
+            let supplied = condition
+                .fields
+                .as_ref()
+                .ok_or_else(|| anyhow::anyhow!("{path}: missing fields"))?;
+            ensure!(
+                supplied.len() == fields.len(),
+                "{path}.fields: supply every declared field exactly once"
+            );
+            fields
+                .iter()
+                .map(|field| {
+                    let supply = supplied
+                        .get(&field.name)
+                        .ok_or_else(|| anyhow::anyhow!("{path}.fields: missing {}", field.name))?;
+                    Ok([supply.initial_um, supply.boundary_um])
+                })
+                .collect::<Result<Vec<_>>>()?
+        };
+        for (field, [initial, boundary]) in fields.iter().zip(&supplies) {
+            number(
+                *initial,
+                0.0,
+                1e15,
+                &format!("{path}.{}.initial", field.name),
+            )?;
+            number(
+                *boundary,
+                0.0,
+                1e15,
+                &format!("{path}.{}.boundary", field.name),
+            )?;
+        }
+        field_supplies.push(supplies);
     }
+    let mut field_rules = Vec::new();
     let mut types = HashSet::new();
     for cell in &cells.types {
         let path = format!("cells.yaml.types[{}]", cell.id);
         unique(&mut types, &cell.id, "cells.yaml.types")?;
-        let number_at = |value, min, max, key| number(value, min, max, &format!("{path}.{key}"));
+        let number_at =
+            |value, min, max, key: &str| number(value, min, max, &format!("{path}.{key}"));
         number_at(cell.diameter_um, 0.01, width, "diameter_um")?;
         number_at(cell.movement_um, 0.0, width, "movement_um")?;
         number_at(cell.growth_um3_per_min, 0.0, f64::MAX, "growth_um3_per_min")?;
@@ -159,24 +265,87 @@ pub fn validate(model: Model) -> Result<ValidatedModel> {
             require("division", &path)?;
             number_at(diameter, cell.diameter_um, width, "divide_at_um")?;
         }
+        let mut rules = Vec::new();
         if let Some(rule) = &cell.oxygen {
+            ensure!(
+                legacy,
+                "{path}.oxygen: use field_rules with environment.fields"
+            );
             require("oxygen_response", &path)?;
-            number_at(
+            rules.push((
+                0,
                 rule.consume_um_per_min,
                 0.0,
-                f64::MAX,
-                "oxygen.consume_um_per_min",
-            )?;
-            ensure!(
-                (rule.consume_um_per_min * dt).is_finite(),
-                "{path}.oxygen.consume_um_per_min: consumption per step must be finite"
-            );
-            number_at(rule.arrest_below_um, 0.0, 1e15, "oxygen.arrest_below_um")?;
-            if let Some(threshold) = rule.die_below_um {
-                require("death", &path)?;
-                number_at(threshold, 0.0, rule.arrest_below_um, "oxygen.die_below_um")?;
+                Some(rule.arrest_below_um),
+                rule.die_below_um,
+            ));
+        }
+        if !cell.field_rules.is_empty() {
+            ensure!(cell.oxygen.is_none(), "{path}: use oxygen or field_rules");
+            require("field_response", &path)?;
+            let mut targets = HashSet::new();
+            for rule in &cell.field_rules {
+                let index = fields
+                    .iter()
+                    .position(|field| field.name == rule.field)
+                    .ok_or_else(|| {
+                        anyhow::anyhow!("{path}.field_rules: unknown field {}", rule.field)
+                    })?;
+                ensure!(
+                    targets.insert(index),
+                    "{path}.field_rules: duplicate field {}",
+                    rule.field
+                );
+                rules.push((
+                    index,
+                    rule.consume_um_per_min,
+                    rule.secrete_um_per_min,
+                    rule.arrest_below_um,
+                    rule.die_below_um,
+                ));
             }
         }
+        field_rules.push(
+            rules
+                .into_iter()
+                .map(|(index, consume, secrete, arrest, die)| {
+                    let rule = format!("field_rules[{}]", fields[index].name);
+                    for (rate, name) in [
+                        (consume, "consume_um_per_min"),
+                        (secrete, "secrete_um_per_min"),
+                    ] {
+                        number_at(rate, 0.0, f64::MAX, &format!("{rule}.{name}"))?;
+                        ensure!(
+                            (rate * dt).is_finite(),
+                            "{path}.{rule}.{name}: exchange per step must be finite"
+                        );
+                    }
+                    ensure!(
+                        secrete * dt <= MAX_SECRETION_PER_STEP_UM,
+                        "{path}.{rule}.secrete_um_per_min: secretion per step must be at most {MAX_SECRETION_PER_STEP_UM}"
+                    );
+                    if let Some(threshold) = arrest {
+                        number_at(threshold, 0.0, 1e15, &format!("{rule}.arrest_below_um"))?;
+                    }
+                    if let Some(threshold) = die {
+                        require("death", &path)?;
+                        number_at(
+                            threshold,
+                            0.0,
+                            arrest.unwrap_or(1e15),
+                            &format!("{rule}.die_below_um"),
+                        )?;
+                    }
+                    Ok(ResolvedFieldRule {
+                        field_index: index,
+                        consume_per_step: consume * dt,
+                        secrete_per_step: secrete * dt,
+                        arrest_below: arrest,
+                        die_below: die,
+                    })
+                })
+                .collect::<Result<Vec<_>>>()?,
+        );
         if let Some(rule) = &cell.interaction {
             require("local_interactions", &path)?;
             require("death", &path)?;
@@ -225,7 +394,11 @@ pub fn validate(model: Model) -> Result<ValidatedModel> {
             "{path}.center_um: the seeded sphere must fit inside bounds_um"
         );
     }
-    Ok(ValidatedModel(model))
+    Ok(ValidatedModel {
+        model,
+        field_supplies,
+        field_rules,
+    })
 }
 
 fn number(value: f64, min: f64, max: f64, path: &str) -> Result<()> {
