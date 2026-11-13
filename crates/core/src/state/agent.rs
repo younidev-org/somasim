@@ -9,6 +9,8 @@ use crate::PopulationId;
 use nalgebra::Vector3;
 // Draw proposal coordinates from the run’s seeded stream.
 use rand::{RngExt, rngs::SmallRng};
+// Resolve stable IDs independently of the ordered vector used by the scheduler.
+use std::collections::HashMap;
 // Use the same spherical conversion constant for volume and diameter.
 use std::f64::consts::PI;
 
@@ -59,11 +61,13 @@ pub(crate) fn sphere_volume(diameter: f64) -> f64 {
     (PI / 6.0) * diameter.powi(3)
 }
 
-/// Keep cells contiguous for ordered sweeps. An index is valid only until the
-/// next removal or insertion, so exported observations use monotonic IDs.
+/// Keep cells contiguous for ordered sweeps and resolve stable IDs through a separate map.
+/// Lifecycle commits maintain the map without using its iteration order for any phase.
 pub(crate) struct Agents {
     /// Ordered live cells used for deterministic traversal and snapshot construction.
     pub(crate) cells: Vec<Cell>,
+    /// Live IDs mapped to current vector slots. Storage compaction can change these slots.
+    slots_by_id: HashMap<u64, usize>,
     /// Next unused identity, independent of slots freed by removals.
     pub(crate) next_id: u64,
 }
@@ -81,8 +85,77 @@ impl Agents {
         Self {
             // Keep live cells contiguous and preserve their insertion order.
             cells: Vec::new(),
+            // Only live agents need entries, even in runs with many past births.
+            slots_by_id: HashMap::new(),
             // Start the run’s ID sequence at one, independent of storage slots.
             next_id: 1,
+        }
+    }
+
+    /// Resolve an ID against committed storage. Use this for identity-based observation.
+    ///
+    /// # Parameters
+    /// - `self` — Storage with its lookup maintained by lifecycle commits.
+    /// - `id` — Run-local stable cell ID.
+    ///
+    /// # Returns
+    /// The live cell, or `None` for an unknown or removed ID.
+    pub(crate) fn cell(&self, id: u64) -> Option<&Cell> {
+        // Read the current slot without depending on hash iteration order.
+        let &slot = self.slots_by_id.get(&id)?;
+        // Borrow the same cell used by ordered traversal and snapshots.
+        self.cells.get(slot)
+    }
+
+    /// Append committed cells in the supplied order. Use for founders and staged births
+    /// after assigning each cell a fresh ID.
+    ///
+    /// # Parameters
+    /// - `self` — Live storage receiving the batch.
+    /// - `cells` — Cells with unique, newly allocated IDs in commit order.
+    ///
+    /// # Returns
+    /// Updates storage and makes the appended IDs available for lookup.
+    pub(crate) fn append(&mut self, cells: impl IntoIterator<Item = Cell>) {
+        // Visit births in staging order to preserve later traversal.
+        for cell in cells {
+            // Appending leaves all existing slots valid.
+            self.slots_by_id.insert(cell.id, self.cells.len());
+            // Publish the cell at the slot just assigned to its ID.
+            self.cells.push(cell);
+        }
+    }
+
+    /// Apply one lifecycle commit in original storage order. Refresh the lookup only if
+    /// cells were removed, because stable compaction can shift the surviving slots.
+    ///
+    /// # Parameters
+    /// - `self` — Starting live storage.
+    /// - `keep` — Commit callback that can update a cell and returns whether it survives.
+    ///   The callback must preserve the cell ID.
+    ///
+    /// # Returns
+    /// Compacts storage and removes stale IDs before the next phase.
+    pub(crate) fn retain(&mut self, keep: impl FnMut(&mut Cell) -> bool) {
+        // Remember the count so a step without deaths can skip reindexing.
+        let before = self.cells.len();
+        // Commit each fate once and preserve the original order of survivors.
+        self.cells.retain_mut(keep);
+        // A shorter vector means old slots can no longer be trusted.
+        if self.cells.len() != before {
+            // Drop stale IDs while reusing the map allocation.
+            self.slots_by_id.clear();
+            // Rebuild from surviving cells, which define the new slots.
+            self.slots_by_id.extend(
+                // Read live cells in their compacted order.
+                self.cells
+                    // Borrow each cell to recover its stable ID.
+                    .iter()
+                    // Enumerate the new slots after compaction.
+                    .enumerate()
+                    // Index the stable ID by its current slot.
+                    .map(|(slot, cell)| (cell.id, slot)),
+            );
         }
     }
 }

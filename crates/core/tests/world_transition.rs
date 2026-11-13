@@ -2,6 +2,61 @@
 
 use somasim_core::{FieldRule, Population, ScalarField, World};
 
+/// Remove the first founder and divide the second during the same step. This forces the
+/// parent into a different storage slot and publishes its daughter at the completed boundary.
+///
+/// # Panics
+/// Panics if lookup confuses a stable ID with a slot or exposes the wrong generation.
+#[test]
+fn live_id_lookup_tracks_compaction_and_births() {
+    // At zero concentration, only the founder with a lethal threshold is removed.
+    let victim = Population {
+        count: 1,
+        center_um: [-10.0, 0.0, 0.0],
+        radius_um: 0.0,
+        diameter_um: 2.0,
+        movement_um: 0.0,
+        growth_um3_per_step: 0.0,
+        divide_at_um: None,
+        field_rules: vec![FieldRule {
+            field_index: 0,
+            consume_um_per_step: 0.0,
+            secrete_um_per_step: 0.0,
+            arrest_below_um: None,
+            die_below_um: Some(1.0),
+        }],
+        interaction: None,
+    };
+    // Start at the threshold to divide exactly once without further growth.
+    let parent = Population {
+        center_um: [10.0, 0.0, 0.0],
+        divide_at_um: Some(2.0),
+        field_rules: Vec::new(),
+        interaction: None,
+        ..victim
+    };
+    let bounds = [-20.0, 20.0];
+    let field = ScalarField::new(bounds, 5, [0.0; 2], 0.0, 0.0).unwrap();
+    let mut world = World::new(bounds, 42, &[victim, parent], vec![Some(field)]).unwrap();
+
+    // Check founder lookup and keep the future daughter invisible before commit.
+    assert!(std::ptr::eq(world.cell(1).unwrap(), &world.cells()[0]));
+    assert!(std::ptr::eq(world.cell(2).unwrap(), &world.cells()[1]));
+    assert!(world.cell(3).is_none());
+
+    world.step().unwrap();
+
+    // Lookup must return the actual live slot after compaction and append.
+    assert!(world.cell(1).is_none());
+    assert!(std::ptr::eq(world.cell(2).unwrap(), &world.cells()[0]));
+    assert!(std::ptr::eq(world.cell(3).unwrap(), &world.cells()[1]));
+    assert_eq!(
+        world.cell(3).unwrap().population,
+        world.cell(2).unwrap().population
+    );
+    assert!(world.cell(u64::MAX).is_none());
+}
+
 /// Drive one cell’s fate through its own secretion. The completed field shows the secretion
 /// immediately, while the cell first observes it on the next step.
 #[test]
@@ -73,6 +128,9 @@ fn rejected_step_keeps_the_world_at_its_last_completed_state() {
     assert!(world.step().is_err());
     assert_eq!(world.step_index(), 0);
     assert_eq!(world.cells()[0].id, 1);
+    // A failed transition leaves the identity index on the same completed state.
+    assert!(std::ptr::eq(world.cell(1).unwrap(), &world.cells()[0]));
+    assert!(world.cell(2).is_none());
     assert_eq!(world.cells()[0].diameter_um(), 1.0);
     assert_eq!(world.fields()[0].as_ref().unwrap().range_um(), [0.0; 2]);
 }

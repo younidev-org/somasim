@@ -76,6 +76,20 @@ impl World {
         self.colony.cells()
     }
 
+    /// Find a live agent by stable ID in the completed world. Newborns become visible
+    /// after their birth step succeeds, and removed IDs cease to resolve.
+    ///
+    /// # Parameters
+    /// - `self` — World at its current completed boundary.
+    /// - `id` — Run-local stable cell ID.
+    ///
+    /// # Returns
+    /// The live cell in the same state as `cells()`, or `None` if the ID is absent.
+    pub fn cell(&self, id: u64) -> Option<&Cell> {
+        // Resolve the identity against the same colony that supplies the live slice.
+        self.colony.cell(id)
+    }
+
     /// Borrow field slots at the current completed boundary. Empty slots preserve declaration
     /// indices so inactive fields cannot shift the targets of rules or exports.
     ///

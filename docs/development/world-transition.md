@@ -10,8 +10,8 @@
 | Local interaction | Starting cell positions, populations, and interaction rules | Record kill marks by starting cell slot and consume draws on a trial RNG. Every starting attacker can act. |
 | Field response | Starting cells, concentrations in µM, and kill marks | Record fates by starting cell slot. All responses use concentrations before any exchange. |
 | Capacity projection | Starting volumes, staged fates, and growth and division rules | Read-only. Reject an oversized step and discard the trial RNG. A successful projection allows the scheduler to install the trial RNG and start committing effects. |
-| Exchange and fate commit | Staged fates, starting centers, and exchange rules | Apply exchange in storage order, update arrest flags, and remove deaths while retaining survivor order. Interaction victims skip exchange. Field deaths exchange before removal. |
-| Movement, growth, and division | Surviving cells and their population rules | Update active cells’ centers and volumes, draw movement and division randomness, and allocate daughter IDs. Append daughters after traversal, making them visible to contact this step and to biological observations next step. |
+| Exchange and fate commit | Staged fates, starting centers, and exchange rules | Apply exchange in storage order, update arrest flags, and remove deaths while retaining survivor order. Refresh the live-ID map after compaction. Interaction victims skip exchange. Field deaths exchange before removal. |
+| Movement, growth, and division | Surviving cells and their population rules | Update active cells’ centers and volumes, draw movement and division randomness, and allocate daughter IDs. Append and index daughters after traversal, making them visible to contact this step and to biological observations next step. |
 | Confinement and contact | Post-division centers and radii, domain bounds, and a spatial index rebuilt for each sweep | Update centers. A degenerate pair can consume a direction draw. Later pair corrections in the same sweep see updated centers. |
 | Field advance | Post-exchange concentrations, regional sources, and transport coefficients | Update interior concentrations for the next step’s observations. Face values stay fixed. |
 | Completed step | Successful scheduler return | Publish the new index. The runtime can read cells and fields together and samples step zero, configured intervals, and the final step. |
@@ -41,6 +41,10 @@ A live cell has state `(id, population, x, V, arrested)`, where `x` is a center 
 ### Seeded randomness
 
 Each world has one `SmallRng` initialized from the experiment seed. Seeding and movement sample cube coordinates and reject points outside the unit ball. Division and contact fallback normalize a nonzero ball sample to obtain a unit direction. The initialization consumes one ball sample per founder, even at zero seed radius. A step consumes eligible interaction draws first, then movement and division draws in survivor order, then any contact fallback draws in sweep order. A successful kill mark suppresses further draws for that target. The spatial index uses fixed offset and insertion order for candidate traversal. Preserve this ordering when reproducing results with the same build and resolved input. A failed capacity check discards the trial interaction draws.
+
+## Stable-ID lookup
+
+Use `World::cell(id)` or `Colony::cell(id)` to read a live agent by its run-local ID. The lookup follows stable compaction at the removal commit and includes newborns after the birth commit. The public world exposes these changes after the step succeeds. Removed and unknown IDs return `None`. Observation and mechanics still traverse the ordered live slice, which preserves draw assignment. The [world transition tests](../../crates/core/tests/world_transition.rs) cover compaction, newborn visibility, and lookup after rejection.
 
 ## Source and test layout
 

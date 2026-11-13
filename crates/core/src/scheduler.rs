@@ -74,7 +74,7 @@ pub(super) fn step(
     // Both fallible checks precede this commit. A rejected step needs no state rollback.
     *rng = trial_rng;
     // Commit exchange and deaths while positions still match the observation phase.
-    apply_cell_states(&mut agents.cells, rules, states, fields);
+    apply_cell_states(agents, rules, states, fields);
     // Update active survivors and append staged daughters before resolving geometry.
     move_grow_and_divide(agents, rules, bounds_um, rng);
     // Include arrested cells and newborns in the wall pass.
@@ -169,15 +169,15 @@ fn check_capacity(cells: &[Cell], rules: &[Rules], states: &[CellState]) -> Resu
 /// while interaction victims leave before exchange.
 ///
 /// # Parameters
-/// - `cells` — Mutable starting live cells, compacted in place without reordering survivors.
+/// - `agents` — Mutable starting storage whose live-ID lookup follows compaction.
 /// - `rules` — Resolved field exchange rules indexed by population ID.
 /// - `states` — One staged fate per starting cell, or an empty vector to skip this pass.
 /// - `fields` — Mutable field slots with every referenced grid present and active.
 ///
 /// # Returns
-/// Updates the fields and surviving cells in place.
+/// Updates the fields and surviving cells in place, including their live-ID lookup.
 fn apply_cell_states(
-    cells: &mut Vec<Cell>,
+    agents: &mut Agents,
     rules: &[Rules],
     states: Vec<CellState>,
     fields: &mut [Option<ScalarField>],
@@ -186,8 +186,8 @@ fn apply_cell_states(
     if !states.is_empty() {
         // Consume fates in the same order that retain visits the original cells.
         let mut states = states.into_iter();
-        // Compact survivors in place without reordering them.
-        cells.retain_mut(|cell| {
+        // Commit removals and refresh the lookup without reordering survivors.
+        agents.retain(|cell| {
             // Rely on one staged fate for each original slot.
             let state = states.next().expect("one state per existing cell");
             // An interaction victim is removed before it can exchange.
@@ -232,7 +232,7 @@ fn apply_cell_states(
 /// - `rng` — Committed stream used for enabled movement and actual divisions.
 ///
 /// # Returns
-/// Mutates active survivors and appends newborns after parent traversal.
+/// Mutates active survivors and appends and indexes newborns after parent traversal.
 fn move_grow_and_divide(
     agents: &mut Agents,
     rules: &[Rules],
@@ -301,6 +301,6 @@ fn move_grow_and_divide(
             agents.next_id += 1;
         }
     }
-    // Append births in parent order before the contact phase begins.
-    agents.cells.extend(daughters);
+    // Append and index births in parent order before the contact phase begins.
+    agents.append(daughters);
 }

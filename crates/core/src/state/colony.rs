@@ -104,8 +104,8 @@ impl Colony {
                 };
                 // Move wall-adjacent centers inward so the sphere fits.
                 confine(&mut cell, bounds_um);
-                // Append to keep the seeded traversal order.
-                colony.agents.cells.push(cell);
+                // Publish the founder in seeded traversal order and index its ID.
+                colony.agents.append([cell]);
                 // Reserve the following ID only after inserting this founder.
                 colony.agents.next_id += 1;
             }
@@ -125,6 +125,20 @@ impl Colony {
     pub fn cells(&self) -> &[Cell] {
         // Borrow the ordered storage so callers can observe without reallocating it.
         &self.agents.cells
+    }
+
+    /// Find a live agent by stable ID after initialization or a completed step. Use this
+    /// to follow an individual across storage compaction.
+    ///
+    /// # Parameters
+    /// - `self` — Colony at an observable boundary.
+    /// - `id` — Run-local stable cell ID.
+    ///
+    /// # Returns
+    /// The live cell, or `None` if the ID is absent.
+    pub fn cell(&self, id: u64) -> Option<&Cell> {
+        // Delegate slot resolution to the owner that commits births and deaths.
+        self.agents.cell(id)
     }
 
     /// Advance this colony with caller-owned field slots through the same scheduler used by
