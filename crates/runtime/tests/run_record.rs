@@ -4,6 +4,8 @@ use somasim_model::Sources;
 use somasim_runtime::{Run, Status};
 use std::{fs, path::Path};
 
+/// Prepare a run and check the recorded inputs against the source text. A second attempt at
+/// the same path must fail so existing scientific output cannot be overwritten.
 #[test]
 fn preparation_preserves_inputs_and_never_reuses_a_run_directory() {
     let model = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../models/tumor-spheroid");
@@ -24,6 +26,8 @@ fn preparation_preserves_inputs_and_never_reuses_a_run_directory() {
     assert!(run.stop().is_err());
 }
 
+/// Read an archived run using only its recorded files. This protects playback and export
+/// discovery from assumptions about the engine installed today.
 #[test]
 fn opens_archived_results_without_an_engine_installation() {
     let tmp = tempfile::tempdir().unwrap();

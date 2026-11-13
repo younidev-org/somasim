@@ -11,7 +11,9 @@ use crate::{
 use nalgebra::Vector3;
 use rand::rngs::SmallRng;
 
-/// Only centers change here, so radii remain valid for every sweep.
+/// Correct overlaps in the post-division cell slice. Positions change as pairs are processed,
+/// so rebuild buckets between sweeps. The sweep cap bounds work in crowded domains, where some
+/// overlap can remain.
 pub(crate) fn relax_contacts(cells: &mut [Cell], bounds_um: [f64; 2], rng: &mut SmallRng) {
     let radii: Vec<_> = cells.iter().map(|cell| cell.diameter_um() / 2.0).collect();
     if radii.len() < 2 {
@@ -64,11 +66,16 @@ pub(crate) fn relax_contacts(cells: &mut [Cell], bounds_um: [f64; 2], rng: &mut 
     }
 }
 
+/// Constrain one cell using its current radius and the cubic bounds. Call after seeding or
+/// after growth and division because a center inside the cube can still have a sphere
+/// extending through a wall.
 pub(crate) fn confine(cell: &mut Cell, bounds: [f64; 2]) {
     let radius = cell.diameter_um() / 2.0;
     confine_center(&mut cell.position_um, radius, bounds);
 }
 
+/// Clamp a center using the supplied radius on each axis. Cap the effective radius at half the
+/// domain width so a cell that spans the domain has a valid centered placement.
 fn confine_center(position: &mut [f64; 3], radius: f64, [min, max]: [f64; 2]) {
     // Reserve room for the sphere. If it fills or exceeds the domain, center it.
     let radius = radius.min((max - min) / 2.0);

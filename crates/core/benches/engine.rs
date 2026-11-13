@@ -6,6 +6,9 @@
 use criterion::{BatchSize, BenchmarkId, Criterion, criterion_group, criterion_main};
 use somasim_core::{Colony, Population, ScalarField};
 
+/// Register single-step workloads at several cell counts and grid sizes. Recreate seeded
+/// colonies or grids outside the timed body so successive measurements see comparable overlap
+/// and concentration gradients.
 fn engine(c: &mut Criterion) {
     let bounds = [-80.0, 80.0];
     let mut contact = c.benchmark_group("contact_step");

@@ -9,14 +9,20 @@ use std::{
     time::{Duration, Instant},
 };
 
+/// Construct a command using Cargo’s compiled CLI path. This lets the supervision test spawn
+/// the exact binary under test regardless of the current working directory.
 fn cli() -> Command {
     Command::new(env!("CARGO_BIN_EXE_somasim"))
 }
 
+/// Try to read the run record while the process is starting. Return an optional value for
+/// polling because the run directory or record can be absent before preparation completes.
 fn record(run: &Path) -> Option<Value> {
     serde_json::from_slice(&fs::read(run.join("run.json")).ok()?).ok()
 }
 
+/// Wait for an active run, then issue a stop request from a separate CLI process. Check the
+/// worker and persisted status to exercise cooperative cancellation across processes.
 #[test]
 fn stop_cancels_a_running_simulation() {
     let tmp = tempfile::tempdir().unwrap();

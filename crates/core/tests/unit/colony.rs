@@ -1,3 +1,5 @@
+//! Isolated colony, scheduler, and spatial-index contracts.
+
 use super::*;
 use crate::{
     FieldRule, InteractionRule,
@@ -7,6 +9,8 @@ use crate::{
 use proptest::prelude::*;
 use rand::RngExt;
 
+/// Create a stationary founder population for focused tests. Override only the mechanisms
+/// under test so movement, growth, and exchange cannot obscure their effects.
 fn population(count: u32) -> Population {
     Population {
         count,
@@ -22,16 +26,22 @@ fn population(count: u32) -> Population {
 }
 
 // Scalar reference used by the brute-force neighbor check.
+/// Compute a scalar Euclidean norm for reference calculations. Keep this independent of the
+/// engine vector library for brute-force comparisons.
 fn norm([x, y, z]: [f64; 3]) -> f64 {
     (x * x + y * y + z * z).sqrt()
 }
 
+/// Measure center separation for geometric assertions. Comparing it with cell diameters
+/// distinguishes touching spheres from residual overlap.
 fn distance(a: &Cell, b: &Cell) -> f64 {
     norm(std::array::from_fn(|axis| {
         a.position_um[axis] - b.position_um[axis]
     }))
 }
 
+/// Compare two runs with the same seed and one with a different seed. Check ID order and
+/// containment to detect changes to founder draw order or the sampled volume.
 #[test]
 fn seeding_replays_ordered_ids_and_positions_inside_the_seed_ball() {
     let mut rules = population(4);
@@ -52,6 +62,8 @@ fn seeding_replays_ordered_ids_and_positions_inside_the_seed_ball() {
     assert_ne!(a.cells()[0].position_um, c.cells()[0].position_um);
 }
 
+/// Replay one moving cell away from other cells and walls. The fixture isolates the seeded
+/// movement offset and its configured maximum length.
 #[test]
 fn movement_is_seeded_and_bounded_per_step() {
     let mut rules = population(1);
@@ -71,6 +83,8 @@ fn movement_is_seeded_and_bounded_per_step() {
     }
 }
 
+/// Place neighbors inside and exactly on the cutoff and include an excluded population. Check
+/// both survivor IDs and skipped exchange so targeting and lifecycle timing are covered.
 #[test]
 fn interactions_remove_only_targets_strictly_within_range() {
     let mut attacker = population(1);
@@ -107,6 +121,8 @@ fn interactions_remove_only_targets_strictly_within_range() {
     assert_eq!(fields[0].as_ref().unwrap().range_um(), [10.0; 2]);
 }
 
+/// Find a seed where adding a second eligible attacker changes the outcome. This verifies that
+/// a failed attack does not preempt another attacker’s draw.
 #[test]
 fn two_attackers_each_get_a_chance_to_kill_the_same_target() {
     let survives = |seed, second_probability| {
@@ -130,6 +146,8 @@ fn two_attackers_each_get_a_chance_to_kill_the_same_target() {
     assert!((1..=128).any(|seed| survives(seed, 0.0) && !survives(seed, 0.5)));
 }
 
+/// Compare indexed queries with exhaustive distances across several widths. Add exact
+/// boundaries and coincident points to exercise cases ordinary random positions rarely hit.
 #[test]
 fn spatial_candidates_cover_brute_force_neighbors() {
     let mut rng = SmallRng::seed_from_u64(52);
@@ -164,6 +182,9 @@ fn spatial_candidates_cover_brute_force_neighbors() {
 }
 
 proptest! {
+    /// Generate layouts whose maximum pair cutoff fits within the bucket width. Compare
+    /// filtered candidates with exact brute force so missed or duplicate pairs shrink to a
+    /// reproducible case.
     #[test]
     fn spatial_candidates_cover_mixed_radius_contacts(
         width in prop_oneof![Just(0.05), Just(1.0), Just(45.0), 0.05_f64..45.0],
@@ -195,6 +216,8 @@ proptest! {
     }
 }
 
+/// Start equal cells at one center so contact needs a random direction. The final separation
+/// and symmetry check that the fallback moves both cells without shifting the midpoint.
 #[test]
 fn coincident_pair_separates_symmetrically() {
     let mut colony = Colony::new([-80.0, 80.0], 42, &[population(2)]).unwrap();
@@ -206,6 +229,8 @@ fn coincident_pair_separates_symmetrically() {
     assert_eq!(a.position_um, b.position_um.map(|value| -value));
 }
 
+/// Place unequal spheres on one axis with a known overlap. The expected positions pin the
+/// current equal-correction policy before any wall clamping.
 #[test]
 fn contact_splits_overlap_equally_for_a_mixed_radius_pair() {
     let large = population(1);
@@ -220,6 +245,8 @@ fn contact_splits_overlap_equally_for_a_mixed_radius_pair() {
     assert_eq!(colony.cells()[1].position_um, [5.0, 0.0, 0.0]);
 }
 
+/// Exercise coincident cells at the supported minimum diameter. This catches a stopping
+/// tolerance that could swallow the entire overlap of small cells.
 #[test]
 fn minimum_size_coincident_cells_separate() {
     let mut rules = population(2);
@@ -232,6 +259,8 @@ fn minimum_size_coincident_cells_separate() {
     assert!((distance(a, b) - 0.01).abs() < 1e-10);
 }
 
+/// Trigger one division at the configured threshold. Check the retained ID, the new ID, volume
+/// balance, and contact spacing together.
 #[test]
 fn division_conserves_volume_and_stages_one_daughter() {
     let mut rules = population(1);
@@ -247,6 +276,8 @@ fn division_conserves_volume_and_stages_one_daughter() {
     assert!(distance(a, b) + 1e-10 >= a.diameter_um());
 }
 
+/// Remove a cell while a different population divides in the same step. Verify stable IDs and
+/// inherited rules, then show that the daughter grows only on the following step.
 #[test]
 fn division_keeps_survivor_ids_after_removal_and_defers_daughter_growth() {
     let survivor = population(1);
@@ -284,6 +315,8 @@ fn division_keeps_survivor_ids_after_removal_and_defers_daughter_growth() {
     assert_eq!(colony.cells()[2].volume_um3, parent_volume / 2.0 + 10.0);
 }
 
+/// Seed and move a sphere whose diameter equals the domain width. Both operations must end at
+/// the unique center that fits the walls.
 #[test]
 fn domain_width_cell_is_centered_on_every_axis() {
     let mut rules = population(1);
@@ -295,6 +328,8 @@ fn domain_width_cell_is_centered_on_every_axis() {
     assert_eq!(colony.cells()[0].position_um, [0.0; 3]);
 }
 
+/// Pack a colony against a corner to stress repeated contact and confinement. Check bounds and
+/// overlap after several steps rather than assuming a single pass resolves crowding.
 #[test]
 fn dense_contact_limits_overlap_and_keeps_cells_inside() {
     let mut rules = population(16);
@@ -321,6 +356,8 @@ fn dense_contact_limits_overlap_and_keeps_cells_inside() {
     }
 }
 
+/// Let a cell reduce local oxygen over several steps. Verify arrest precedes removal and that
+/// growth and movement pause while it is arrested.
 #[test]
 fn oxygen_uptake_arrests_division_and_low_oxygen_removes_cells() {
     let mut rules = population(1);
@@ -353,6 +390,8 @@ fn oxygen_uptake_arrests_division_and_low_oxygen_removes_cells() {
     assert!(colony.cells().is_empty());
 }
 
+/// Advance an engine with no live cells or fields. This guards phases that must accept an all-
+/// dead or empty world without indexing a missing agent.
 #[test]
 fn empty_colony_can_step() {
     let mut colony = Colony::new([-80.0, 80.0], 42, &[]).unwrap();
@@ -360,6 +399,8 @@ fn empty_colony_can_step() {
     assert!(colony.cells().is_empty());
 }
 
+/// Exercise exact threshold equality and conflicting outcomes on separate fields. Check the
+/// final exchange so death priority cannot accidentally bypass secretion.
 #[test]
 fn field_thresholds_are_strict_and_death_overrides_arrest_after_exchange() {
     // One cell, two fields, and no transport or contact.
@@ -404,6 +445,8 @@ fn field_thresholds_are_strict_and_death_overrides_arrest_after_exchange() {
     }
 }
 
+/// Reject a division step whose projected count exceeds capacity. Check cell state and the
+/// next ID so the failed step cannot leave partially committed births.
 #[test]
 fn cell_limit_leaves_the_previous_generation_intact() {
     let mut rules = population((MAX_CELLS / 2 + 1) as u32);
@@ -417,6 +460,8 @@ fn cell_limit_leaves_the_previous_generation_intact() {
     assert_eq!(colony.agents.next_id, (MAX_CELLS / 2 + 2) as u64);
 }
 
+/// Trigger an eligible attack during a step that later fails its capacity check. Compare the
+/// next RNG draw with an untouched copy to verify replay survives rejection.
 #[test]
 fn rejected_capacity_discards_staged_interaction_draws() {
     let mut dividers = population((MAX_CELLS / 2 + 1) as u32);

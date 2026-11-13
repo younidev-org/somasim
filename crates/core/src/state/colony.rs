@@ -23,10 +23,9 @@ pub struct Colony {
 }
 
 impl Colony {
-    /// Seed a colony from resolved, validated model parameters.
-    ///
-    /// Keep declaration order for rule lookup and seeded traversal, including
-    /// populations whose initial count is zero.
+    /// Seed a colony from validated population parameters and cubic bounds. Assign IDs and
+    /// consume random samples in declaration order, keeping an entry for every population even
+    /// when it has no founders.
     pub fn new(bounds_um: [f64; 2], seed: u32, populations: &[Population]) -> Result<Self> {
         let mut colony = Self {
             agents: Agents::new(),
@@ -60,11 +59,15 @@ impl Colony {
         Ok(colony)
     }
 
+    /// Borrow the live cells in scheduler traversal order. Use cell IDs to track individuals
+    /// across steps because removal can shift positions in this slice.
     pub fn cells(&self) -> &[Cell] {
         &self.agents.cells
     }
 
-    /// Run the same transition as [crate::World], with caller-owned field slots.
+    /// Advance this colony with caller-owned field slots through the same scheduler used by
+    /// the world. Keep slots in declaration order and use the world when cells, fields, and
+    /// the completed step index need a single owner.
     pub fn step(&mut self, fields: &mut [Option<ScalarField>]) -> Result<()> {
         scheduler::step(
             &mut self.agents,

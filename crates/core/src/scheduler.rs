@@ -14,10 +14,9 @@ use anyhow::{Result, ensure};
 use nalgebra::Vector3;
 use rand::rngs::SmallRng;
 
-/// Evaluate cell responses, commit lifecycle changes, then advance contact and fields.
-///
-/// Rules and bounds are fixed inputs. Validate field slots and project live count
-/// before committing any mutation to agents, fields, or the caller's RNG.
+/// Advance the supplied agents and fields through one ordered transition. Validate field slots
+/// and projected capacity before committing state or randomness, so the caller can retain its
+/// last completed state on rejection.
 pub(super) fn step(
     agents: &mut Agents,
     rules: &[Rules],
@@ -51,7 +50,9 @@ pub(super) fn step(
     Ok(())
 }
 
-/// Use post-fate survivor counts so deaths free capacity for same-step births.
+/// Project survivors and daughters from the planned fates before assigning IDs or changing
+/// storage. Deaths free capacity in the same step, and populations at or below half the limit
+/// can skip projection because each existing cell can produce at most one daughter.
 fn check_capacity(cells: &[Cell], rules: &[Rules], states: &[CellState]) -> Result<()> {
     let existing = cells.len();
     if existing > MAX_CELLS / 2 {
@@ -86,8 +87,9 @@ fn check_capacity(cells: &[Cell], rules: &[Rules], states: &[CellState]) -> Resu
     Ok(())
 }
 
-/// Consume one fate per original slot. Stable compaction preserves the order
-/// of cell exchange and the random draws in subsequent phases.
+/// Commit staged fates in original cell order after observations finish. Keep survivors in
+/// order for reproducible draws and apply field exchange before field deaths are removed,
+/// while interaction victims leave before exchange.
 fn apply_cell_states(
     cells: &mut Vec<Cell>,
     rules: &[Rules],
@@ -117,6 +119,9 @@ fn apply_cell_states(
     }
 }
 
+/// Advance active survivors using their resolved rules and allocate daughter IDs when growth
+/// reaches the configured threshold. Append daughters after traversing the parents so they can
+/// participate in contact this step and begin biological actions on the next one.
 fn move_grow_and_divide(
     agents: &mut Agents,
     rules: &[Rules],

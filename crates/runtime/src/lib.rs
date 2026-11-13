@@ -20,7 +20,9 @@ use std::{
 const STOP_FILE: &str = ".stop";
 const ENGINE: &str = "rust";
 
-/// Parse and validate the YAML and reject colonies above the engine's capacity.
+/// Use this entry point when checking editor or CLI input before execution. It adds the
+/// engine’s live-cell budget to schema and numerical validation so oversized initial
+/// populations fail before a run directory is created.
 pub fn validate_sources(sources: &Sources) -> Result<ValidatedModel> {
     let model = validate(Model::parse(sources)?)?;
     let count: u64 = model
@@ -85,7 +87,9 @@ pub struct Run {
 }
 
 impl Run {
-    /// Validate and create a fresh, self-contained run directory.
+    /// Prepare a new directory from the exact supplied source text. Omit the condition to
+    /// select the first declaration. The copied inputs make the run independent of subsequent
+    /// edits, and an existing destination is rejected to protect prior results.
     pub fn prepare(path: &Path, sources: &Sources, condition: Option<&str>) -> Result<Self> {
         let model = validate_sources(sources)?;
         let conditions = &model.experiment.conditions;
@@ -158,7 +162,9 @@ impl Run {
         Ok(run)
     }
 
-    /// Open a recorded run for inspection or cancellation.
+    /// Open an existing recorded directory and check that its metadata can be read. Use it to
+    /// inspect or stop a run by path, including archived runs whose original engine is
+    /// unavailable.
     pub fn open(path: &Path) -> Result<Self> {
         let run = Self {
             root: path
@@ -169,15 +175,21 @@ impl Run {
         Ok(run)
     }
 
+    /// Borrow the canonical run directory. Pass this location to callers that need to poll or
+    /// reopen the same record even if their working directory changes.
     pub fn path(&self) -> &Path {
         &self.root
     }
 
+    /// Read the current persisted run metadata. Poll through this method rather than retaining
+    /// an earlier record because the supervising process replaces the file as status changes.
     pub fn record(&self) -> Result<Record> {
         read_json(&self.root.join("run.json"))
     }
 
-    /// The fixed export directory for a completed run, including archived runs.
+    /// Resolve the export directory after successful completion. The location is selected from
+    /// known engine layouts so archived results stay usable without trusting arbitrary paths
+    /// from their metadata.
     pub fn exports(&self) -> Result<PathBuf> {
         let record = self.record()?;
         ensure!(
@@ -192,7 +204,8 @@ impl Run {
         Ok(self.root.join(relative))
     }
 
-    /// Return the most recent log text for progress and failure diagnosis.
+    /// Read up to 64 KiB from the end of the log for progress display. Decode lossily because
+    /// the bounded read can start within a UTF-8 character.
     pub fn logs(&self) -> Result<String> {
         use std::io::Read;
         let mut file = File::open(self.root.join("run.log"))?;
@@ -203,13 +216,16 @@ impl Run {
         Ok(String::from_utf8_lossy(&bytes).into_owned())
     }
 
-    /// Execute a prepared model under an exclusive lock and persist the outcome.
+    /// Execute a prepared Rust run while holding an exclusive lock. Read the archived inputs,
+    /// publish Running before simulation, and persist the final outcome. Pass a shared atomic
+    /// flag for cooperative interruption from the entry point.
     pub fn execute(&self, interrupt: &AtomicBool) -> Result<()> {
         ensure!(
             self.record()?.engine == ENGINE,
             "archived runs are read-only"
         );
         let _lock = self.lock()?;
+        // Re-read under the lock so a stale Prepared record cannot start a second worker.
         let mut record = self.record()?;
         ensure!(
             record.status == Status::Prepared,
@@ -226,7 +242,8 @@ impl Run {
         self.finish(&mut record, work, interrupt)
     }
 
-    /// Ask the process supervising this run to stop, regardless of entry point.
+    /// Signal a running Rust simulation by creating its stop marker. The executing process
+    /// observes the request at a cancellation check and publishes the terminal status.
     pub fn stop(&self) -> Result<()> {
         let record = self.record()?;
         ensure!(
@@ -241,6 +258,9 @@ impl Run {
         Ok(())
     }
 
+    /// Read the finalized snapshot index after a successful run. Use this for timeline
+    /// navigation and population summaries rather than scanning potentially partial frame
+    /// files.
     pub fn results(&self) -> Result<Results> {
         ensure!(
             self.record()?.status == Status::Succeeded,
@@ -249,6 +269,8 @@ impl Run {
         read_json(&self.root.join("results/index.json"))
     }
 
+    /// Read the frame for an exact saved step. Verify membership in the index first so only
+    /// published snapshots are available to playback.
     pub fn frame(&self, step: u32) -> Result<Frame> {
         ensure!(
             self.results()?
@@ -260,11 +282,16 @@ impl Run {
         read_json(&self.root.join(format!("results/{step}.json")))
     }
 
+    /// Set the in-memory record status and publish it through the atomic metadata writer. Call
+    /// this at lifecycle boundaries so pollers observe a complete record.
     fn transition(&self, record: &mut Record, status: Status) -> Result<()> {
         record.status = status;
         self.save(record)
     }
 
+    /// Resolve the worker outcome into a terminal status. An observed stop takes precedence
+    /// over a worker error, while other failures preserve the underlying diagnostic for
+    /// inspection.
     fn finish(
         &self,
         record: &mut Record,
@@ -283,14 +310,20 @@ impl Run {
         self.transition(record, Status::Succeeded)
     }
 
+    /// Serialize metadata into a temporary file in the run directory before replacing the
+    /// public record. The same-directory replacement lets readers poll without seeing partial
+    /// JSON.
     fn save(&self, record: &Record) -> Result<()> {
         let mut staged = tempfile::NamedTempFile::new_in(&self.root)?;
         serde_json::to_writer_pretty(&mut staged, record)?;
         staged.write_all(b"\n")?;
+        // Publish only after serialization succeeds so polling readers see valid JSON.
         staged.persist(self.root.join("run.json"))?;
         Ok(())
     }
 
+    /// Acquire the run’s process-level lock without waiting. Keep the returned file alive for
+    /// the entire execution so a second supervisor cannot write the same results concurrently.
     fn lock(&self) -> Result<File> {
         let file = OpenOptions::new()
             .write(true)
@@ -302,11 +335,15 @@ impl Run {
         Ok(file)
     }
 
+    /// Poll both the entry point’s interrupt flag and the run directory’s stop marker. This
+    /// combines in-process cancellation with requests from another CLI or Studio process.
     fn cancelled(&self, interrupt: &AtomicBool) -> bool {
         interrupt.load(Ordering::Relaxed) || self.root.join(STOP_FILE).exists()
     }
 }
 
+/// Decode persisted JSON through a buffered reader. Report the path on open or decode failure
+/// so callers can distinguish unreadable records from malformed results.
 fn read_json<T: serde::de::DeserializeOwned>(path: &Path) -> Result<T> {
     let file = File::open(path).with_context(|| format!("opening {}", path.display()))?;
     serde_json::from_reader(BufReader::new(file))

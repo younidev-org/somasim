@@ -14,6 +14,10 @@ use std::{
     path::Path,
 };
 
+/// Execute the validated model for the condition recorded by the supervisor. Build the engine
+/// from resolved rules and sample step zero, interval steps, and the final step so JSON, CSV,
+/// and VTK exports refer to the same world states. The caller supplies the cancellation check
+/// and records the terminal outcome.
 pub(crate) fn run(
     root: &Path,
     record: &Record,
@@ -148,6 +152,7 @@ pub(crate) fn run(
                 .with_context(|| format!("advancing Rust engine at step {scheduled_step}"))?;
         }
         let step = world.step_index();
+        // Always export the terminal state, even when it falls between sample intervals.
         if step % model.experiment.snapshot_interval != 0 && step != steps {
             continue;
         }

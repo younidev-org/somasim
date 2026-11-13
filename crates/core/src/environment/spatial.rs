@@ -12,6 +12,9 @@ pub(crate) struct SpatialGrid {
 }
 
 impl SpatialGrid {
+    /// Index the supplied centers in traversal order. Choose a finite positive bucket width at
+    /// least as large as the maximum query radius so every eligible neighbor lies in the same
+    /// or an adjacent bucket.
     pub(crate) fn new(positions: impl Iterator<Item = [f64; 3]>, width: f64) -> Self {
         let mut buckets: Vec<Vec<usize>> = Vec::new();
         let mut keys = Vec::new();
@@ -56,7 +59,9 @@ impl SpatialGrid {
         }
     }
 
-    /// Candidates come from the starting positions and may include the query cell.
+    /// Visit the indexed slots in the query cell’s local buckets. Use a valid starting slot
+    /// and apply the exact range test at the call site because the broad phase also returns
+    /// the query cell and other possible false positives.
     pub(crate) fn candidates(&self, index: usize) -> impl Iterator<Item = usize> + '_ {
         self.neighbors[self.cell_buckets[index]]
             .iter()

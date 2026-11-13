@@ -1,5 +1,9 @@
+//! Public world tests for visibility and rejection across phase boundaries.
+
 use somasim_core::{FieldRule, Population, ScalarField, World};
 
+/// Drive one cell’s fate through its own secretion. The completed field shows the secretion
+/// immediately, while the cell first observes it on the next step.
 #[test]
 fn completed_step_exposes_cell_and_field_changes_together() {
     let population = Population {
@@ -40,6 +44,8 @@ fn completed_step_exposes_cell_and_field_changes_together() {
     assert_eq!(world.fields()[0].as_ref().unwrap().range_um(), [0.0, 4.0]);
 }
 
+/// Reference an inactive field slot and attempt a step. Verify the public index, cell, and
+/// field views still describe the last completed state.
 #[test]
 fn rejected_step_keeps_the_world_at_its_last_completed_state() {
     let population = Population {

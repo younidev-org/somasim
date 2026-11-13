@@ -17,7 +17,8 @@ pub struct Sources {
 }
 
 impl Sources {
-    /// Read the three YAML documents from one model directory.
+    /// Read the three source documents from a model directory. Keep their contents verbatim so
+    /// the editor and run archive can preserve comments and original formatting.
     pub fn read(dir: &Path) -> Result<Self> {
         let read = |name| {
             let path = dir.join(name);
@@ -40,8 +41,12 @@ pub struct Model {
 }
 
 impl Model {
-    /// Parse all documents with filename and YAML location in errors.
+    /// Decode YAML into the shared model representation while retaining the document name in
+    /// diagnostics. Pass the parsed model through validation before resolving references or
+    /// constructing engine state.
     pub fn parse(sources: &Sources) -> Result<Self> {
+        /// Decode one named document and attach its filename to parser errors. Keeping this
+        /// helper local ensures all three YAML documents use the same error context.
         fn parse<T: DeserializeOwned>(name: &str, input: &str) -> Result<T> {
             yaml_serde::from_str(input).with_context(|| format!("parsing {name}"))
         }

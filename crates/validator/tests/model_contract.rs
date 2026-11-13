@@ -3,6 +3,8 @@
 use somasim_model::{Model, Sources};
 use somasim_validator::validate;
 
+/// Load the checked-in spheroid model as a known-good starting point. Mutation tests change
+/// one part at a time so failures can be tied to the targeted constraint.
 fn example() -> Sources {
     Sources {
         environment: include_str!("../../../models/tumor-spheroid/environment.yaml").into(),
@@ -11,6 +13,8 @@ fn example() -> Sources {
     }
 }
 
+/// Validate the baseline spheroid and inspect its configuration. This protects the established
+/// two-condition workflow against validation changes.
 #[test]
 fn accepts_the_two_spheroid_conditions() {
     let model = validate(Model::parse(&example()).unwrap()).unwrap();
@@ -18,6 +22,8 @@ fn accepts_the_two_spheroid_conditions() {
     assert_eq!(model.experiment.conditions.len(), 2);
 }
 
+/// Supply a population whose type is absent from the model. The failure should identify the
+/// unresolved reference before runtime can index population rules.
 #[test]
 fn rejects_unknown_cell_references() {
     let mut sources = example();
@@ -28,6 +34,8 @@ fn rejects_unknown_cell_references() {
     assert!(error.to_string().contains("populations[0].cell_type"));
 }
 
+/// Pass an unsupported YAML behavior key to parsing. A strict parse prevents misspelled rules
+/// from silently changing the simulation.
 #[test]
 fn rejects_unknown_behavior_fields() {
     let mut sources = example();
@@ -37,6 +45,8 @@ fn rejects_unknown_behavior_fields() {
     assert!(message.contains("cells.yaml") && message.contains("chemotaxis"));
 }
 
+/// Use an excessive diffusion coefficient in an otherwise valid model. The validator must
+/// reject it before field allocation or stepping.
 #[test]
 fn rejects_unstable_diffusion() {
     let mut sources = example();
@@ -47,6 +57,8 @@ fn rejects_unstable_diffusion() {
     assert!(error.to_string().contains("diffusion_um2_per_min"));
 }
 
+/// Set diffusion exactly at the engine’s strict limit. This catches disagreement between model
+/// acceptance and the field constructor.
 #[test]
 fn rejects_diffusion_at_the_engines_strict_stability_limit() {
     let mut sources = example();
@@ -68,6 +80,8 @@ fn rejects_diffusion_at_the_engines_strict_stability_limit() {
     assert!(error.to_string().contains("diffusion_um2_per_min"));
 }
 
+/// Break field references and condition coverage in separate cases. Every rule and active
+/// supply must resolve before the engine uses declaration slots.
 #[test]
 fn rejects_unknown_field_rules_and_missing_condition_supplies() {
     let fixture = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -83,6 +97,8 @@ fn rejects_unknown_field_rules_and_missing_condition_supplies() {
     assert!(error.to_string().contains("missing nutrient"));
 }
 
+/// Accept a tangent founder envelope, then reject unresolved names and a protruding seed. The
+/// pair of cases distinguishes closed containment from an unchecked center-only test.
 #[test]
 fn rejects_invalid_region_references_and_seed_geometry() {
     let fixture = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -124,6 +140,8 @@ fn rejects_invalid_region_references_and_seed_geometry() {
     }
 }
 
+/// Supply ambiguous rate units or an amount conversion outside the supported numeric range.
+/// Validation must reject both before the runtime constructs per-step exchange rules.
 #[test]
 fn rejects_ambiguous_or_unrepresentable_field_exchange_rates() {
     let fixture = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))

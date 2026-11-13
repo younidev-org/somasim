@@ -3,6 +3,8 @@
 use serde_json::Value;
 use std::{fs, path::Path, process::Command};
 
+/// Run the bundled founder model with the Rust CLI and inspect its saved outputs. This
+/// exercises the supported standalone execution path and division timeline.
 #[test]
 fn runs_the_division_example_without_external_commands() {
     let tmp = tempfile::tempdir().unwrap();
@@ -40,6 +42,8 @@ fn runs_the_division_example_without_external_commands() {
     assert!(output.join("results/counts.csv").is_file());
 }
 
+/// Execute the mixed-population model and read back its metrics. The fixture exercises
+/// interacting populations through validation, stepping, and export.
 #[test]
 fn runs_the_tumor_and_immune_model() {
     let tmp = tempfile::tempdir().unwrap();
@@ -68,6 +72,8 @@ fn runs_the_tumor_and_immune_model() {
     assert_eq!(last["arrested"][0], last["counts"][0]);
 }
 
+/// Run both conditions from the same model and check field exports and their biological
+/// outcomes. The shared inputs isolate the effect of the configured oxygen supply.
 #[test]
 fn runs_both_oxygen_supplies_and_exports_the_field() {
     let tmp = tempfile::tempdir().unwrap();
@@ -110,6 +116,8 @@ fn runs_both_oxygen_supplies_and_exports_the_field() {
     }
 }
 
+/// Execute the same model twice with a final step outside the sampling interval. Compare
+/// artifacts and require both step zero and the final step in the timeline.
 #[test]
 fn records_initial_and_off_interval_final_frames_reproducibly() {
     let tmp = tempfile::tempdir().unwrap();
@@ -170,6 +178,8 @@ fn records_initial_and_off_interval_final_frames_reproducibly() {
     );
 }
 
+/// Run the two-field signaling fixture through the CLI. The saved frames show when the
+/// receiver first responds and that the other field still has its own update rules.
 #[test]
 fn named_fields_deliver_a_signal_on_the_next_step() {
     let tmp = tempfile::tempdir().unwrap();
@@ -214,6 +224,8 @@ fn named_fields_deliver_a_signal_on_the_next_step() {
     assert!(csv.lines().last().unwrap().ends_with(",0,4,1.75,10"));
 }
 
+/// Compare supplied and unsupplied conditions with the same seed and population. Changes in
+/// saved cell fate and field values trace the effect to regional supply.
 #[test]
 fn regional_supply_changes_cell_response_in_the_same_model() {
     let tmp = tempfile::tempdir().unwrap();
@@ -256,6 +268,8 @@ fn regional_supply_changes_cell_response_in_the_same_model() {
     }
 }
 
+/// Run equivalent amount-based exchange on two grids. Convert the observed concentration
+/// changes back to amount to verify resolution scaling and available-uptake limits.
 #[test]
 fn amount_exchange_balances_across_grid_resolutions() {
     let tmp = tempfile::tempdir().unwrap();

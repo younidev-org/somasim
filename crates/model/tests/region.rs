@@ -1,5 +1,9 @@
+//! Analytic fixtures for closed region boundaries.
+
 use somasim_model::Region;
 
+/// Check the same tangent and protruding positions for box and sphere regions. The test pins
+/// the boundary contract shared by field-node selection and founder containment.
 #[test]
 fn closed_regions_accept_tangency_and_reject_protrusion() {
     let regions = [

@@ -19,12 +19,17 @@ pub enum Region {
 }
 
 impl Region {
+    /// Return the authored name used to resolve region references. Both shape variants share
+    /// this lookup so callers can resolve names before handling geometry.
     pub fn name(&self) -> &str {
         match self {
             Self::Box { name, .. } | Self::Sphere { name, .. } => name,
         }
     }
 
+    /// Check a region against the same cubic bounds on all three axes. Use during validation
+    /// before accepting named seed and field references. A region can touch a domain face and
+    /// must have positive extent.
     pub fn fits_domain(&self, [min, max]: [f64; 2]) -> bool {
         match self {
             Self::Box { min_um, max_um, .. } => min_um
@@ -45,14 +50,15 @@ impl Region {
         }
     }
 
-    /// Share the closed-surface rule with sphere queries so field nodes and seed
-    /// volumes agree on membership at the same boundary.
+    /// Test point membership with the same closed-surface rule used for seed volumes. Use this
+    /// for field nodes so a node exactly on a region boundary is included.
     pub fn contains_point(&self, point: [f64; 3]) -> bool {
         self.contains_sphere(point, 0.0)
     }
 
-    /// Check full containment, including tangency. The caller supplies a
-    /// nonnegative radius, such as the seed radius plus the founder radius.
+    /// Test whether a sphere of nonnegative radius fits entirely inside the region, including
+    /// tangency. For population seeding, pass the sum of the center-distribution radius and
+    /// the founder radius to account for every possible founder position.
     pub fn contains_sphere(&self, center: [f64; 3], radius: f64) -> bool {
         match self {
             Self::Box { min_um, max_um, .. } => {

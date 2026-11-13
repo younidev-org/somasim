@@ -22,11 +22,15 @@ pub struct Cell {
 }
 
 impl Cell {
+    /// Derive the current spherical diameter in micrometers from the cell’s volume. Read it
+    /// for contact or export so growth and division have a single authoritative size.
     pub fn diameter_um(&self) -> f64 {
         (self.volume_um3 / (PI / 6.0)).cbrt()
     }
 }
 
+/// Convert a diameter in micrometers into cubic micrometers. Share this formula between
+/// initialization and threshold resolution so growth and division compare the same quantity.
 pub(crate) fn sphere_volume(diameter: f64) -> f64 {
     (PI / 6.0) * diameter.powi(3)
 }
@@ -39,6 +43,9 @@ pub(crate) struct Agents {
 }
 
 impl Agents {
+    /// Start empty ordered storage with the first agent ID reserved for the first founder.
+    /// Give each run its own storage so IDs are stable within a run and deterministic replay
+    /// starts from the same sequence.
     pub(crate) fn new() -> Self {
         Self {
             cells: Vec::new(),
@@ -47,14 +54,16 @@ impl Agents {
     }
 }
 
-/// Point from the first center toward the second so contact can subtract the
-/// correction from the first cell and add it to the second.
+/// Return the vector from the first center to the second in micrometers. Contact uses this
+/// orientation to move the pair in opposite directions, and interactions use its length to
+/// check range.
 pub(crate) fn displacement(from: &Cell, to: &Cell) -> Vector3<f64> {
     Vector3::from(to.position_um) - Vector3::from(from.position_um)
 }
 
-/// Reject cube points outside the unit ball to sample movement without favoring
-/// any axis. Draw coordinates in x, y, z order for seeded replay.
+/// Draw a uniform point from the unit ball by rejecting cube samples outside it. Preserve x,
+/// y, z draw order so seeding and movement reproduce the same samples for the same random
+/// state.
 pub(crate) fn sample_ball(rng: &mut SmallRng) -> Vector3<f64> {
     loop {
         let vector = Vector3::new(
@@ -68,7 +77,8 @@ pub(crate) fn sample_ball(rng: &mut SmallRng) -> Vector3<f64> {
     }
 }
 
-/// Normalize away from zero so division and coincident contacts have a unit axis.
+/// Return a unit direction for division or a degenerate contact. Reject near-zero samples
+/// before normalization so a coincident pair still gets a valid direction.
 pub(crate) fn sample_direction(rng: &mut SmallRng) -> Vector3<f64> {
     loop {
         let vector = sample_ball(rng);

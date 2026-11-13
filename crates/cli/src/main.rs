@@ -44,6 +44,9 @@ enum Action {
     },
 }
 
+/// Dispatch the requested model or run operation to the shared runtime. For execution, turn
+/// Ctrl+C into a cooperative interrupt so the process can persist a cancelled status before
+/// exiting.
 fn main() -> Result<()> {
     match Cli::parse().command {
         Action::Validate { model } => {

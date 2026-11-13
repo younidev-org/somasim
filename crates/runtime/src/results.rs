@@ -64,6 +64,9 @@ pub(crate) struct Writer {
 }
 
 impl Writer {
+    /// Initialize the results directory and CSV schema before sampling the world. The recorded
+    /// population and field declaration orders determine column order, which stays fixed
+    /// throughout the run.
     pub(crate) fn new(
         root: &Path,
         record: &Record,
@@ -73,6 +76,7 @@ impl Writer {
         fs::create_dir(&path)?;
         let mut metrics = BufWriter::new(File::create(path.join("counts.csv"))?);
         write!(metrics, "step,time_min,total")?;
+        // Legacy runs retain their original CSV header for archived readers.
         if fields.is_empty() {
             write!(metrics, ",field_min_um,field_max_um")?;
         }
@@ -94,6 +98,9 @@ impl Writer {
         })
     }
 
+    /// Write one completed frame and its population summary. Call in increasing sampled-step
+    /// order with the declared field ranges, so playback and CSV counts describe the same cell
+    /// state and time.
     pub(crate) fn frame(&mut self, frame: &Frame) -> Result<()> {
         let step = frame.step;
         for &[min, max] in frame
@@ -132,6 +139,7 @@ impl Writer {
         let mut snapshot = BufWriter::new(File::create(self.path.join(format!("{step}.json")))?);
         serde_json::to_writer(&mut snapshot, frame)?;
         snapshot.flush()?;
+        // Advertise a step only after its frame data has been flushed.
         self.results.snapshots.push(Snapshot {
             step,
             time_min: frame.time_min,
@@ -144,6 +152,8 @@ impl Writer {
         Ok(())
     }
 
+    /// Flush the metrics and write the final timeline index. Invoke after all frames have been
+    /// written so a successful run advertises only complete snapshots.
     pub(crate) fn finish(mut self) -> Result<()> {
         self.metrics.flush()?;
         let mut index = BufWriter::new(File::create(self.path.join("index.json"))?);

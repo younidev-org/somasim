@@ -23,9 +23,9 @@ pub struct ScalarField {
 }
 
 impl ScalarField {
-    /// Supply `[interior, boundary]` concentrations, `D * dt / h²`, and `decay * dt`.
-    ///
-    /// The stability check keeps the center weight of the six-neighbor update nonnegative.
+    /// Initialize a cubic grid with interior and fixed face concentrations in micromolar.
+    /// Supply dimensionless diffusion and decay coefficients for the chosen time step, since
+    /// the constructor rejects values that violate the explicit update’s stability bound.
     pub fn new(
         [min, max]: [f64; 2],
         resolution: usize,
@@ -65,9 +65,9 @@ impl ScalarField {
         })
     }
 
-    /// Apply a region to matching interior nodes, preserving the fixed exterior supply.
-    ///
-    /// Overlapping regions use the last supplied initial value and sum their source rates.
+    /// Apply a point-membership predicate to interior nodes before stepping. The last supplied
+    /// initial value wins at overlaps, while source rates add because several regions may
+    /// supply the same node.
     pub fn configure_region(
         &mut self,
         contains: impl Fn([f64; 3]) -> bool,
@@ -97,18 +97,23 @@ impl ScalarField {
         }
     }
 
-    /// Return the common axis origin, node spacing, and node count per axis.
+    /// Return the common lower coordinate, spacing in micrometers, and node count per axis.
+    /// Exporters can reconstruct physical positions from these values without copying the
+    /// grid.
     pub fn geometry(&self) -> (f64, f64, usize) {
         (self.min_um, self.spacing_um, self.resolution)
     }
 
-    /// Concentrations in x-fastest order, with index `x + n * (y + n * z)`.
+    /// Borrow contiguous concentrations with x varying fastest. Exporters can stream the slice
+    /// in VTK node order without transposing the internally indexed z, y, x array.
     pub fn values(&self) -> &[f64] {
         self.values
             .as_slice()
             .expect("field buffers use contiguous (z, y, x) layout")
     }
 
+    /// Report the minimum and maximum concentration across the grid, including fixed faces.
+    /// Use this for per-frame summaries so the displayed range matches the exported dataset.
     pub fn range_um(&self) -> [f64; 2] {
         self.values
             .iter()
@@ -119,6 +124,9 @@ impl ScalarField {
 
     // Sensing and exchange share the lookup so a cell reads the node it can change.
     // Clamp at the faces to preserve the prescribed boundary value for edge samples.
+    /// Map a physical center to the nearest node, clamping to the grid and resolving in-domain
+    /// midpoint ties toward the higher index. Sensing and exchange share this mapping so they
+    /// refer to the same node.
     fn node(&self, position_um: [f64; 3]) -> [usize; 3] {
         let n = self.resolution;
         let axes = position_um.map(|position| {
@@ -130,12 +138,15 @@ impl ScalarField {
         [z, y, x]
     }
 
+    /// Read concentration in micromolar at a cell’s nearest node. Use during the observation
+    /// phase, before any exchange, so cell decisions see the same starting concentrations.
     pub(crate) fn sample(&self, position_um: [f64; 3]) -> f64 {
         self.values[self.node(position_um)]
     }
 
-    /// Limit uptake to what remains after earlier exchanges. Keep face nodes
-    /// fixed because they represent the external supply.
+    /// Apply uptake and secretion to a sampled interior node after observations finish. Uptake
+    /// is limited by concentration left by earlier cells, and face nodes retain the prescribed
+    /// supply.
     pub(crate) fn exchange(&mut self, position_um: [f64; 3], consume: f64, secrete: f64) {
         let index = self.node(position_um);
         if index
@@ -146,7 +157,9 @@ impl ScalarField {
         }
     }
 
-    /// Advance the post-exchange grid for the next step's observations.
+    /// Advance the post-exchange grid after cell actions. Apply regional sources before the
+    /// explicit diffusion and decay update, reading one buffer and writing the other so
+    /// traversal order cannot change the stencil inputs.
     pub(crate) fn advance(&mut self) {
         // Supply enters before diffusion so it can spread during this step.
         if let Some(sources) = &self.sources {

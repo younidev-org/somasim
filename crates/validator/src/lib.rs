@@ -36,14 +36,22 @@ pub struct ResolvedFieldRule {
 }
 
 impl ValidatedModel {
+    /// Read resolved field supplies for a valid condition index. The slice follows field
+    /// declaration order so it can be paired directly with field definitions during grid
+    /// initialization.
     pub fn field_supplies(&self, condition_index: usize) -> &[ResolvedFieldSupply] {
         &self.field_supplies[condition_index]
     }
 
+    /// Read the field rules for a valid cell type index. The rules contain per-step exchange
+    /// amounts in concentration units, ready for the engine’s node update.
     pub fn field_rules(&self, type_index: usize) -> &[ResolvedFieldRule] {
         &self.field_rules[type_index]
     }
 
+    /// Read the field declarations through a single ordered view. The legacy single-field
+    /// model is exposed as a one-element slice so execution can use the same indexing as named
+    /// fields.
     pub fn fields(&self) -> &[somasim_model::Field] {
         self.environment
             .fields
@@ -55,6 +63,9 @@ impl ValidatedModel {
 impl Deref for ValidatedModel {
     type Target = Model;
 
+    /// Expose the validated source model through a shared borrow. Keeping access read-only
+    /// protects the correspondence between declarations and the resolved arrays built during
+    /// validation.
     fn deref(&self) -> &Self::Target {
         &self.model
     }
@@ -77,7 +88,9 @@ const CAPABILITIES: &[&str] = &[
     "local_interactions",
 ];
 
-/// Reject unsupported capabilities and invalid values before running a simulation.
+/// Check source model geometry, references, capabilities, and numerical bounds, then resolve
+/// data needed by the engine. Use the returned value as the runtime input so execution can
+/// address fields and supplies by validated indices.
 pub fn validate(model: Model) -> Result<ValidatedModel> {
     let Model {
         environment,
@@ -361,6 +374,7 @@ pub fn validate(model: Model) -> Result<ValidatedModel> {
                 .map(|(index, consume, secrete, arrest, die)| {
                     let rule = format!("field_rules[{}]", fields[index].name);
                     let spacing_um = width / f64::from(fields[index].resolution - 1);
+                    // A node represents one spacing-cubed volume for amount-based exchange.
                     let fmol_per_um = spacing_um.powi(3) * FMOL_PER_MICROMOLAR_CUBIC_MICROMETER;
                     let exchange = |[concentration, amount]: [Option<f64>; 2], verb| {
                         ensure!(
@@ -475,6 +489,8 @@ pub fn validate(model: Model) -> Result<ValidatedModel> {
     })
 }
 
+/// Check a finite numeric value against inclusive limits and attach the source field path to
+/// failures. Use for model parameters whose endpoints are valid.
 fn number(value: f64, min: f64, max: f64, path: &str) -> Result<()> {
     ensure!(
         value.is_finite() && (min..=max).contains(&value),
@@ -484,6 +500,8 @@ fn number(value: f64, min: f64, max: f64, path: &str) -> Result<()> {
 }
 
 // Restrict IDs before they reach filenames and CSV headers.
+/// Validate names before they are reused in filenames and CSV headers. The restricted alphabet
+/// keeps exported paths and column names predictable.
 fn identifier(value: &str, path: &str) -> Result<()> {
     ensure!(
         !value.is_empty()
@@ -496,6 +514,9 @@ fn identifier(value: &str, path: &str) -> Result<()> {
     Ok(())
 }
 
+/// Validate and register a name in its declaration namespace. Use a separate set for each
+/// namespace so duplicate declarations fail where their references would otherwise be
+/// ambiguous.
 fn unique<'a>(ids: &mut HashSet<&'a str>, value: &'a str, path: &str) -> Result<()> {
     identifier(value, path)?;
     ensure!(ids.insert(value), "{path}: duplicate ID {value}");

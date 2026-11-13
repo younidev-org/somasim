@@ -17,10 +17,15 @@ use rand::{RngExt, rngs::SmallRng};
 pub struct PopulationId(usize);
 
 impl PopulationId {
+    /// Wrap a population declaration index supplied by the caller. Build it from the same
+    /// declaration list used to initialize the colony because the wrapper distinguishes
+    /// namespaces but carries no bounds information.
     pub fn from_index(index: usize) -> Self {
         Self(index)
     }
 
+    /// Recover the declaration slot for array access or export. Use the original population
+    /// order because the slot represents a population for the life of the run.
     pub fn index(self) -> usize {
         self.0
     }
@@ -72,6 +77,9 @@ pub(super) enum CellState {
 }
 
 impl FieldRule {
+    /// Classify one field observation against its configured thresholds in micromolar. Strict
+    /// comparisons allow equality, and death takes precedence over arrest for the same
+    /// observation.
     pub(super) fn response(self, concentration: f64) -> CellState {
         if self
             .die_below_um
@@ -98,6 +106,9 @@ pub(super) struct Rules {
 }
 
 impl Rules {
+    /// Resolve the settings reused by all cells in one population. Convert the diameter
+    /// threshold into volume once and drop inactive attacks so the scheduler can avoid
+    /// unnecessary neighbor work.
     pub(super) fn from_population(population: &Population) -> Self {
         Self {
             movement_um: population.movement_um,
@@ -114,8 +125,9 @@ impl Rules {
     }
 }
 
-/// Observe the starting cells and advance the scheduler's trial RNG for eligible attacks.
-/// Returning marks lets every starting attacker participate before removal.
+/// Evaluate attacks against the starting colony and consume draws on the caller’s trial RNG.
+/// Return marks indexed by original storage slot so all starting attackers can act before
+/// removals change the array.
 pub(super) fn killed_cells(cells: &[Cell], rules: &[Rules], rng: &mut SmallRng) -> Vec<bool> {
     let max_radius = cells
         .iter()
@@ -148,8 +160,9 @@ pub(super) fn killed_cells(cells: &[Cell], rules: &[Rules], rng: &mut SmallRng) 
     killed
 }
 
-/// Evaluate all fates before exchange so the timing of a signal is independent of storage order.
-/// Marks and fates are indexed by the starting cell slots and consumed before those slots change.
+/// Stage cell fates against the same pre-exchange concentrations. Reuse starting-slot order to
+/// apply each outcome to its source cell, and return an empty vector when both fields and kill
+/// marks are absent so the scheduler can skip the pass.
 pub(super) fn observe_fates(
     cells: &[Cell],
     rules: &[Rules],

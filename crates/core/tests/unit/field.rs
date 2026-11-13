@@ -1,5 +1,9 @@
+//! Isolated field checks with analytically predictable grids.
+
 use super::*;
 
+/// Place a value at distinct x, y, and z coordinates. Check both lookup and flattened position
+/// to catch an axis transpose at the export boundary.
 #[test]
 fn concentrations_keep_x_fastest_export_order() {
     let mut field = ScalarField::new([0.0, 4.0], 5, [0.0; 2], 0.0, 0.0).unwrap();
@@ -10,6 +14,8 @@ fn concentrations_keep_x_fastest_export_order() {
     assert_eq!(field.values()[1 + 5 * (2 + 5 * 3)], 7.0);
 }
 
+/// Overlap regional declarations to check that initialization follows declaration order while
+/// supply adds. Include empty and face cases so sources cannot change prescribed boundaries.
 #[test]
 fn regional_overrides_follow_order_and_sources_add_only_at_interior_nodes() {
     let mut grid = ScalarField::new([0.0, 4.0], 5, [0.0, 10.0], 0.0, 0.0).unwrap();
@@ -24,6 +30,8 @@ fn regional_overrides_follow_order_and_sources_add_only_at_interior_nodes() {
     assert_eq!(grid.sample([0.0, 2.0, 2.0]), 10.0);
 }
 
+/// Advance a uniform grid with diffusion alone. An exact constant result guards against
+/// spurious gradients that could change threshold responses.
 #[test]
 fn diffusion_preserves_uniform_concentration() {
     let mut field = ScalarField::new([0.0, 4.0], 5, [40.0, 40.0], 0.002, 0.0).unwrap();
@@ -31,6 +39,8 @@ fn diffusion_preserves_uniform_concentration() {
     assert_eq!(field.range_um(), [40.0, 40.0]);
 }
 
+/// Check the analytic interior and near-wall updates when diffusion and decay both act. The
+/// fixed face must continue to represent the external supply.
 #[test]
 fn diffusion_moves_a_gradient_and_preserves_fixed_faces() {
     let mut field = ScalarField::new([0.0, 4.0], 5, [10.0, 0.0], 0.1, 0.05).unwrap();
@@ -41,6 +51,8 @@ fn diffusion_moves_a_gradient_and_preserves_fixed_faces() {
     assert_eq!(field.sample([0.0, 2.0, 2.0]), 0.0);
 }
 
+/// Seed one interior impulse to verify the stencil in three dimensions. The diagonal check
+/// catches accidental inclusion of neighbors outside the six axes.
 #[test]
 fn diffusion_spreads_an_impulse_to_all_six_axis_neighbors() {
     let mut field = ScalarField::new([0.0, 4.0], 5, [0.0, 0.0], 0.125, 0.0).unwrap();
@@ -58,6 +70,8 @@ fn diffusion_spreads_an_impulse_to_all_six_axis_neighbors() {
     assert_eq!(field.sample([1.0, 1.0, 2.0]), 0.0);
 }
 
+/// Exercise an off-node cell and uptake greater than available concentration. The surrounding
+/// and face samples show that only the selected interior node can change.
 #[test]
 fn uptake_decrements_only_the_sampled_interior_node_and_clamps_at_zero() {
     let mut field = ScalarField::new([0.0, 4.0], 5, [10.0, 40.0], 0.0, 0.0).unwrap();
@@ -70,6 +84,8 @@ fn uptake_decrements_only_the_sampled_interior_node_and_clamps_at_zero() {
     assert_eq!(field.sample([0.0; 3]), 40.0);
 }
 
+/// Sample just below and at grid midpoints and beyond each end. These cases pin the lookup
+/// behavior used by both sensing and exchange.
 #[test]
 fn nearest_node_sampling_rounds_midpoints_up_and_clamps_to_faces() {
     let mut field = ScalarField::new([-2.0, 2.0], 5, [0.0, 40.0], 0.0, 0.0).unwrap();
@@ -82,6 +98,8 @@ fn nearest_node_sampling_rounds_midpoints_up_and_clamps_to_faces() {
     assert_eq!(field.sample([3.0, 0.0, 0.0]), 40.0);
 }
 
+/// Apply a source at one node and check its neighbor after one advance. This distinguishes
+/// supply before diffusion from supply deferred until the next step.
 #[test]
 fn regional_source_spreads_during_the_same_field_advance() {
     let mut field = ScalarField::new([0.0, 4.0], 5, [0.0; 2], 0.125, 0.0).unwrap();
@@ -91,6 +109,8 @@ fn regional_source_spreads_during_the_same_field_advance() {
     assert_eq!(field.sample([3.0, 2.0, 2.0]), 1.0);
 }
 
+/// Construct coefficients that exceed the combined stability limit. The rejection protects a
+/// grid whose separate diffusion coefficient would otherwise look valid.
 #[test]
 fn rejects_unstable_diffusion_and_decay_together() {
     assert!(ScalarField::new([0.0, 4.0], 5, [40.0, 40.0], 0.15, 0.2).is_err());

@@ -18,10 +18,14 @@ use tauri::{AppHandle, Manager, State};
 
 type Ipc<T> = std::result::Result<T, String>;
 
+/// Translate a backend result into the desktop command response. Preserve the error chain in
+/// the string so the UI can show both the failing operation and its underlying cause.
 fn ipc<T>(result: Result<T>) -> Ipc<T> {
     result.map_err(|error| format!("{error:#}"))
 }
 
+/// Load an editable model by its bundled example ID. The YAML text is embedded at build time
+/// so examples work in installed copies of Studio without a repository checkout.
 #[tauri::command]
 fn example(model: &str) -> Ipc<Sources> {
     // Bundle the same editable files used by the CLI and regression tests.
@@ -50,11 +54,16 @@ fn example(model: &str) -> Ipc<Sources> {
     })
 }
 
+/// Read the source documents from a model directory selected in Studio. The editor receives
+/// the original text so opening a model preserves comments and lets users repair invalid
+/// input.
 #[tauri::command]
 fn open_model(path: PathBuf) -> Ipc<Sources> {
     ipc(Sources::read(&path))
 }
 
+/// Write the current editor buffers to a fresh model directory. Directory creation fails if
+/// the destination exists, which protects an existing project from being overwritten.
 #[tauri::command]
 fn save_copy(path: PathBuf, sources: Sources) -> Ipc<()> {
     ipc((|| {
@@ -70,6 +79,8 @@ fn save_copy(path: PathBuf, sources: Sources) -> Ipc<()> {
     })())
 }
 
+/// Validate the current editor buffers with the same checks used at launch. Return condition
+/// IDs in declaration order so the condition picker reflects the model that passed validation.
 #[tauri::command]
 fn validate_model(sources: Sources) -> Ipc<Vec<String>> {
     ipc((|| {
@@ -86,6 +97,9 @@ fn validate_model(sources: Sources) -> Ipc<Vec<String>> {
 #[derive(Default)]
 struct Active(Arc<AtomicBool>);
 
+/// Reserve the Studio run slot, prepare a recorded run from editor text, and return its
+/// directory for polling. Execute on a blocking worker to keep the UI responsive and release
+/// the slot if preparation fails or execution returns.
 #[tauri::command]
 fn launch(
     app: AppHandle,
@@ -116,6 +130,7 @@ fn launch(
         };
         let path = run.path().to_owned();
         let flag = active.0.clone();
+        // Polling and cancellation must remain available while the CPU solver runs.
         tauri::async_runtime::spawn_blocking(move || {
             let _ = run.execute(&AtomicBool::new(false));
             flag.store(false, Ordering::Release);
@@ -130,6 +145,8 @@ struct Inspection {
     log: String,
 }
 
+/// Read a run record and its recent log for progress polling. Reopen the directory for every
+/// request so the UI can inspect archived runs and observe updates from the worker.
 #[tauri::command]
 fn inspect(path: PathBuf) -> Ipc<Inspection> {
     ipc((|| {
@@ -141,21 +158,30 @@ fn inspect(path: PathBuf) -> Ipc<Inspection> {
     })())
 }
 
+/// Request cooperative cancellation of a recorded run. Use inspection to observe the eventual
+/// terminal status because a successful request only writes the stop marker.
 #[tauri::command]
 fn stop(path: PathBuf) -> Ipc<()> {
     ipc(Run::open(&path).and_then(|run| run.stop()))
 }
 
+/// Load the completed run index for playback. The runtime gates this call on success so the
+/// timeline receives the finalized set of snapshots.
 #[tauri::command]
 fn results(path: PathBuf) -> Ipc<Results> {
     ipc(Run::open(&path).and_then(|run| run.results()))
 }
 
+/// Load the frame for an exact saved step from the run index. Pass a listed step rather than
+/// the timeline slider position because the sampling interval can skip steps.
 #[tauri::command]
 fn snapshot(path: PathBuf, step: u32) -> Ipc<Frame> {
     ipc(Run::open(&path).and_then(|run| run.frame(step)))
 }
 
+/// Open the completed run’s export folder with the platform file manager. The runtime selects
+/// the location from the recorded engine, which lets archived runs use their historical
+/// layout.
 #[tauri::command]
 fn open_exports(path: PathBuf) -> Ipc<()> {
     ipc((|| {
@@ -174,6 +200,8 @@ fn open_exports(path: PathBuf) -> Ipc<()> {
     })())
 }
 
+/// Register Studio commands and start the Tauri event loop. While the worker owns the active
+/// flag, intercept close requests so the simulation can finish recording its outcome.
 fn main() {
     tauri::Builder::default()
         .manage(Active::default())
