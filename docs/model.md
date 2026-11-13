@@ -22,6 +22,8 @@ Named runs report each range in `field_ranges_um` and in the counts CSV. Open `v
 
 ## Microenvironment regions
 
+The domain is a cube with the same inclusive bounds on each axis. For populations without a region, validation requires the seed sphere of possible centers to fit in the cube. The engine then clamps founder centers inward by the cell radius so the whole cell fits. Movement, growth, division, and contact end with the same full-sphere wall constraint. A sphere as wide as the domain is centered on each axis.
+
 Declare named `regions` in `environment.yaml`. A box uses `shape: box` with `min_um` and `max_um` vectors. A sphere uses `shape: sphere` with `center_um` and `radius_um`. Regions must fit inside the simulation domain. Membership includes their surfaces.
 
 A population can name a `region` in `cells.yaml`. Its existing seed sphere, plus the initial cell radius, must fit entirely inside that region. The engine samples the same seed sphere as before. Cells can leave the region during the run. World boundaries still govern confinement.

@@ -47,8 +47,8 @@ Use the [frozen engine baseline](development/baseline.md) to verify behavior-pre
   - [x] Extract cell identity and the current step schedule. Verify birth and removal timing and byte-identical baseline results. [First engine task](development/first-engine-task.md)
   - [x] Put the colony, fields, and completed-step index under one Rust world. Sample them together in the runtime and verify the frozen exports.
   - [x] Isolate the current contact solver and keep engine test bodies under `crates/core/tests/`. Document [where each operation and its checks belong](development/world-transition.md#source-and-test-layout).
-- [ ] Support typed populations and stable IDs with staged additions and removals. Preserve deterministic outcomes for the supported single-threaded scheduler.
-- [ ] Specify domain and sphere boundary semantics. Implement named regions with membership queries and seeding constraints. Compare spatial queries against brute force with randomized and adversarial fixtures.
+- [x] Support typed populations and stable IDs with staged additions and removals. Preserve deterministic outcomes for the supported single-threaded scheduler. [Identity and phase contract](development/world-transition.md#phase-and-mutation-contract)
+- [x] Specify domain and sphere boundary semantics. Implement named regions with membership queries and seeding constraints. Compare spatial queries against brute force with randomized and adversarial fixtures.
   - [x] Support named box and sphere regions and validate seed placement within them. [Microenvironment regions](model.md#microenvironment-regions)
   - [x] Use Proptest to compare mixed-radius contact candidates against brute force, including coincident centers and bucket boundaries. [Engine tooling](development/world-transition.md#engine-tooling)
 - [ ] Port and validate the selected contact equations before replacing the current positional solver. Document retained differences and numerical limits.

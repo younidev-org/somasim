@@ -75,7 +75,7 @@ fn movement_is_seeded_and_bounded_per_step() {
 fn interactions_remove_only_targets_strictly_within_range() {
     let mut attacker = population(1);
     attacker.interaction = Some(InteractionRule {
-        target_populations: vec![0, 1, 2],
+        target_populations: [0, 1, 2].map(PopulationId::from_index).to_vec(),
         radius_um: 12.0,
         kill_probability: 1.0,
     });
@@ -113,7 +113,7 @@ fn two_attackers_each_get_a_chance_to_kill_the_same_target() {
         let mut first = population(1);
         first.center_um = [9.0, 0.0, 0.0];
         first.interaction = Some(InteractionRule {
-            target_populations: vec![2],
+            target_populations: vec![PopulationId::from_index(2)],
             radius_um: 10.0,
             kill_probability: 0.5,
         });
@@ -133,11 +133,20 @@ fn two_attackers_each_get_a_chance_to_kill_the_same_target() {
 #[test]
 fn spatial_candidates_cover_brute_force_neighbors() {
     let mut rng = SmallRng::seed_from_u64(52);
-    let mut positions: Vec<_> = (0..128)
+    let positions: Vec<_> = (0..128)
         .map(|_| std::array::from_fn(|_| rng.random_range(-20.0..20.0)))
         .collect();
-    positions.extend([[-0.01, 0.0, 0.0], [0.01, 0.0, 0.0]]);
     for radius in [0.05, 1.0, 7.0, 45.0] {
+        let mut positions = positions.clone();
+        // Exercise opposite sides of zero, diagonal bucket boundaries, and exact cutoff.
+        positions.extend([
+            [-radius / 100.0; 3],
+            [0.0; 3],
+            [0.0; 3],
+            [radius, 0.0, 0.0],
+            [radius * 0.99; 3],
+            [radius; 3],
+        ]);
         let grid = SpatialGrid::new(positions.iter().copied(), radius);
         for (i, position) in positions.iter().enumerate() {
             let in_range = |j: usize| {
@@ -267,12 +276,23 @@ fn division_keeps_survivor_ids_after_removal_and_defers_daughter_growth() {
             .collect::<Vec<_>>()
     };
     assert_eq!(ids(&colony), [1, 3, 4]);
-    assert_eq!(colony.cells()[2].population, 2);
+    assert_eq!(colony.cells()[2].population, PopulationId::from_index(2));
     assert_eq!(colony.cells()[2].volume_um3, parent_volume / 2.0);
 
     colony.step(&mut fields).unwrap();
     assert_eq!(ids(&colony), [1, 3, 4]);
     assert_eq!(colony.cells()[2].volume_um3, parent_volume / 2.0 + 10.0);
+}
+
+#[test]
+fn domain_width_cell_is_centered_on_every_axis() {
+    let mut rules = population(1);
+    rules.center_um = [0.0, 3.0, -3.0];
+    rules.movement_um = 1.0;
+    let mut colony = Colony::new([-4.0, 4.0], 42, &[rules]).unwrap();
+    assert_eq!(colony.cells()[0].position_um, [0.0; 3]);
+    colony.step(&mut []).unwrap();
+    assert_eq!(colony.cells()[0].position_um, [0.0; 3]);
 }
 
 #[test]
@@ -404,7 +424,7 @@ fn rejected_capacity_discards_staged_interaction_draws() {
     let mut attacker = population(1);
     attacker.center_um = [30.0, 0.0, 0.0];
     attacker.interaction = Some(InteractionRule {
-        target_populations: vec![2],
+        target_populations: vec![PopulationId::from_index(2)],
         radius_um: 4.0,
         kill_probability: 0.5,
     });

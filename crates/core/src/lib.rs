@@ -9,7 +9,7 @@ mod environment;
 mod scheduler;
 mod state;
 
-pub use behavior::{FieldRule, InteractionRule, Population};
+pub use behavior::{FieldRule, InteractionRule, Population, PopulationId};
 pub use environment::ScalarField;
 pub use state::{Cell, Colony, World};
 

@@ -11,6 +11,21 @@ use super::{
 };
 use rand::{RngExt, rngs::SmallRng};
 
+/// Declaration-order population slot, shared by rules and cells for the entire run.
+/// A distinct type prevents confusing population slots with agent or field indices.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct PopulationId(usize);
+
+impl PopulationId {
+    pub fn from_index(index: usize) -> Self {
+        Self(index)
+    }
+
+    pub fn index(self) -> usize {
+        self.0
+    }
+}
+
 /// Seed geometry and per-step rules shared by cells of one population.
 ///
 /// The resolved population order supplies the indices used by cells and
@@ -30,7 +45,7 @@ pub struct Population {
 /// Per-step chance to kill each neighboring cell from the resolved target populations.
 #[derive(Clone)]
 pub struct InteractionRule {
-    pub target_populations: Vec<usize>,
+    pub target_populations: Vec<PopulationId>,
     pub radius_um: f64,
     pub kill_probability: f64,
 }
@@ -104,7 +119,7 @@ impl Rules {
 pub(super) fn killed_cells(cells: &[Cell], rules: &[Rules], rng: &mut SmallRng) -> Vec<bool> {
     let max_radius = cells
         .iter()
-        .filter_map(|cell| rules[cell.population].interaction.as_ref())
+        .filter_map(|cell| rules[cell.population.index()].interaction.as_ref())
         .map(|rule| rule.radius_um)
         .fold(0.0, f64::max);
     if max_radius <= 0.0 {
@@ -113,7 +128,7 @@ pub(super) fn killed_cells(cells: &[Cell], rules: &[Rules], rng: &mut SmallRng) 
     let grid = SpatialGrid::new(cells.iter().map(|cell| cell.position_um), max_radius);
     let mut killed = vec![false; cells.len()];
     for (i, attacker) in cells.iter().enumerate() {
-        let Some(rule) = &rules[attacker.population].interaction else {
+        let Some(rule) = &rules[attacker.population.index()].interaction else {
             continue;
         };
         let radius_squared = rule.radius_um * rule.radius_um;
@@ -150,7 +165,7 @@ pub(super) fn observe_fates(
                     return CellState::Killed;
                 }
                 let mut state = CellState::Growing;
-                for rule in &rules[cell.population].field_rules {
+                for rule in &rules[cell.population.index()].field_rules {
                     let field = fields[rule.field_index]
                         .as_ref()
                         .expect("available scalar field");

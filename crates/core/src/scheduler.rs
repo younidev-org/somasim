@@ -60,7 +60,7 @@ fn check_capacity(cells: &[Cell], rules: &[Rules], states: &[CellState]) -> Resu
             .iter()
             .enumerate()
             .map(|(i, cell)| {
-                let rule = &rules[cell.population];
+                let rule = &rules[cell.population.index()];
                 let state = states.get(i).copied().unwrap_or(if cell.arrested {
                     CellState::Arrested
                 } else {
@@ -101,7 +101,7 @@ fn apply_cell_states(
             if state == CellState::Killed {
                 return false;
             }
-            for rule in &rules[cell.population].field_rules {
+            for rule in &rules[cell.population.index()].field_rules {
                 let field = fields[rule.field_index]
                     .as_mut()
                     .expect("available scalar field");
@@ -130,7 +130,7 @@ fn move_grow_and_divide(
         if cell.arrested {
             continue;
         }
-        let rule = &rules[cell.population];
+        let rule = &rules[cell.population.index()];
         if rule.movement_um > 0.0 {
             let [min, max] = bounds_um;
             let position = Vector3::from(cell.position_um) + sample_ball(rng) * rule.movement_um;

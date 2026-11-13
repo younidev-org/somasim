@@ -45,7 +45,14 @@ impl Region {
         }
     }
 
-    /// Check whether an entire sphere (or a point with radius zero) fits.
+    /// Share the closed-surface rule with sphere queries so field nodes and seed
+    /// volumes agree on membership at the same boundary.
+    pub fn contains_point(&self, point: [f64; 3]) -> bool {
+        self.contains_sphere(point, 0.0)
+    }
+
+    /// Check full containment, including tangency. The caller supplies a
+    /// nonnegative radius, such as the seed radius plus the founder radius.
     pub fn contains_sphere(&self, center: [f64; 3], radius: f64) -> bool {
         match self {
             Self::Box { min_um, max_um, .. } => {

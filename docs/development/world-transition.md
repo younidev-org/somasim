@@ -18,7 +18,7 @@
 
 ## Mathematical specification
 
-A live cell has state `(id, population, x, V, arrested)`, where `x` is a center in µm and `V` is volume in µm³. Its radius is `r = (3V / (4π))^(1/3)`. Populations bind cells to shared rules. Field slots bind rules to scalar grids by declaration index. Time is `k Δt` minutes at completed step `k`. The engine receives resolved per-step parameters and dimensionless transport coefficients. The validated configuration supplies geometry, rule parameters, and the initial field values.
+A live cell has state `(id, population, x, V, arrested)`, where `x` is a center in µm and `V` is volume in µm³. Its radius is `r = (3V / (4π))^(1/3)`. The engine uses `PopulationId` to bind cells and interaction targets to shared rules. This ID is a declaration slot and becomes a numeric index at the export boundary. Agent IDs track individual cells across steps and are never reused within a run. Field slots bind rules to scalar grids by declaration index. Time is `k Δt` minutes at completed step `k`. The engine receives resolved per-step parameters and dimensionless transport coefficients. The validated configuration supplies geometry, rule parameters, and the initial field values.
 
 ### Agent observations and actions
 

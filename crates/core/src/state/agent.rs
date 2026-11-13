@@ -3,6 +3,7 @@
 //! Geometry operations use stack-allocated nalgebra vectors. Public cell
 //! coordinates remain arrays so the runtime can consume them directly.
 
+use crate::PopulationId;
 use nalgebra::Vector3;
 use rand::{RngExt, rngs::SmallRng};
 use std::f64::consts::PI;
@@ -15,7 +16,7 @@ use std::f64::consts::PI;
 pub struct Cell {
     pub id: u64,
     pub position_um: [f64; 3],
-    pub population: usize,
+    pub population: PopulationId,
     pub arrested: bool,
     pub(crate) volume_um3: f64,
 }

@@ -6,7 +6,7 @@ use crate::{
     vtk::{Series, write_cells, write_field},
 };
 use anyhow::{Context, Result, ensure};
-use somasim_core::{FieldRule, InteractionRule, Population, ScalarField, World};
+use somasim_core::{FieldRule, InteractionRule, Population, PopulationId, ScalarField, World};
 use somasim_validator::ValidatedModel;
 use std::{
     fs::{self, OpenOptions},
@@ -56,7 +56,8 @@ pub(crate) fn run(
                         .iter()
                         .enumerate()
                         .filter_map(|(index, candidate)| {
-                            (candidate.cell_type == rule.target_type).then_some(index)
+                            (candidate.cell_type == rule.target_type)
+                                .then_some(PopulationId::from_index(index))
                         })
                         .collect(),
                 }),
@@ -104,7 +105,7 @@ pub(crate) fn run(
                     for entry in &supply.regions {
                         let region = &model.environment.regions[entry.region_index];
                         grid.configure_region(
-                            |position| region.contains_sphere(position, 0.0),
+                            |position| region.contains_point(position),
                             entry.initial_um,
                             entry.source_um_per_step,
                         );
@@ -174,7 +175,7 @@ pub(crate) fn run(
                     id: Some(cell.id),
                     position_um: cell.position_um,
                     diameter_um: cell.diameter_um(),
-                    population: cell.population,
+                    population: cell.population.index(),
                     arrested: cell.arrested,
                 })
                 .collect(),

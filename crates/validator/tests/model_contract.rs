@@ -88,6 +88,13 @@ fn rejects_invalid_region_references_and_seed_geometry() {
     let fixture = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../../tests/fixtures/engine/regional-fields");
     let sources = Sources::read(&fixture).unwrap();
+    // The seed radius plus the founder radius is exactly the region radius.
+    let tangent = Sources {
+        cells: sources.cells.replace("radius_um: 0", "radius_um: 3.5"),
+        environment: sources.environment.clone(),
+        experiment: sources.experiment.clone(),
+    };
+    validate(Model::parse(&tangent).unwrap()).unwrap();
     for (cells, experiment, expected) in [
         (
             sources.cells.replace("region: niche", "region: unknown"),

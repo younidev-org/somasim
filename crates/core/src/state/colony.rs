@@ -2,7 +2,7 @@
 //! individual cells need only carry a population index.
 
 use crate::{
-    Cell, MAX_CELLS, Population, ScalarField,
+    Cell, MAX_CELLS, Population, PopulationId, ScalarField,
     behavior::Rules,
     environment::mechanics::confine,
     scheduler,
@@ -48,7 +48,7 @@ impl Colony {
                     position_um: std::array::from_fn(|axis| {
                         population.center_um[axis] + population.radius_um * offset[axis]
                     }),
-                    population: index,
+                    population: PopulationId::from_index(index),
                     arrested: false,
                     volume_um3: sphere_volume(population.diameter_um),
                 };
