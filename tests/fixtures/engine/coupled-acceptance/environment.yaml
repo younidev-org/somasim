@@ -1,0 +1,5 @@
+# Sealed signaling field so extracellular amount can be checked independently.
+schema_version: 1
+bounds_um: [-8, 8]
+fields:
+  - {name: cue, resolution: 9, diffusion_um2_per_min: 0.1, decay_per_min: 0, boundary_policy: zero_flux}

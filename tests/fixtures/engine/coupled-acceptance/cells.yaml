@@ -1,0 +1,15 @@
+# Fixed secretion amount and a field-gated receiver with a different radius.
+schema_version: 1
+types:
+  - id: sender
+    diameter_um: 2
+    field_rules:
+      - {field: cue, secrete_fmol_per_min: 0.00008}
+  - id: receiver
+    diameter_um: 3
+    growth_um3_per_min: 1
+    field_rules:
+      - {field: cue, arrest_below_um: 0.001}
+populations:
+  - {id: senders, cell_type: sender, count: 1, center_um: [-1.5, 0, 0], radius_um: 0.1}
+  - {id: receivers, cell_type: receiver, count: 1, center_um: [1.5, 0, 0], radius_um: 0.1}

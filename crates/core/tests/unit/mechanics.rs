@@ -215,3 +215,52 @@ fn force_integration_applies_adherence_mass_timestep_and_wall_limits() {
     assert_eq!(cells[0].position_um[0], -16.0);
     assert_eq!(cells[1].position_um[0], -13.75);
 }
+
+/// Exercise snapshot-based mechanics on empty, sparse, and densely packed mixed-size
+/// colonies. Replaying each layout checks that fallback draws and traversal stay ordered.
+///
+/// # Panics
+/// Panics if a step changes IDs, escapes the walls, or differs on replay.
+#[test]
+fn force_worlds_remain_bounded_and_replay_across_layouts() {
+    use crate::{Population, World};
+
+    // The dense case starts coincident to exercise seeded fallback as well as pair forces.
+    for (count, seed_radius) in [(0, 0.0), (1, 12.0), (48, 0.0)] {
+        let populations = [(2.0, -4.0), (4.0, 4.0)].map(|(diameter, x)| Population {
+            count,
+            center_um: [if count == 48 { 0.0 } else { x }, 0.0, 0.0],
+            radius_um: seed_radius,
+            diameter_um: diameter,
+            movement_um: 0.0,
+            growth_um3_per_step: 0.0,
+            divide_at_um: None,
+            field_rules: Vec::new(),
+            interaction: None,
+        });
+        let make_world = || {
+            World::new([-20.0, 20.0], 42, &populations, Vec::new())
+                .unwrap()
+                .with_spherical_mechanics(pinned_settings())
+        };
+        let mut first = make_world();
+        let mut replay = make_world();
+        for step in 1..=6 {
+            first.step().unwrap();
+            replay.step().unwrap();
+            assert_eq!(first.step_index(), step);
+            assert_eq!(first.cells().len(), 2 * count as usize);
+            for (slot, (cell, repeated)) in first.cells().iter().zip(replay.cells()).enumerate() {
+                assert_eq!(cell.id, slot as u64 + 1);
+                assert_eq!(cell.id, repeated.id);
+                assert_eq!(cell.position_um, repeated.position_um);
+                let radius = cell.diameter_um() / 2.0;
+                assert!(
+                    cell.position_um
+                        .iter()
+                        .all(|x| (-20.0 + radius..=20.0 - radius).contains(x))
+                );
+            }
+        }
+    }
+}

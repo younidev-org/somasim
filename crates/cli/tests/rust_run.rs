@@ -536,3 +536,74 @@ conditions:
         assert!(String::from_utf8_lossy(&result.stderr).contains(diagnostic));
     }
 }
+
+/// Run the mixed-radius force and sealed signaling fixture twice through the CLI.
+/// Check the receiver's delayed response and the same-build scientific artifacts.
+///
+/// # Panics
+/// Panics if the fixture fails, coupling is lost, or any output differs on replay.
+#[test]
+fn coupled_force_and_transport_fixture_replays_exactly() {
+    let work = tempfile::tempdir().unwrap();
+    let model = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../tests/fixtures/engine/coupled-acceptance");
+    let first = work.path().join("first");
+    let replay = work.path().join("replay");
+    for path in [&first, &replay] {
+        let result = Command::new(env!("CARGO_BIN_EXE_somasim"))
+            .arg("run")
+            .arg(&model)
+            .arg(path)
+            .output()
+            .unwrap();
+        assert!(
+            result.status.success(),
+            "{}",
+            String::from_utf8_lossy(&result.stderr)
+        );
+    }
+
+    // The force moves both cells on step one. The receiver starts arrested and
+    // recovers after transport delivers the sender's signal.
+    let frame = |step| -> Value {
+        serde_json::from_slice(&fs::read(first.join(format!("results/{step}.json"))).unwrap())
+            .unwrap()
+    };
+    let initial = frame(0);
+    let early = frame(1);
+    for index in 0..2 {
+        assert_eq!(early["cells"][index]["id"], index + 1);
+        assert_ne!(
+            early["cells"][index]["position_um"],
+            initial["cells"][index]["position_um"]
+        );
+    }
+    assert_eq!(early["cells"][1]["arrested"], true);
+    assert_eq!(frame(3)["cells"][1]["arrested"], true);
+    assert_eq!(frame(4)["cells"][1]["arrested"], false);
+    assert!(frame(8)["cells"][1]["diameter_um"].as_f64().unwrap() > 3.0);
+
+    // Verify both file sets and bytes. Logs and metadata describe the invocation.
+    for directory in ["inputs", "results", "vtk"] {
+        let names = |run: &Path| {
+            let mut files: Vec<_> = fs::read_dir(run.join(directory))
+                .unwrap()
+                .map(|entry| entry.unwrap().file_name())
+                .collect();
+            files.sort_unstable();
+            files
+        };
+        let files = names(&first);
+        assert!(!files.is_empty());
+        assert_eq!(files, names(&replay));
+        for file in files {
+            let relative = Path::new(directory).join(file);
+            assert_eq!(
+                fs::read(first.join(&relative)).unwrap(),
+                fs::read(replay.join(&relative)).unwrap(),
+                "{}",
+                relative.display()
+            );
+        }
+    }
+}
