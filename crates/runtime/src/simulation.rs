@@ -82,11 +82,11 @@ pub(crate) fn run(
         .iter()
         .zip(supplies)
         .enumerate()
-        .map(|(index, (field, &supply))| {
+        .map(|(index, (field, supply))| {
             let resolution = field.resolution as usize;
             let spacing = (bounds[1] - bounds[0]) / (resolution - 1) as f64;
             let active = !legacy
-                || supply[0] != supply[1]
+                || supply.concentrations[0] != supply.concentrations[1]
                 || field.diffusion_um2_per_min > 0.0
                 || field.decay_per_min > 0.0
                 || populations
@@ -94,13 +94,22 @@ pub(crate) fn run(
                     .any(|p| p.field_rules.iter().any(|rule| rule.field_index == index));
             active
                 .then(|| {
-                    ScalarField::new(
+                    let mut grid = ScalarField::new(
                         bounds,
                         resolution,
-                        supply,
+                        supply.concentrations,
                         field.diffusion_um2_per_min * dt / spacing.powi(2),
                         field.decay_per_min * dt,
-                    )
+                    )?;
+                    for entry in &supply.regions {
+                        let region = &model.environment.regions[entry.region_index];
+                        grid.configure_region(
+                            |position| region.contains_sphere(position, 0.0),
+                            entry.initial_um,
+                            entry.source_um_per_step,
+                        );
+                    }
+                    Ok(grid)
                 })
                 .transpose()
         })
@@ -139,10 +148,10 @@ pub(crate) fn run(
         if step % model.experiment.snapshot_interval != 0 && step != steps {
             continue;
         }
-        let ranges = fields
-            .iter()
-            .zip(supplies)
-            .map(|(grid, &supply)| grid.as_ref().map_or(supply, ScalarField::range_um));
+        let ranges = fields.iter().zip(supplies).map(|(grid, supply)| {
+            grid.as_ref()
+                .map_or(supply.concentrations, ScalarField::range_um)
+        });
         let frame = Frame {
             step,
             time_min: f64::from(step) * dt,

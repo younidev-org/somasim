@@ -213,3 +213,45 @@ fn named_fields_deliver_a_signal_on_the_next_step() {
     );
     assert!(csv.lines().last().unwrap().ends_with(",0,4,1.75,10"));
 }
+
+#[test]
+fn regional_supply_changes_cell_response_in_the_same_model() {
+    let tmp = tempfile::tempdir().unwrap();
+    let model =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/fixtures/engine/regional-fields");
+    for (condition, expected_max, expected_arrest) in [
+        ("supplied", [2.0, 4.0, 6.0], 0),
+        ("unsupplied", [2.0, 2.0, 2.0], 1),
+    ] {
+        let output = tmp.path().join(condition);
+        let result = Command::new(env!("CARGO_BIN_EXE_somasim"))
+            .args(["run", "--condition", condition])
+            .arg(&model)
+            .arg(&output)
+            .output()
+            .unwrap();
+        assert!(
+            result.status.success(),
+            "{}",
+            String::from_utf8_lossy(&result.stderr)
+        );
+        let index: Value =
+            serde_json::from_slice(&fs::read(output.join("results/index.json")).unwrap()).unwrap();
+        for (frame, maximum) in index["snapshots"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .zip(expected_max)
+        {
+            assert_eq!(
+                frame["field_ranges_um"]["nutrient"],
+                serde_json::json!([0.0, maximum])
+            );
+        }
+        assert_eq!(index["snapshots"][1]["arrested"], serde_json::json!([1]));
+        assert_eq!(
+            index["snapshots"][2]["arrested"],
+            serde_json::json!([expected_arrest])
+        );
+    }
+}

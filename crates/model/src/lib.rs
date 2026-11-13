@@ -1,5 +1,9 @@
 //! SomaSim YAML documents and their typed, engine-independent representation.
 
+mod microenvironment;
+
+pub use microenvironment::Region;
+
 use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use std::{collections::BTreeMap, fs, path::Path};
@@ -57,6 +61,8 @@ pub struct Environment {
     pub bounds_um: [i32; 2],
     pub field: Option<Field>,
     pub fields: Option<Vec<Field>>,
+    #[serde(default)]
+    pub regions: Vec<Region>,
 }
 
 /// A named concentration field in micromolar on a cubic grid.
@@ -122,6 +128,18 @@ pub struct FieldResponse {
 pub struct FieldSupply {
     pub initial_um: f64,
     pub boundary_um: f64,
+    #[serde(default)]
+    pub regions: Vec<RegionalSupply>,
+}
+
+/// A concentration override or a constant concentration source at interior nodes.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RegionalSupply {
+    pub region: String,
+    pub initial_um: Option<f64>,
+    #[serde(default)]
+    pub source_um_per_min: f64,
 }
 
 /// Per-neighbor chance to remove a cell of the target type on each step.
@@ -140,6 +158,7 @@ pub struct Population {
     pub id: String,
     pub cell_type: String,
     pub count: u32,
+    pub region: Option<String>,
     pub center_um: [f64; 3],
     pub radius_um: f64,
 }

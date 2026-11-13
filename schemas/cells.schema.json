@@ -65,6 +65,7 @@
       "properties": {
         "id": { "$ref": "#/$defs/id" },
         "cell_type": { "$ref": "#/$defs/id" },
+        "region": { "anyOf": [{ "$ref": "#/$defs/id" }, { "type": "null" }] },
         "count": { "type": "integer", "minimum": 1, "maximum": 1000000 },
         "center_um": { "type": "array", "minItems": 3, "maxItems": 3, "items": { "type": "number" } },
         "radius_um": { "type": "number", "minimum": 0 }

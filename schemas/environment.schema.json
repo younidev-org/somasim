@@ -11,11 +11,40 @@
       "items": { "type": "integer", "minimum": -1000000, "maximum": 1000000 },
       "description": "Lower and upper world coordinate on all three axes, in micrometers."
     },
+    "regions": { "type": "array", "items": { "$ref": "#/$defs/region" } },
     "field": { "$ref": "#/$defs/field" },
     "fields": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/field" } }
   },
   "oneOf": [{ "required": ["field"] }, { "required": ["fields"] }],
   "$defs": {
+    "point": { "type": "array", "minItems": 3, "maxItems": 3, "items": { "type": "number" } },
+    "region": {
+      "type": "object",
+      "required": ["name", "shape"],
+      "properties": {
+        "name": { "type": "string", "pattern": "^[A-Za-z0-9_-]{1,64}$" },
+        "shape": { "enum": ["box", "sphere"] }
+      },
+      "oneOf": [
+        {
+          "required": ["min_um", "max_um"],
+          "properties": {
+            "shape": { "const": "box" },
+            "min_um": { "$ref": "#/$defs/point" },
+            "max_um": { "$ref": "#/$defs/point" }
+          }
+        },
+        {
+          "required": ["center_um", "radius_um"],
+          "properties": {
+            "shape": { "const": "sphere" },
+            "center_um": { "$ref": "#/$defs/point" },
+            "radius_um": { "type": "number", "exclusiveMinimum": 0 }
+          }
+        }
+      ],
+      "unevaluatedProperties": false
+    },
     "field": {
       "type": "object",
       "additionalProperties": false,

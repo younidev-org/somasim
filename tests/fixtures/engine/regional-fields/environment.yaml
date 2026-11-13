@@ -1,0 +1,7 @@
+schema_version: 1
+bounds_um: [-20, 20]
+regions:
+  - {name: tissue, shape: box, min_um: [-12, -12, -12], max_um: [12, 12, 12]}
+  - {name: niche, shape: sphere, center_um: [0, 0, 0], radius_um: 4}
+fields:
+  - {name: nutrient, resolution: 5, diffusion_um2_per_min: 0, decay_per_min: 0}

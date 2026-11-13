@@ -48,6 +48,7 @@ Start with the [first engine task](development/first-engine-task.md).
   - [x] Extract cell identity and the current step schedule. Verify birth and removal timing and byte-identical baseline results. [First engine task](development/first-engine-task.md)
 - [ ] Support typed populations and stable IDs with staged additions and removals. Preserve deterministic outcomes for the supported single-threaded scheduler.
 - [ ] Specify domain and sphere boundary semantics. Implement named regions with membership queries and seeding constraints. Compare spatial queries against brute force with randomized and adversarial fixtures.
+  - [x] Support named box and sphere regions and validate seed placement within them. [Microenvironment regions](model.md#microenvironment-regions)
 - [ ] Port and validate the selected contact equations before replacing the current positional solver. Document retained differences and numerical limits.
 - [ ] Exercise empty, sparse, dense, and mixed-radius worlds independently of any biological example.
 
@@ -57,7 +58,7 @@ Start with the [first engine task](development/first-engine-task.md).
 - [ ] Verify that a project can rename and add a field or population, override a library parameter, and run the same supported rules through the existing engine. Check that invalid references or missing required parameters produce diagnostics and that run metadata records the effective configuration.
 - [ ] Expose configurable spherical movement, division, and cell fate. Validate force, volume, threshold, and probability behavior in isolated tests.
 - [x] Replace the dedicated oxygen grid with named scalar fields. Resolve field names to IDs during validation, and make sampling, uptake, and secretion rules target those IDs. Use oxygen as the first configured field and test a second field with the same solver. Document uptake units and how they depend on discretization.
-- [ ] Test regional field initialization and sources. Verify that changing a user-authored region can change the field seen by the same population. Cover overlap precedence, units, and empty regions.
+- [x] Test regional field initialization and sources. Verify that changing a user-authored region can change the field seen by the same population. Cover overlap precedence, units, and empty regions.
 - [x] Test a model-defined sender and receiver with two named fields. Verify that release changes the intended field, that the receiver changes state at the declared step, and that the separate field follows its own transport and exchange rules.
 - [ ] Verify amount balance when implementing conservative exchange. [Extension contracts](architecture.md#extension-contracts)
 - [ ] Add general acceptance fixtures for founder division, mixed-population interactions, tumor growth in an authored lung tissue region, and bacterial colony growth in an authored kidney tissue region. Use illustrative parameters and record their assumptions.

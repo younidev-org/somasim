@@ -82,3 +82,37 @@ fn rejects_unknown_field_rules_and_missing_condition_supplies() {
     let error = validate(Model::parse(&sources).unwrap()).unwrap_err();
     assert!(error.to_string().contains("missing nutrient"));
 }
+
+#[test]
+fn rejects_invalid_region_references_and_seed_geometry() {
+    let fixture = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../tests/fixtures/engine/regional-fields");
+    let sources = Sources::read(&fixture).unwrap();
+    for (cells, experiment, expected) in [
+        (
+            sources.cells.replace("region: niche", "region: unknown"),
+            sources.experiment.clone(),
+            "unknown region unknown",
+        ),
+        (
+            sources.cells.replace("radius_um: 0", "radius_um: 4"),
+            sources.experiment.clone(),
+            "seeded sphere plus cell radius",
+        ),
+        (
+            sources.cells.clone(),
+            sources
+                .experiment
+                .replace("region: niche", "region: unknown"),
+            "regions[unknown]: unknown region",
+        ),
+    ] {
+        let input = Sources {
+            environment: sources.environment.clone(),
+            cells,
+            experiment,
+        };
+        let error = validate(Model::parse(&input).unwrap()).unwrap_err();
+        assert!(error.to_string().contains(expected), "{error}");
+    }
+}

@@ -16,6 +16,16 @@ A rule can consume or secrete concentration in µM per minute per cell at the ne
 
 Named runs report each range in `field_ranges_um` and in the counts CSV. Open `vtk/field-<name>.pvd` in ParaView to inspect a field's time series. Existing single-oxygen YAML continues to use its original inputs and output names.
 
+## Microenvironment regions
+
+Declare named `regions` in `environment.yaml`. A box uses `shape: box` with `min_um` and `max_um` vectors. A sphere uses `shape: sphere` with `center_um` and `radius_um`. Regions must fit inside the simulation domain. Membership includes their surfaces.
+
+A population can name a `region` in `cells.yaml`. Its existing seed sphere, plus the initial cell radius, must fit entirely inside that region. The engine samples the same seed sphere as before. Cells can leave the region during the run. World boundaries still govern confinement.
+
+For a named field, a condition may list `regions` under its field supply. Each entry names a region and sets an optional `initial_um` concentration or `source_um_per_min` rate. At overlapping interior grid nodes, the last specified initial value wins and source rates add. Fixed boundary nodes keep their configured values. A region containing no interior grid nodes has no field effect.
+
+Source rates add concentration in µM per minute at each matching interior node. They apply after cell exchange and before diffusion and decay. Cells observe the resulting field on the next step. The [regional supply fixture](../tests/fixtures/engine/regional-fields) uses the same cells and seed in two conditions. The supplied cell resumes activity on step two, while the unsupplied cell remains arrested.
+
 ## Cells
 
 `types` holds reusable definitions. A population references a type by ID and supplies a count, center, and radius in micrometers. The seed fixes uniform sampling inside each sphere. IDs contain ASCII letters, digits, underscores, or hyphens.

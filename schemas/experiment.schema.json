@@ -42,7 +42,20 @@
               "required": ["initial_um", "boundary_um"],
               "properties": {
                 "initial_um": { "type": "number", "minimum": 0, "maximum": 1e15 },
-                "boundary_um": { "type": "number", "minimum": 0, "maximum": 1e15 }
+                "boundary_um": { "type": "number", "minimum": 0, "maximum": 1e15 },
+                "regions": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": ["region"],
+                    "properties": {
+                      "region": { "type": "string", "pattern": "^[A-Za-z0-9_-]{1,64}$" },
+                      "initial_um": { "type": ["number", "null"], "minimum": 0, "maximum": 1e15 },
+                      "source_um_per_min": { "type": "number", "minimum": 0 }
+                    }
+                  }
+                }
               }
             }
           }

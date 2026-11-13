@@ -11,6 +11,7 @@ pub struct ScalarField {
     decay_step: f64,
     values: Vec<f64>,
     next: Vec<f64>,
+    sources: Vec<f64>,
 }
 
 impl ScalarField {
@@ -51,8 +52,38 @@ impl ScalarField {
             diffusion_step,
             decay_step,
             next: values.clone(),
+            sources: Vec::new(),
             values,
         })
+    }
+
+    /// Set initial concentrations and accumulate sources at matching interior nodes.
+    pub fn configure_region(
+        &mut self,
+        contains: impl Fn([f64; 3]) -> bool,
+        initial_um: Option<f64>,
+        source_um_per_step: f64,
+    ) {
+        let n = self.resolution;
+        if source_um_per_step > 0.0 && self.sources.is_empty() {
+            self.sources.resize(self.values.len(), 0.0);
+        }
+        for z in 1..n - 1 {
+            for y in 1..n - 1 {
+                for x in 1..n - 1 {
+                    let position = [x, y, z].map(|i| self.min_um + i as f64 * self.spacing_um);
+                    if contains(position) {
+                        let i = x + n * (y + n * z);
+                        if let Some(value) = initial_um {
+                            self.values[i] = value;
+                        }
+                        if source_um_per_step > 0.0 {
+                            self.sources[i] += source_um_per_step;
+                        }
+                    }
+                }
+            }
+        }
     }
 
     pub fn geometry(&self) -> (f64, f64, usize) {
@@ -97,6 +128,9 @@ impl ScalarField {
     }
 
     pub(super) fn advance(&mut self) {
+        for (value, source) in self.values.iter_mut().zip(&self.sources) {
+            *value += source;
+        }
         if self.diffusion_step == 0.0 && self.decay_step == 0.0 {
             return;
         }
@@ -128,6 +162,20 @@ impl ScalarField {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn regional_overrides_follow_order_and_sources_add_only_at_interior_nodes() {
+        let mut grid = ScalarField::new([0.0, 4.0], 5, [0.0, 10.0], 0.0, 0.0).unwrap();
+        grid.configure_region(|[x, _, _]| x <= 2.0, Some(1.0), 2.0);
+        grid.configure_region(|p| p == [2.0; 3], Some(3.0), 4.0);
+        grid.configure_region(|_| false, Some(9.0), 5.0);
+        assert_eq!(grid.sample([2.0; 3]), 3.0);
+        grid.advance();
+        assert_eq!(grid.sample([2.0; 3]), 9.0);
+        assert_eq!(grid.sample([1.0, 2.0, 2.0]), 3.0);
+        assert_eq!(grid.sample([3.0, 2.0, 2.0]), 0.0);
+        assert_eq!(grid.sample([0.0, 2.0, 2.0]), 10.0);
+    }
 
     #[test]
     fn diffusion_preserves_uniform_concentration() {

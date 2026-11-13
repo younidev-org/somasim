@@ -8,8 +8,21 @@ use std::{collections::HashSet, ops::Deref};
 #[derive(Debug)]
 pub struct ValidatedModel {
     model: Model,
-    field_supplies: Vec<Vec<[f64; 2]>>,
+    field_supplies: Vec<Vec<ResolvedFieldSupply>>,
     field_rules: Vec<Vec<ResolvedFieldRule>>,
+}
+
+#[derive(Debug)]
+pub struct ResolvedFieldSupply {
+    pub concentrations: [f64; 2],
+    pub regions: Vec<ResolvedRegionalSupply>,
+}
+
+#[derive(Debug)]
+pub struct ResolvedRegionalSupply {
+    pub region_index: usize,
+    pub initial_um: Option<f64>,
+    pub source_um_per_step: f64,
 }
 
 /// Index into the validated field declaration order and resolved per-step rule.
@@ -23,7 +36,7 @@ pub struct ResolvedFieldRule {
 }
 
 impl ValidatedModel {
-    pub fn field_supplies(&self, condition_index: usize) -> &[[f64; 2]] {
+    pub fn field_supplies(&self, condition_index: usize) -> &[ResolvedFieldSupply] {
         &self.field_supplies[condition_index]
     }
 
@@ -84,7 +97,23 @@ pub fn validate(model: Model) -> Result<ValidatedModel> {
         min < max && min >= -1_000_000 && max <= 1_000_000,
         "environment.yaml.bounds_um: expected increasing bounds within ±1000000"
     );
+    let bounds = [f64::from(min), f64::from(max)];
     let width = f64::from(max - min);
+    let mut region_names = HashSet::new();
+    for region in &environment.regions {
+        unique(&mut region_names, region.name(), "environment.yaml.regions")?;
+        ensure!(
+            region.fits_domain(bounds),
+            "environment.yaml.regions[{}]: invalid geometry or region outside the domain",
+            region.name()
+        );
+    }
+    let region_index = |name: &str| {
+        environment
+            .regions
+            .iter()
+            .position(|region| region.name() == name)
+    };
     let legacy = environment.field.is_some();
     ensure!(
         legacy != environment.fields.is_some(),
@@ -194,14 +223,17 @@ pub fn validate(model: Model) -> Result<ValidatedModel> {
                 condition.fields.is_none(),
                 "{path}: use legacy oxygen values with environment.field"
             );
-            vec![[
-                condition
-                    .initial_oxygen_um
-                    .ok_or_else(|| anyhow::anyhow!("{path}: missing initial_oxygen_um"))?,
-                condition
-                    .boundary_oxygen_um
-                    .ok_or_else(|| anyhow::anyhow!("{path}: missing boundary_oxygen_um"))?,
-            ]]
+            vec![ResolvedFieldSupply {
+                concentrations: [
+                    condition
+                        .initial_oxygen_um
+                        .ok_or_else(|| anyhow::anyhow!("{path}: missing initial_oxygen_um"))?,
+                    condition
+                        .boundary_oxygen_um
+                        .ok_or_else(|| anyhow::anyhow!("{path}: missing boundary_oxygen_um"))?,
+                ],
+                regions: Vec::new(),
+            }]
         } else {
             ensure!(
                 condition.initial_oxygen_um.is_none() && condition.boundary_oxygen_um.is_none(),
@@ -221,19 +253,35 @@ pub fn validate(model: Model) -> Result<ValidatedModel> {
                     let supply = supplied
                         .get(&field.name)
                         .ok_or_else(|| anyhow::anyhow!("{path}.fields: missing {}", field.name))?;
-                    Ok([supply.initial_um, supply.boundary_um])
+                    let mut seen = HashSet::new();
+                    let mut total_source = 0.0;
+                    let regions = supply.regions.iter().map(|entry| {
+                        let path = format!("{path}.fields.{}.regions[{}]", field.name, entry.region);
+                        let index = region_index(&entry.region).ok_or_else(|| anyhow::anyhow!("{path}: unknown region"))?;
+                        ensure!(seen.insert(index), "{path}: duplicate region");
+                        if let Some(value) = entry.initial_um {
+                            number(value, 0.0, 1e15, &format!("{path}.initial_um"))?;
+                        }
+                        number(entry.source_um_per_min, 0.0, f64::MAX, &format!("{path}.source_um_per_min"))?;
+                        let source_um_per_step = entry.source_um_per_min * dt;
+                        total_source += source_um_per_step;
+                        ensure!(total_source <= MAX_SECRETION_PER_STEP_UM, "{path}: combined regional source per step must be at most {MAX_SECRETION_PER_STEP_UM}");
+                        Ok(ResolvedRegionalSupply { region_index: index, initial_um: entry.initial_um, source_um_per_step })
+                    }).collect::<Result<Vec<_>>>()?;
+                    Ok(ResolvedFieldSupply { concentrations: [supply.initial_um, supply.boundary_um], regions })
                 })
                 .collect::<Result<Vec<_>>>()?
         };
-        for (field, [initial, boundary]) in fields.iter().zip(&supplies) {
+        for (field, supply) in fields.iter().zip(&supplies) {
+            let [initial, boundary] = supply.concentrations;
             number(
-                *initial,
+                initial,
                 0.0,
                 1e15,
                 &format!("{path}.{}.initial", field.name),
             )?;
             number(
-                *boundary,
+                boundary,
                 0.0,
                 1e15,
                 &format!("{path}.{}.boundary", field.name),
@@ -393,6 +441,21 @@ pub fn validate(model: Model) -> Result<ValidatedModel> {
             }),
             "{path}.center_um: the seeded sphere must fit inside bounds_um"
         );
+        if let Some(name) = &population.region {
+            let index = region_index(name)
+                .ok_or_else(|| anyhow::anyhow!("{path}.region: unknown region {name}"))?;
+            let cell = cells
+                .types
+                .iter()
+                .find(|cell| cell.id == population.cell_type)
+                .expect("validated type");
+            let radius = population.radius_um + cell.diameter_um / 2.0;
+            let region = &environment.regions[index];
+            ensure!(
+                region.contains_sphere(population.center_um, radius),
+                "{path}.region: the seeded sphere plus cell radius must fit inside {name}"
+            );
+        }
     }
     Ok(ValidatedModel {
         model,
