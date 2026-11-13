@@ -109,3 +109,63 @@ fn runs_both_oxygen_supplies_and_exports_the_field() {
         assert!(output.join("vtk/oxygen-30.vti").is_file());
     }
 }
+
+#[test]
+fn records_initial_and_off_interval_final_frames_reproducibly() {
+    let tmp = tempfile::tempdir().unwrap();
+    let original = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../models/cell-division");
+    let model = tmp.path().join("model");
+    fs::create_dir(&model).unwrap();
+    for file in ["cells.yaml", "environment.yaml"] {
+        fs::copy(original.join(file), model.join(file)).unwrap();
+    }
+    let experiment = fs::read_to_string(original.join("experiment.yaml")).unwrap();
+    fs::write(
+        model.join("experiment.yaml"),
+        experiment.replace("steps: 120", "steps: 21"),
+    )
+    .unwrap();
+
+    let run = |name| {
+        let output = tmp.path().join(name);
+        let result = Command::new(env!("CARGO_BIN_EXE_somasim"))
+            .arg("run")
+            .arg(&model)
+            .arg(&output)
+            .output()
+            .unwrap();
+        assert!(
+            result.status.success(),
+            "{}",
+            String::from_utf8_lossy(&result.stderr)
+        );
+        output
+    };
+    let first = run("first");
+    let second = run("second");
+    for directory in ["results", "vtk"] {
+        for entry in fs::read_dir(first.join(directory)).unwrap() {
+            let entry = entry.unwrap();
+            assert_eq!(
+                fs::read(entry.path()).unwrap(),
+                fs::read(second.join(directory).join(entry.file_name())).unwrap(),
+                "{directory}/{}",
+                entry.file_name().to_string_lossy(),
+            );
+        }
+    }
+    let index: Value =
+        serde_json::from_slice(&fs::read(first.join("results/index.json")).unwrap()).unwrap();
+    let times: Vec<_> = index["snapshots"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|frame| frame["time_min"].as_f64().unwrap())
+        .collect();
+    assert_eq!(
+        times,
+        [
+            0.0, 2.0, 4.0, 6.0, 8.0, 10.0, 12.0, 14.0, 16.0, 18.0, 20.0, 21.0
+        ]
+    );
+}

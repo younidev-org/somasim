@@ -29,9 +29,9 @@ Start with the [BioDynaMo study notes](../research/biodynamo.md). For one step, 
 
 ## 3. Implement and verify one slice
 
-- [ ] Write focused tests for stable IDs after removal, daughter IDs and activation time, visibility of removals, step-zero and final snapshots, and repeatability with a fixed seed.
-- [ ] Extract the documented phase order into `crates/core/src/scheduler.rs` and move identity logic into `crates/core/src/agent.rs` as needed. Reuse the current model and runtime entry points.
-- [ ] Rerun the focused tests and the three baseline runs. Check both counts and recorded times. Review any unexpected difference before proceeding.
-- [ ] Run the [workspace checks](../verification.md). Update the source map and [MVP checklist](../MVP_CHECKLIST.md) with the verified behavior and remaining work.
+- [x] Cover survivor IDs and daughter activation after removal, step-zero and off-interval final snapshots, and repeatable exports with a fixed seed. Existing tests cover removal before uptake and capacity failure.
+- [x] Extract the ordered phases into [`scheduler.rs`](../../crates/core/src/scheduler.rs) and the cell representation into [`agent.rs`](../../crates/core/src/agent.rs). The colony retains its monotonic ID counter and existing public entry points. Add lookup machinery when a behavior or observation needs it.
+- [x] Rerun the three baseline models. The viewer JSON, counts CSV, and VTK exports matched byte for byte on the same build platform.
+- [x] Run the workspace Nextest suite, Clippy, formatting check, and pnpm build. Record the verified slice in the [MVP checklist](../MVP_CHECKLIST.md).
 
 Keep contact laws, environmental equations, parser syntax, and Studio changes in their own milestones.

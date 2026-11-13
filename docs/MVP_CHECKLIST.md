@@ -45,6 +45,7 @@ Start with the [first engine task](development/first-engine-task.md).
 
 - [ ] Define the [mathematical agent model](architecture.md#mathematical-agent-model) for each mechanism. Specify local observations, cell state, actions, the world transition, units, and seeded randomness. Verify observations and actions in isolated tests before evaluating a full colony.
 - [ ] Separate world state, agent storage, rule configuration, and step scheduling. Document the phase and mutation contract for each operation.
+  - [x] Extract cell identity and the current step schedule. Verify birth and removal timing and byte-identical baseline results. [First engine task](development/first-engine-task.md)
 - [ ] Support typed populations and stable IDs with staged additions and removals. Preserve deterministic outcomes for the supported single-threaded scheduler.
 - [ ] Specify domain and sphere boundary semantics. Implement named regions with membership queries and seeding constraints. Compare spatial queries against brute force with randomized and adversarial fixtures.
 - [ ] Port and validate the selected contact equations before replacing the current positional solver. Document retained differences and numerical limits.
