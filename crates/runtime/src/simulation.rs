@@ -123,12 +123,15 @@ pub(crate) fn run(
         .collect::<Result<Vec<_>>>()?;
     let mut world = World::new(bounds, model.experiment.seed, &populations, fields)?;
     // Select the force phase only when the archived experiment requests it.
-    if let Some(settings) = &model.experiment.spherical_mechanics {
+    if let Some(settings) = &record.spherical_mechanics {
         // Use the same physical time step as the rest of the resolved experiment.
         world = world.with_spherical_mechanics(SphericalMechanics {
             time_step_min: dt,
             adherence: settings.adherence,
             max_displacement_um: settings.max_displacement_um,
+            interaction_margin_um: settings.coefficients.interaction_margin_um,
+            repulsion: settings.coefficients.repulsion,
+            attraction: settings.coefficients.attraction,
         });
     }
     let mut output = results::Writer::new(root, record, if legacy { &[] } else { declarations })?;

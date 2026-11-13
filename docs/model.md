@@ -61,9 +61,15 @@ Add the following optional settings to `experiment.yaml` to use spherical force 
 
 ```yaml
 spherical_mechanics:
+  preset: biodynamo-sphere-v1
+  interaction_margin_um: 1.5
+  repulsion: 2.0
+  attraction: 1.0
   adherence: 0
   max_displacement_um: 0.25
 ```
+
+The preset and each of the three force coefficients are optional. Omission selects the bundled [BioDynaMo preset](../library/mechanics/biodynamo-sphere-v1.yaml) and its defaults. The interaction margin extends each radius in µm and accepts values from 0 to 1,000,000. Repulsion and attraction accept values from 0 to 10¹² model force units per µm. Zero disables the corresponding force term for noncoincident pairs. The solver version owns the coincident-center fallback and tolerance. Each run records its preset, effective coefficients, and numerical policy in `run.json`.
 
 Adherence is a finite nonnegative net-force threshold. The cap is a finite positive mechanical displacement in µm per step. Active movement is configured separately and the engine still confines the full sphere to the domain. The values above illustrate the syntax. See the [spherical force phase](development/world-transition.md#spherical-force-phase) for the law, units, and numerical differences.
 

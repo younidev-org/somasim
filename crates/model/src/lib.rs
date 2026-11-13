@@ -184,14 +184,67 @@ pub struct Experiment {
     pub conditions: Vec<Condition>,
 }
 
-/// Experiment-wide mechanical parameters for the spherical force solver.
+/// Experiment-wide overrides for a bundled spherical mechanics preset.
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct SphericalMechanics {
+    /// Bundled preset ID. Omission selects the original BioDynaMo coefficients.
+    pub preset: Option<String>,
+    /// Optional extension of each physical radius in µm.
+    pub interaction_margin_um: Option<f64>,
+    /// Optional repulsion coefficient in model force units per µm.
+    pub repulsion: Option<f64>,
+    /// Optional attraction coefficient in model force units per µm.
+    pub attraction: Option<f64>,
     /// Strict net force threshold for mechanical motion, in model force units.
     pub adherence: f64,
     /// Maximum mechanical displacement in µm per step.
     pub max_displacement_um: f64,
+}
+
+/// Fully resolved force coefficients shared by the validator and run metadata.
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct SphericalCoefficients {
+    /// Extension of each physical radius in µm.
+    pub interaction_margin_um: f64,
+    /// Repulsion coefficient in model force units per µm.
+    pub repulsion: f64,
+    /// Attraction coefficient in model force units per µm.
+    pub attraction: f64,
+}
+
+impl SphericalCoefficients {
+    /// Load a bundled preset by versioned ID. Embedding the data keeps installed
+    /// builds reproducible and lets experiments override its values at runtime.
+    ///
+    /// # Parameters
+    /// - `preset` — Versioned preset ID, or `None` for the original preset.
+    ///
+    /// # Returns
+    /// Canonical preset ID and its coefficients before experiment overrides.
+    ///
+    /// # Errors
+    /// Returns an error for unknown IDs or malformed bundled data.
+    pub fn bundled(preset: Option<&str>) -> Result<(&'static str, Self)> {
+        // Keep the implicit default pinned for older experiment files.
+        let name = preset.unwrap_or("biodynamo-sphere-v1");
+        // Explicit dispatch keeps authored names out of filesystem paths.
+        match name {
+            // Compile the preset into the binary and decode it when resolving a run.
+            "biodynamo-sphere-v1" => Ok((
+                // Record the canonical version even when the model omitted it.
+                "biodynamo-sphere-v1",
+                // Use the checked-in data as the single source of preset defaults.
+                yaml_serde::from_str(include_str!(
+                    // Share the same defaults between CLI and Studio.
+                    "../../../library/mechanics/biodynamo-sphere-v1.yaml"
+                ))?,
+            )),
+            // Reject typos and unsupported versions before starting a run.
+            _ => anyhow::bail!("unknown spherical mechanics preset {name}"),
+        }
+    }
 }
 
 /// Starting interior concentration and constant edge concentration, in micromolar.

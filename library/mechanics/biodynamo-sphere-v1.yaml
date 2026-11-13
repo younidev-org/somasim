@@ -1,0 +1,4 @@
+# Coefficients from BioDynaMo ForceBetweenSpheres at 1101305846c22f28cbfa5e8f538e76b7a9100f66.
+interaction_margin_um: 1.5
+repulsion: 2.0
+attraction: 1.0

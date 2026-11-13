@@ -16,6 +16,10 @@
       "additionalProperties": false,
       "required": ["adherence", "max_displacement_um"],
       "properties": {
+        "preset": { "const": "biodynamo-sphere-v1" },
+        "interaction_margin_um": { "type": "number", "minimum": 0, "maximum": 1000000 },
+        "repulsion": { "type": "number", "minimum": 0, "maximum": 1e12 },
+        "attraction": { "type": "number", "minimum": 0, "maximum": 1e12 },
         "adherence": { "type": "number", "minimum": 0 },
         "max_displacement_um": { "type": "number", "exclusiveMinimum": 0 }
       }

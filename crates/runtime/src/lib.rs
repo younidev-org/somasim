@@ -8,7 +8,8 @@ pub use results::{Frame, Results};
 
 use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};
-use somasim_model::{Model, Sources};
+use somasim_core::SphericalMechanics;
+use somasim_model::{Model, Sources, SphericalCoefficients};
 use somasim_validator::{ValidatedModel, validate};
 use std::{
     fs::{self, File, OpenOptions},
@@ -69,6 +70,9 @@ pub struct Record {
     pub steps: u32,
     pub snapshot_interval: u32,
     pub time_step_min: f64,
+    /// Effective force settings and numerical policy for runs using spherical mechanics.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub spherical_mechanics: Option<RecordedSphericalMechanics>,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub field: String,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -78,6 +82,55 @@ pub struct Record {
     pub native: String,
     pub logs: String,
     pub results: String,
+}
+
+/// Reproducibility metadata for the spherical force phase. The run record
+/// already supplies the timestep, seed, and engine version.
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+pub struct RecordedSphericalMechanics {
+    /// Version of the solver and its numerical policy.
+    pub solver: String,
+    /// Versioned source of the experiment's default coefficients.
+    pub preset: String,
+    /// Effective coefficients after applying authored overrides.
+    pub coefficients: SphericalCoefficients,
+    /// Strict net force threshold in model force units.
+    pub adherence: f64,
+    /// Maximum mechanical displacement per step in µm.
+    pub max_displacement_um: f64,
+    /// Separation below which the solver draws a fallback force, in µm.
+    pub coincident_distance_um: f64,
+    /// Absolute bound of each component of the fallback force.
+    pub coincident_force: f64,
+    /// Fixed model mass per µm³.
+    pub mass_density: f64,
+}
+
+impl RecordedSphericalMechanics {
+    /// Capture the effective settings and numerical policy of a validated experiment.
+    ///
+    /// # Parameters
+    /// - `model` — Validated experiment with resolved preset and overrides.
+    ///
+    /// # Returns
+    /// Metadata for spherical mechanics, or `None` for positional relaxation.
+    fn from_model(model: &ValidatedModel) -> Option<Self> {
+        // The validator resolves coefficients only for the configured force solver.
+        let (preset, coefficients) = model.spherical_coefficients()?;
+        // Read the integration settings belonging to the same experiment.
+        let settings = model.experiment.spherical_mechanics.as_ref()?;
+        // Keep the complete force configuration alongside the archived source.
+        Some(Self {
+            solver: SphericalMechanics::SOLVER_VERSION.into(),
+            preset: preset.into(),
+            coefficients,
+            adherence: settings.adherence,
+            max_displacement_um: settings.max_displacement_um,
+            coincident_distance_um: SphericalMechanics::COINCIDENT_DISTANCE_UM,
+            coincident_force: SphericalMechanics::COINCIDENT_FORCE,
+            mass_density: SphericalMechanics::MASS_DENSITY,
+        })
+    }
 }
 
 /// A directory containing the original model, run state, and results.
@@ -115,6 +168,7 @@ impl Run {
             steps: model.experiment.steps,
             snapshot_interval: model.experiment.snapshot_interval,
             time_step_min: model.experiment.time_step_min,
+            spherical_mechanics: RecordedSphericalMechanics::from_model(&model),
             field: model
                 .environment
                 .field
@@ -237,6 +291,17 @@ impl Run {
         let work = (|| {
             let sources = Sources::read(&self.root.join("inputs"))?;
             let model = validate_sources(&sources)?;
+            // Reject a mismatch before executing a prepared run with different force settings.
+            let mechanics = RecordedSphericalMechanics::from_model(&model);
+            ensure!(
+                record.spherical_mechanics.is_none() || record.spherical_mechanics == mechanics,
+                "archived spherical mechanics settings differ from the prepared run"
+            );
+            // Older prepared runs may lack resolved settings. Publish them before stepping.
+            if record.spherical_mechanics != mechanics {
+                record.spherical_mechanics = mechanics;
+                self.save(&record)?;
+            }
             simulation::run(&self.root, &record, &model, || self.cancelled(interrupt))
         })();
         self.finish(&mut record, work, interrupt)

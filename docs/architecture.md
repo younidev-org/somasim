@@ -17,6 +17,7 @@ apps/
 library/
   cells/                    Versioned tumor, bacterial, and other cell definitions and presets
   fields/                   Biological environmental field definitions
+  mechanics/                Versioned defaults for configurable force coefficients
 examples/projects/          Authored .soma project examples
 models/                     Executable YAML fixtures
 schemas/                    YAML model schemas

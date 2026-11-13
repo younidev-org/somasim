@@ -166,3 +166,27 @@ fn rejects_ambiguous_or_unrepresentable_field_exchange_rates() {
         assert!(error.to_string().contains(expected), "{error:#}");
     }
 }
+
+/// Reject unsupported preset versions and unsafe coefficients before a simulation starts.
+///
+/// # Panics
+/// Panics if invalid settings are accepted or the error lacks the relevant setting.
+#[test]
+fn rejects_invalid_spherical_presets_and_overrides() {
+    for (override_yaml, expected) in [
+        ("preset: unknown-v2", "unknown spherical mechanics preset"),
+        (
+            "interaction_margin_um: -1",
+            "spherical_mechanics.interaction_margin_um",
+        ),
+        ("repulsion: .inf", "spherical_mechanics.repulsion"),
+        ("attraction: 1e13", "spherical_mechanics.attraction"),
+    ] {
+        let mut sources = example();
+        sources.experiment.push_str(&format!(
+            "\nspherical_mechanics: {{adherence: 0, max_displacement_um: 0.25, {override_yaml}}}\n"
+        ));
+        let error = validate(Model::parse(&sources).unwrap()).unwrap_err();
+        assert!(error.to_string().contains(expected), "{error}");
+    }
+}

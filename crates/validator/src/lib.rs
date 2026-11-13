@@ -1,7 +1,7 @@
 //! Validation of model invariants and the biological simulator's capabilities.
 
 use anyhow::{Result, ensure};
-use somasim_model::Model;
+use somasim_model::{Model, SphericalCoefficients};
 use std::{collections::HashSet, ops::Deref};
 
 /// A model the simulator can execute. The validated fields are read-only.
@@ -10,6 +10,8 @@ pub struct ValidatedModel {
     model: Model,
     field_supplies: Vec<Vec<ResolvedFieldSupply>>,
     field_rules: Vec<Vec<ResolvedFieldRule>>,
+    /// The pinned preset ID and the coefficients selected for this experiment.
+    spherical_coefficients: Option<(&'static str, SphericalCoefficients)>,
 }
 
 #[derive(Debug)]
@@ -36,6 +38,18 @@ pub struct ResolvedFieldRule {
 }
 
 impl ValidatedModel {
+    /// Read the force coefficients after applying and validating all overrides.
+    ///
+    /// # Parameters
+    /// - `self` — Validated model that owns the resolved settings.
+    ///
+    /// # Returns
+    /// The preset ID and effective coefficients, or `None` for positional contact.
+    pub fn spherical_coefficients(&self) -> Option<(&'static str, SphericalCoefficients)> {
+        // Copy the fixed settings for execution and run recording.
+        self.spherical_coefficients
+    }
+
     /// Read resolved field supplies for a valid condition index. The slice follows field
     /// declaration order so it can be paired directly with field definitions during grid
     /// initialization.
@@ -150,7 +164,7 @@ pub fn validate(model: Model) -> Result<ValidatedModel> {
     )?;
     let dt = experiment.time_step_min;
     // Validate mechanics before the core receives its infallible step settings.
-    if let Some(settings) = &experiment.spherical_mechanics {
+    let spherical_coefficients = if let Some(settings) = &experiment.spherical_mechanics {
         // Zero allows any nonzero net force to move a cell.
         number(
             settings.adherence,
@@ -165,7 +179,45 @@ pub fn validate(model: Model) -> Result<ValidatedModel> {
             f64::MAX,
             "experiment.yaml.spherical_mechanics.max_displacement_um",
         )?;
-    }
+        // Resolve the preset once, then overlay only explicitly authored values.
+        let (preset, defaults) = SphericalCoefficients::bundled(settings.preset.as_deref())?;
+        // Keep the effective values available for both the solver and the run record.
+        let coefficients = SphericalCoefficients {
+            // Use the same margin for the force law and spatial cutoff.
+            interaction_margin_um: settings
+                .interaction_margin_um
+                .unwrap_or(defaults.interaction_margin_um),
+            // Allow zero to disable the repulsive term.
+            repulsion: settings.repulsion.unwrap_or(defaults.repulsion),
+            // Allow zero to disable the attractive term.
+            attraction: settings.attraction.unwrap_or(defaults.attraction),
+        };
+        // Bound the range and force magnitudes before squared norms and pair sums.
+        for (key, value, upper) in [
+            // Use the same physical scale limit as domain coordinates.
+            (
+                "interaction_margin_um",
+                coefficients.interaction_margin_um,
+                1e6,
+            ),
+            // Bound coefficients so accumulated forces remain safely finite.
+            ("repulsion", coefficients.repulsion, 1e12),
+            ("attraction", coefficients.attraction, 1e12),
+        ] {
+            // Include the authored field path in validation errors.
+            number(
+                value,
+                0.0,
+                upper,
+                &format!("experiment.yaml.spherical_mechanics.{key}"),
+            )?;
+        }
+        // Preserve the selected preset version even for a fully overridden experiment.
+        Some((preset, coefficients))
+    } else {
+        // No force settings means the original positional contact solver.
+        None
+    };
     let mut field_names = HashSet::new();
     let mut nodes = 0;
     for field in fields {
@@ -503,6 +555,7 @@ pub fn validate(model: Model) -> Result<ValidatedModel> {
         model,
         field_supplies,
         field_rules,
+        spherical_coefficients,
     })
 }
 

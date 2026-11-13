@@ -388,4 +388,61 @@ conditions:
         frame["cells"][1]["position_um"],
         serde_json::json!([1.25, 0.0, 0.0])
     );
+
+    // Separate the pair beyond the preset cutoff so this run exercises the override
+    // in both candidate lookup and the force kernel.
+    let cells_path = model.join("cells.yaml");
+    let cells = fs::read_to_string(&cells_path).unwrap();
+    fs::write(
+        &cells_path,
+        cells
+            .replace("[-1, 0, 0]", "[-6, 0, 0]")
+            .replace("[1, 0, 0]", "[6, 0, 0]"),
+    )
+    .unwrap();
+    let experiment_path = model.join("experiment.yaml");
+    let experiment = fs::read_to_string(&experiment_path).unwrap();
+    fs::write(&experiment_path, experiment.replace(
+        "spherical_mechanics: {adherence: 0, max_displacement_um: 0.25}",
+        "spherical_mechanics: {preset: biodynamo-sphere-v1, interaction_margin_um: 3, attraction: 0, adherence: 0, max_displacement_um: 0.25}",
+    )).unwrap();
+    let output = tmp.path().join("overridden");
+    let result = Command::new(env!("CARGO_BIN_EXE_somasim"))
+        .arg("run")
+        .arg(&model)
+        .arg(&output)
+        .output()
+        .unwrap();
+    assert!(
+        result.status.success(),
+        "{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+    let frame: Value =
+        serde_json::from_slice(&fs::read(output.join("results/1.json")).unwrap()).unwrap();
+    assert_eq!(
+        frame["cells"][0]["position_um"],
+        serde_json::json!([-6.25, 0.0, 0.0])
+    );
+    assert_eq!(
+        frame["cells"][1]["position_um"],
+        serde_json::json!([6.25, 0.0, 0.0])
+    );
+    let record: Value =
+        serde_json::from_slice(&fs::read(output.join("run.json")).unwrap()).unwrap();
+    assert_eq!(
+        record["spherical_mechanics"]["solver"],
+        "spherical-force-v1"
+    );
+    assert_eq!(
+        record["spherical_mechanics"]["preset"],
+        "biodynamo-sphere-v1"
+    );
+    assert_eq!(
+        record["spherical_mechanics"]["coefficients"],
+        serde_json::json!({
+            "interaction_margin_um": 3.0, "repulsion": 2.0, "attraction": 0.0
+        })
+    );
+    assert_eq!(record["spherical_mechanics"]["coincident_force"], 3.0);
 }

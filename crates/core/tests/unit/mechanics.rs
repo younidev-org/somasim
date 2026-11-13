@@ -3,6 +3,23 @@
 use super::*;
 use rand::SeedableRng;
 
+/// Supply the pinned coefficients explicitly so changes to the shipped preset
+/// cannot also change the independent force-law test reference.
+///
+/// # Returns
+/// Fixed settings for isolated BioDynaMo comparisons.
+fn pinned_settings() -> SphericalMechanics {
+    // Match the published pair law and use a positive integration cap.
+    SphericalMechanics {
+        interaction_margin_um: 1.5,
+        repulsion: 2.0,
+        attraction: 1.0,
+        time_step_min: 1.0,
+        adherence: 0.0,
+        max_displacement_um: 1.0,
+    }
+}
+
 /// Check the two mixed-radius vectors from the pinned BioDynaMo GeneralSphere fixture.
 #[test]
 fn pair_force_matches_pinned_general_sphere() {
@@ -20,7 +37,7 @@ fn pair_force_matches_pinned_general_sphere() {
         ),
     ] {
         let delta = Vector3::new(1.1, 1.0, 0.9) - Vector3::from(neighbor);
-        let force = pair_force(delta, 4.0, radius, &mut rng);
+        let force = pair_force(delta, 4.0, radius, pinned_settings(), &mut rng);
         assert!((force - Vector3::from(expected)).norm() < 1e-12);
     }
 }
@@ -36,10 +53,31 @@ fn pair_force_repels_attracts_and_vanishes_at_cutoff() {
         (11.01, 0.0),
     ] {
         let delta = Vector3::new(distance, 0.0, 0.0);
-        let force = pair_force(delta, 4.0, 4.0, &mut rng);
+        let force = pair_force(delta, 4.0, 4.0, pinned_settings(), &mut rng);
         assert!((force - Vector3::new(magnitude, 0.0, 0.0)).norm() < 1e-12);
-        assert_eq!(force, -pair_force(-delta, 4.0, 4.0, &mut rng));
+        assert_eq!(
+            force,
+            -pair_force(-delta, 4.0, 4.0, pinned_settings(), &mut rng)
+        );
     }
+}
+
+/// Isolate custom coefficients at a distance where both terms contribute.
+///
+/// # Panics
+/// Panics if either coefficient is ignored or applied to the wrong term.
+#[test]
+fn pair_force_uses_resolved_repulsion_and_attraction() {
+    // Unit overlap and reduced radius 2.75 make both terms easy to check.
+    let settings = SphericalMechanics {
+        repulsion: 4.0,
+        attraction: 0.5,
+        ..pinned_settings()
+    };
+    let mut rng = SmallRng::seed_from_u64(42);
+    let force = pair_force(Vector3::new(10.0, 0.0, 0.0), 4.0, 4.0, settings, &mut rng);
+    let expected = Vector3::new(4.0 - 0.5 * 2.75_f64.sqrt(), 0.0, 0.0);
+    assert!((force - expected).norm() < 1e-12);
 }
 
 /// Verify the near-coincident branch reproduces its bounded draw on the same seed.
@@ -50,6 +88,7 @@ fn coincident_force_is_seeded_and_bounded() {
             Vector3::zeros(),
             4.0,
             2.5,
+            pinned_settings(),
             &mut SmallRng::seed_from_u64(seed),
         )
     };
@@ -97,7 +136,7 @@ fn indexed_forces_match_all_pairs_for_mixed_radii() {
         .collect();
     let colony = Colony::new([-20.0, 20.0], 42, &populations).unwrap();
     let cells = colony.cells();
-    let actual = net_forces(cells, &mut rng);
+    let actual = net_forces(cells, pinned_settings(), &mut rng);
     for (i, cell) in cells.iter().enumerate() {
         let mut expected = [0.0; 3];
         for (j, neighbor) in cells.iter().enumerate() {
@@ -135,7 +174,7 @@ fn coincident_pair_reaction_is_opposite() {
         arrested: false,
         volume_um3: 1.0,
     });
-    let forces = net_forces(&cells, &mut SmallRng::seed_from_u64(42));
+    let forces = net_forces(&cells, pinned_settings(), &mut SmallRng::seed_from_u64(42));
     assert!(forces[0].norm() > 0.0);
     assert_eq!(forces[0], -forces[1]);
 }
@@ -155,11 +194,12 @@ fn force_integration_applies_adherence_mass_timestep_and_wall_limits() {
     };
     let mut rng = SmallRng::seed_from_u64(42);
     let mut cells = make_cells();
-    let force = net_forces(&cells, &mut rng)[1].norm();
+    let force = net_forces(&cells, pinned_settings(), &mut rng)[1].norm();
     let mut settings = SphericalMechanics {
         time_step_min: 2.0,
         adherence: force,
         max_displacement_um: 0.25,
+        ..pinned_settings()
     };
     integrate_forces(&mut cells, [-20.0, 20.0], settings, &mut rng);
     assert_eq!(cells[1].position_um[0], -14.0);
