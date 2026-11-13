@@ -92,6 +92,8 @@ The MVP should prove that the same biological mechanisms can be composed into di
 
 Implement the MVP with typed Rust rules and the documented single-threaded schedule. Introduce a shared interface when two concrete mechanisms need it and their tests establish the common contract. External plugins, arbitrary user code, and user-defined phase scheduling remain outside the MVP.
 
+Design the force and transport phases with explicit input snapshots and output buffers. These boundaries make it possible to distribute work later while preserving observation timing and ordered lifecycle commits. The [multicore CPU milestone](MVP_CHECKLIST.md#v110--multicore-cpu-execution) uses the sequential scheduler as the reference and fallback.
+
 ## Studio and scientific output
 
 Monaco edits the project source and displays diagnostics supplied by the Rust language layer. The project defines populations, named tissue regions, environmental fields, and experiments. A user can reuse a population definition across environments by importing it into a different project or selecting a different configured environment. The engine resolves the same typed geometry and field inputs for CLI and Studio runs.

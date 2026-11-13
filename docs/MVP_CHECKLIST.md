@@ -1,4 +1,4 @@
-# SomaSim MVP checklist · v0.1.0 to v1.0.0
+# SomaSim development checklist · v0.1.0 to v1.1.0
 
 SomaSim is an agent-based biological simulator. The MVP is a NetLogo-style desktop workbench. A user writes a `.soma` project in Studio, defines cell populations and a tissue microenvironment, runs the Rust engine, inspects the results with vtk.js, and opens full-resolution VTK exports in ParaView. Environmental fields support biological processes such as oxygen-dependent growth and survival. The engine scope is a selective Rust reimplementation of BioDynaMo's CPU agent architecture and mechanisms for three-dimensional spherical cells.
 
@@ -49,7 +49,7 @@ Use the [frozen engine baseline](development/baseline.md) to verify behavior-pre
 | Environmental fields | Trace grid indexing, field initialization, Euler diffusion, decay, boundaries, and cell uptake or secretion hooks. [Grid](https://github.com/BioDynaMo/biodynamo/blob/1101305846c22f28cbfa5e8f538e76b7a9100f66/src/core/diffusion/diffusion_grid.cc) · [Euler solver](https://github.com/BioDynaMo/biodynamo/blob/1101305846c22f28cbfa5e8f538e76b7a9100f66/src/core/diffusion/euler_grid.cc) | Implement the supported grid and boundary rules in Rust. Test uniform preservation, 3D spread, positivity, stability, and cell-field exchange with explicit units. |
 | Observations and export | Trace sampling and metadata in the ParaView adaptor and grid and agent writers. [Visualization sources](https://github.com/BioDynaMo/biodynamo/tree/1101305846c22f28cbfa5e8f538e76b7a9100f66/src/core/visualization/paraview) | Take a typed snapshot at the documented step boundary. Check timestamps, IDs, units, coordinate order, and values across viewer, CSV, and VTK output. |
 
-## v0.3.0 — General Rust agent engine
+## v0.3.0 — Sequential engine, mechanics, and transport
 
 - [x] Define the [mathematical agent model](architecture.md#mathematical-agent-model) for each currently implemented mechanism. Specify local observations, cell state, actions, the world transition, units, and seeded randomness. Verify observations and actions in isolated tests before evaluating a full colony. [Equations and test coverage](development/world-transition.md#mathematical-specification)
 - [x] Separate world state, agent storage, rule configuration, and step scheduling. Document the [phase and mutation contract](development/world-transition.md#phase-and-mutation-contract) for each operation.
@@ -60,15 +60,20 @@ Use the [frozen engine baseline](development/baseline.md) to verify behavior-pre
 - [x] Specify domain and sphere boundary semantics. Implement named regions with membership queries and seeding constraints. Compare spatial queries against brute force with randomized and adversarial fixtures.
   - [x] Support named box and sphere regions and validate seed placement within them. [Microenvironment regions](model.md#microenvironment-regions)
   - [x] Use Proptest to compare mixed-radius contact candidates against brute force, including coincident centers and bucket boundaries. [Engine tooling](development/world-transition.md#engine-tooling)
-- [ ] Port and validate the selected contact equations before replacing the current positional solver. Document retained differences and numerical limits.
-- [ ] Compare nearest-node sampling with the pinned BioDynaMo grid-box mapping at interior points, exact boundaries, and domain faces. Record the MVP sampling choice and its consequences for sensing and exchange. If the default changes, verify analytic samples and uptake and record the expected export differences. [Environmental field reference](research/biodynamo.md#5-named-scalar-fields-and-cell-exchange)
-- [ ] Exercise empty, sparse, dense, and mixed-radius worlds independently of any biological example.
+- [ ] **Agent lookup and lifecycle.** Add stable-ID lookup for live agents and maintain it at the birth and removal commit boundaries. Test lookup after storage compaction, lookup of removed IDs, and visibility of newborns. Preserve ordered traversal and seeded draw assignment. [Agent ownership reference](research/biodynamo.md#1-world-ownership-and-agent-identity)
+- [ ] **Spherical pair forces.** Port the selected BioDynaMo repulsion and attraction terms into `core/src/environment/mechanics.rs`. Define contact and interaction radii, coefficients, units, and coincident-center handling. Compare isolated pair forces with analytic and pinned upstream cases before wiring them into the scheduler. [Contact reference](research/biodynamo.md#4-environment-neighbors-and-mechanics)
+- [ ] **Force integration.** Accumulate forces against a defined position snapshot and apply displacement in a separate phase. Specify the upstream adherence and displacement-limit behavior included in the port, and record any differences in wall handling or force accumulation. Compare indexed forces with an all-pairs calculation using the chosen cutoff. Verify mixed radii, attraction, repulsion, displacement limits, and cells at walls.
+- [ ] **Field geometry and exchange.** Compare current nearest-node sampling with the pinned BioDynaMo grid-box mapping at interior points, exact boundaries, and faces. Record the MVP choice for sampling and deposition together. If the default changes, update analytic tests and document expected export differences. [Field reference](research/biodynamo.md#5-named-scalar-fields-and-cell-exchange)
+- [ ] **Transport boundary policies.** Support fixed concentration and zero normal flux on field boundaries. Keep the boundary policy per field and define its effect on sampling, exchange, and the explicit Euler update. Check stability and nonnegative concentrations. Verify conservation in a sealed grid with sources, sinks, and decay disabled, and verify the prescribed value for a fixed boundary.
+- [ ] **Engine acceptance.** Exercise empty, sparse, dense, and mixed-radius worlds. Test force and transport separately, then run a coupled seeded fixture. Check repeated runs for identical results on the same build. Record time-step and grid-resolution sensitivity, the valid parameter range, and the intended differences from the frozen baseline before selecting new defaults.
 
-## v0.4.0 — General biological mechanisms
+## v0.4.0 — Composable cell behaviors and coupled environments
 
-- [ ] Implement reusable lifecycle and interaction rules with explicit composition, priority, inheritance, and units. Show a composed model with two rules that affect the same cell, and test how those effects combine or take precedence. Verify which rule settings and cell state a daughter receives. [Mechanism contract](architecture.md#contract-for-adding-a-mechanism)
+- [ ] **Typed behavior composition.** Resolve a population’s ordered behaviors before stepping. In `core/src/behavior.rs` and the scheduler, evaluate them against documented observations and stage typed effects for commit. Define aggregation, precedence, and inheritance. Test competing effects on the same agent, including death versus division and multiple exchanges at one node. [Mechanism contract](architecture.md#contract-for-adding-a-mechanism)
+- [ ] **Growth, division, and inheritance.** Port configurable parent–daughter volume ratios and division placement from the BioDynaMo spherical cell contract. Keep equal splitting as the existing default. Separate inherited behavior configuration from per-cell state. Verify volume conservation, stable parent identity, daughter placement before contact, and first execution on the next step. [Division reference](research/biodynamo.md#3-behaviors-and-division)
+- [ ] **Gradient sensing and chemotaxis.** Implement a named-field gradient query and gradient-directed movement. Define units, near-wall differencing, flat-gradient behavior, the per-step movement limit, and composition with random motion and contact. Check zero gradient, known linear gradients, and the response to a source on a later step. [BioDynaMo behaviors](https://biodynamo.github.io/api/annotated.html)
+- [ ] **Contact and field signaling.** Compose neighbor observations, secretion, uptake, and threshold responses using typed population and field references. Show that local contact and a diffusing signal can affect the same receiver with documented visibility and conflict handling. Verify the same rules with renamed fields and populations.
 - [ ] Verify that a project can rename and add a field or population, override a library parameter, and run the same supported rules through the existing engine. Check that invalid references or missing required parameters produce diagnostics and that run metadata records the effective configuration.
-- [ ] Expose configurable spherical movement, division, and cell fate. Validate force, volume, threshold, and probability behavior in isolated tests.
 - [x] Replace the dedicated oxygen grid with named scalar fields. Resolve field names to IDs during validation, and make sampling, uptake, and secretion rules target those IDs. Use oxygen as the first configured field and test a second field with the same solver. Document uptake units and how they depend on discretization.
 - [x] Test regional field initialization and sources. Verify that changing a user-authored region can change the field seen by the same population. Cover overlap precedence, units, and empty regions.
 - [x] Test a model-defined sender and receiver with two named fields. Verify that release changes the intended field, that the receiver changes state at the declared step, and that the separate field follows its own transport and exchange rules.
@@ -76,7 +81,6 @@ Use the [frozen engine baseline](development/baseline.md) to verify behavior-pre
 - [ ] Add general acceptance fixtures for founder division, mixed-population interactions, tumor growth in an authored lung tissue region, and bacterial colony growth in an authored kidney tissue region. Use illustrative parameters and record their assumptions.
 - [ ] Measure scaling, time-step sensitivity, and peak memory for those fixtures. Publish limitations alongside the numerical contract.
   - [x] Add Criterion benchmarks for contact steps across cell counts and diffusion steps across grid resolutions. [Engine tooling](development/world-transition.md#engine-tooling)
-  - [ ] Evaluate Rayon for independent runs when adding seed sweeps. Benchmark within-run parallel diffusion separately and require equivalent results across thread counts before enabling it.
 
 ## v0.5.0 — Language and parser
 
@@ -120,9 +124,20 @@ Use the [frozen engine baseline](development/baseline.md) to verify behavior-pre
 
 ## v1.0.0 — MVP acceptance
 
+- [ ] Pass the sequential engine acceptance checks from v0.3 and the composed biology and environment fixtures from v0.4 on the release build. Publish tested numerical limits and representative runtime and peak-memory measurements.
 - [ ] A user can create a project, write or edit a biological model in `.soma`, validate it, and run an experiment through the CLI or Studio. Retire the public YAML authoring and run paths after equivalent `.soma` fixtures pass.
 - [ ] A user can author separate lung and kidney tissue microenvironments in Studio and run tumor and bacterial models in them through the same parser, validator, Rust core, run format, and exports. The founder and mixed-population fixtures use the same pipeline. Scientific tests cover mechanisms independently of the fixtures.
 - [ ] Add a named field and a population to an example using supported rules entirely in project data. Confirm CLI and Studio agree on the resolved experiment and that the exported results identify both additions.
 - [ ] Run the same cell model in two user-authored microenvironments while keeping its cell rules and seed fixed. Change one environmental parameter and check a predeclared expected effect against an independent test. Run a different cell type through the same pipeline and verify matching simulation times and data in Studio and ParaView.
 - [ ] A user can reproduce a seeded run, inspect it with vtk.js in Studio, and open the matching VTK results in ParaView.
 - [ ] Tag and publish only after release artifacts, install docs, licenses, and acceptance evidence have been reviewed.
+
+## v1.1.0 — Multicore CPU execution
+
+Keep the sequential scheduler as the reference and fallback. Introduce parallel work in dependency order and benchmark each phase on representative models. BioDynaMo’s neighbor indexing and thread-local result merging inform this stage. [BioDynaMo parallel execution study](https://blog.biodynamo.org/2023/04/PPoPP23-best-artifact-biodynamo.html)
+
+- [ ] Profile the sequential release. Record the reference inputs, per-phase wall time, total runtime, peak memory, and expected results before enabling workers.
+- [ ] Run independent seeds and conditions on a bounded Rayon pool. Give each run its own seed, world, and output directory. Verify identical per-run results across worker counts and preserve cancellation and failure reporting.
+- [ ] Parallelize field transport within a run first. Partition destination cells into disjoint slabs, read the same old grid, and keep per-node arithmetic order. Require exact field values across supported thread counts on the same build before enabling the path.
+- [ ] Parallelize independent observations and force evaluation against an immutable phase snapshot. Stage per-worker outputs and merge by stable agent or pair order. Keep births, deaths, ID allocation, contested uptake, and other order-sensitive commits ordered. Preserve the serial random draw order where practical. Any replacement stream requires explicit versioning and replay tests.
+- [ ] Record the execution mode and effective thread count. Verify repeated runs and compare against the sequential reference across supported thread counts. Require exact IDs, fates, counts, and sample times. Compare numeric values using exact checks where operation order is identical and predeclared tolerances where it differs. Enable the parallel path only after it shows a measured benefit and passes cancellation and memory checks.

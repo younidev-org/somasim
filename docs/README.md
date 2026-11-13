@@ -4,6 +4,8 @@
 
 Read the [first engine task](development/first-engine-task.md) for the baseline, scope, and acceptance checks. Follow the [verification guide](verification.md) to build the CLI, run Nextest and pnpm, and check desktop packages and VTK exports.
 
+Use the [extensive Rust documentation standard](development/source-documentation.md) for important modules and when documenting a file extensively.
+
 ## Product and code
 
 - [MVP checklist](MVP_CHECKLIST.md) defines the release sequence and the final `.soma` Studio workflow.
