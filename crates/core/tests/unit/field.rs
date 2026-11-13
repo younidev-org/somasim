@@ -61,6 +61,27 @@ fn uptake_decrements_only_the_sampled_interior_node_and_clamps_at_zero() {
 }
 
 #[test]
+fn nearest_node_sampling_rounds_midpoints_up_and_clamps_to_faces() {
+    let mut field = ScalarField::new([-2.0, 2.0], 5, [0.0, 40.0], 0.0, 0.0).unwrap();
+    field.configure_region(|p| p == [0.0; 3], Some(5.0), 0.0);
+    assert_eq!(field.sample([-0.51, 0.0, 0.0]), 0.0);
+    assert_eq!(field.sample([-0.5, 0.0, 0.0]), 5.0);
+    assert_eq!(field.sample([0.49, 0.0, 0.0]), 5.0);
+    assert_eq!(field.sample([0.5, 0.0, 0.0]), 0.0);
+    assert_eq!(field.sample([-3.0, 0.0, 0.0]), 40.0);
+    assert_eq!(field.sample([3.0, 0.0, 0.0]), 40.0);
+}
+
+#[test]
+fn regional_source_spreads_during_the_same_field_advance() {
+    let mut field = ScalarField::new([0.0, 4.0], 5, [0.0; 2], 0.125, 0.0).unwrap();
+    field.configure_region(|p| p == [2.0; 3], None, 8.0);
+    field.advance();
+    assert_eq!(field.sample([2.0; 3]), 2.0);
+    assert_eq!(field.sample([3.0, 2.0, 2.0]), 1.0);
+}
+
+#[test]
 fn rejects_unstable_diffusion_and_decay_together() {
     assert!(ScalarField::new([0.0, 4.0], 5, [40.0, 40.0], 0.15, 0.2).is_err());
 }

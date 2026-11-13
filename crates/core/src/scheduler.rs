@@ -24,6 +24,7 @@ impl Colony {
         let mut rng = self.rng.clone();
         let killed = self.killed_cells(&mut rng);
         // Every response samples the same field state before any cell exchanges with it.
+        // This keeps the timing of a signal independent of cell storage order.
         let states = if !fields.is_empty() || !killed.is_empty() {
             self.cells
                 .iter()

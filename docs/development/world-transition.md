@@ -13,6 +13,32 @@
 | Field advance | Post-exchange grid, regional sources, diffusivity, decay, and fixed face values | Apply sources, then diffusion and decay. Observations on the next step see these values. |
 | Completed step | Updated colony and fields | Increment the world step index after success. The runtime samples step zero, configured intervals, and the final step. A rejected step leaves the last completed index intact. |
 
+## Mathematical specification
+
+A live cell has state `(id, population, x, V, arrested)`, where `x` is a center in µm and `V` is volume in µm³. Its radius is `r = (3V / (4π))^(1/3)`. Populations bind cells to shared rules. Field slots bind rules to scalar grids by declaration index. Time is `k Δt` minutes at completed step `k`. The engine receives resolved per-step parameters and dimensionless transport coefficients. The validated configuration supplies geometry, rule parameters, and the initial field values.
+
+### Agent observations and actions
+
+| Mechanism | Observation and action |
+| --- | --- |
+| Seeding | For each configured founder, draw `u` uniformly from the unit ball and set `x = seed_center + seed_radius × u`. Confine the sphere, assign the next ID, and set `V = πd³/6` from the configured diameter `d` in µm. Founders begin active. |
+| Local killing | For attacker `i`, eligible targets `j ≠ i` have a configured target population, satisfy `‖xⱼ − xᵢ‖ < R` for radius `R` in µm, and have no prior kill mark in this pass. Mark the target when a uniform draw in `[0, 1)` is below its per-neighbor, per-step probability `p`. A marked attacker can still act during this pass because eligibility uses the starting colony. |
+| Field sensing and fate | Each unmarked cell samples the nearest node of each referenced field. Any concentration strictly below its death threshold produces field death. Otherwise, any concentration strictly below its arrest threshold produces arrest. Otherwise the cell is active. Equality satisfies neither below-threshold test. Death takes precedence across fields. |
+| Uptake and secretion | For each cell and field rule, apply `c ← max(0, c − uptake) + secretion` to the sampled interior node. Both terms are concentration increments in µM per step. Cells apply exchange in storage order, so each uptake sees the concentration left by prior exchanges. Arrested cells and cells marked for field death still exchange. Interaction victims skip exchange. |
+| Movement and growth | An active survivor with positive movement limit `M` in µm per step draws `u` uniformly from the unit ball and updates `x ← clamp(x + M u, lo, hi)` component by component. Set `V ← min(V + g Δt, V_cap)` for growth rate `g` in µm³/min. The cap is the division volume when configured, or the volume of a sphere with diameter equal to the domain width. Arrested survivors skip these actions. |
+| Division | If the updated volume reaches the configured division cap, set each resulting cell's volume to half of the capped volume. With daughter radius `r_child` and random unit direction `n`, place the parent and daughter at `x − r_child n` and `x + r_child n` before confinement and contact. The parent keeps its ID. The daughter gets a fresh ID, inherits the population, and begins active. |
+
+### Environment transition
+
+- **Walls and contact.** For each axis clamp the center to `[lo + r_eff, hi − r_eff]`, where `r_eff = min(r, (hi − lo)/2)`. Contact observes the positions after growth and division. In each sweep, build the candidate grid from the current centers with bucket width equal to the largest diameter. Visit each candidate pair once in storage and bucket traversal order. If overlap `δ = rᵢ + rⱼ − ‖xⱼ − xᵢ‖` exceeds `min(0.01 × min(rᵢ, rⱼ), 0.01 µm)`, move the centers apart by `δ/2` along their line of centers and confine both again. Center separations at or below `10⁻¹² µm` use a seeded unit direction. Corrections are immediately visible to later pairs in the sweep. Stop when no pair was corrected or after 12 sweeps. Crowding and wall constraints can leave residual overlap.
+- **Grid observation.** Each field uses `n` nodes per axis with spacing `h = (hi − lo)/(n − 1)` µm. For each coordinate use `clamp(round((x − lo)/h), 0, n − 1)`. Midpoints in the domain round toward the higher index. Sensing and exchange share this lookup. Face concentrations can be sensed and are held fixed during exchange and transport.
+- **Regional supply and transport.** Region membership is tested at each interior node, with surfaces included. The last initial override wins and regional source rates add. Add each source increment to the post-exchange concentration before transport. Let `c*` denote this updated grid, `α = D Δt/h²` for diffusivity `D` in µm²/min, and `β = λ Δt` for decay rate `λ` in min⁻¹. Update all interior nodes from the same grid using `c_next(i) = max(0, c*(i) + α Σ[c*(j) − c*(i)] − β c*(i))`, where `j` runs over the six axis neighbors. The explicit solver requires `0 ≤ α < 1/6`, `β ≥ 0`, and `6α + β ≤ 1`. The validator resolves concentration-rate exchange as `rate × Δt` and amount-rate exchange as `rate × Δt / (10⁻⁶ h³)` when the input rate is in fmol/min and the result is in µM. Regional sources add concentration. Fixed faces can supply or absorb it through diffusion, and decay removes it. [Model units](../model.md#named-fields)
+- **Commit.** Project the survivor and daughter count before mutating the world. If the step is rejected, retain the completed index, cells, fields, next ID, and RNG state. On success, the completed state includes the new IDs, positions, field values, RNG state, and index `k + 1`. Newborns participate in contact this step. Their first biological observations use the completed state on the next step.
+
+### Seeded randomness
+
+Each world has one `SmallRng` initialized from the experiment seed. Seeding and movement sample cube coordinates and reject points outside the unit ball. Division and contact fallback normalize a nonzero ball sample to obtain a unit direction. The initialization consumes one ball sample per founder, even at zero seed radius. A step consumes eligible interaction draws first, then movement and division draws in survivor order, then any contact fallback draws in sweep order. A successful kill mark suppresses further draws for that target. The spatial index uses fixed offset and insertion order for candidate traversal. Preserve this ordering when reproducing results with the same build and resolved input. A failed capacity check discards the trial interaction draws.
+
 ## Source and test layout
 
 | Source | Responsibility |
@@ -25,6 +51,16 @@
 [Colony unit tests](../../crates/core/tests/unit/colony.rs) cover neighbor selection, contact, lifecycle timing, conserved division volume, and seeded movement. [Field unit tests](../../crates/core/tests/unit/field.rs) cover diffusion, exchange, and boundary values. The engine includes these files as test-only child modules so they can inspect private state without expanding the public API.
 
 [World integration tests](../../crates/core/tests/world_transition.rs) use the public API. They check that secretion is visible in the completed field immediately, the growth response first changes on the following step, and a rejected step preserves cells, field values, and the index. The [frozen baseline](baseline.md) checks complete simulation outputs after structural changes.
+
+| Mechanism | Isolated Nextest evidence |
+| --- | --- |
+| Seeding and movement | `seeding_replays_ordered_ids_and_positions_inside_the_seed_ball` and `movement_is_seeded_and_bounded_per_step` |
+| Local observations and killing | `spatial_candidates_cover_brute_force_neighbors`, `interactions_remove_only_targets_strictly_within_range`, and `two_attackers_each_get_a_chance_to_kill_the_same_target` |
+| Field lookup, exchange, and fate | `nearest_node_sampling_rounds_midpoints_up_and_clamps_to_faces`, `uptake_decrements_only_the_sampled_interior_node_and_clamps_at_zero`, and `field_thresholds_are_strict_and_death_overrides_arrest_after_exchange` |
+| Growth, division, and capacity | `division_conserves_volume_and_stages_one_daughter`, `division_keeps_survivor_ids_after_removal_and_defers_daughter_growth`, `cell_limit_leaves_the_previous_generation_intact`, and `rejected_capacity_discards_staged_interaction_draws` |
+| Contact and walls | `contact_splits_overlap_equally_for_a_mixed_radius_pair`, `coincident_pair_separates_symmetrically`, and `dense_contact_limits_overlap_and_keeps_cells_inside` |
+| Supply and transport | `regional_overrides_follow_order_and_sources_add_only_at_interior_nodes`, `regional_source_spreads_during_the_same_field_advance`, `diffusion_spreads_an_impulse_to_all_six_axis_neighbors`, `diffusion_moves_a_gradient_and_preserves_fixed_faces`, and `rejects_unstable_diffusion_and_decay_together` |
+| Completed transition | `completed_step_exposes_cell_and_field_changes_together` and `rejected_step_keeps_the_world_at_its_last_completed_state` |
 
 When adding a mechanism, document its observations and units at its source, the reason it runs in its phase, and when its effects become visible. Put private numerical checks in `crates/core/tests/unit/` and checks of the public world transition directly under `crates/core/tests/`.
 

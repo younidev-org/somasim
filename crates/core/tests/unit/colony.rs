@@ -21,6 +21,26 @@ fn distance(a: &Cell, b: &Cell) -> f64 {
 }
 
 #[test]
+fn seeding_replays_ordered_ids_and_positions_inside_the_seed_ball() {
+    let mut rules = population(4);
+    rules.center_um = [10.0, -5.0, 2.0];
+    rules.radius_um = 3.0;
+    let a = Colony::new([-80.0, 80.0], 42, std::slice::from_ref(&rules)).unwrap();
+    let b = Colony::new([-80.0, 80.0], 42, std::slice::from_ref(&rules)).unwrap();
+    let c = Colony::new([-80.0, 80.0], 43, std::slice::from_ref(&rules)).unwrap();
+    assert_eq!(a.cells().len(), 4);
+    assert_eq!(b.cells().len(), 4);
+    for (index, (first, replay)) in a.cells().iter().zip(b.cells()).enumerate() {
+        assert_eq!(first.id, (index + 1) as u64);
+        assert_eq!(first.id, replay.id);
+        assert_eq!(first.position_um, replay.position_um);
+        let offset = std::array::from_fn(|axis| first.position_um[axis] - rules.center_um[axis]);
+        assert!(norm(offset) <= rules.radius_um);
+    }
+    assert_ne!(a.cells()[0].position_um, c.cells()[0].position_um);
+}
+
+#[test]
 fn movement_is_seeded_and_bounded_per_step() {
     let mut rules = population(1);
     rules.movement_um = 2.0;
@@ -131,6 +151,20 @@ fn coincident_pair_separates_symmetrically() {
     };
     assert!((distance(a, b) - 8.0).abs() < 1e-10);
     assert_eq!(a.position_um, b.position_um.map(|value| -value));
+}
+
+#[test]
+fn contact_splits_overlap_equally_for_a_mixed_radius_pair() {
+    let large = population(1);
+    let mut small = population(1);
+    small.diameter_um = 4.0;
+    small.center_um = [4.0, 0.0, 0.0];
+    let mut colony = Colony::new([-80.0, 80.0], 42, &[large, small]).unwrap();
+
+    colony.relax_contacts();
+
+    assert_eq!(colony.cells()[0].position_um, [-1.0, 0.0, 0.0]);
+    assert_eq!(colony.cells()[1].position_um, [5.0, 0.0, 0.0]);
 }
 
 #[test]
@@ -263,6 +297,50 @@ fn empty_colony_can_step() {
 }
 
 #[test]
+fn field_thresholds_are_strict_and_death_overrides_arrest_after_exchange() {
+    // One cell, two fields, and no transport or contact.
+    for (arrest_signal, death_signal, expected_arrest) in [
+        (2.0, 1.0, Some(false)),
+        (1.0, 1.0, Some(true)),
+        (1.0, 0.0, None),
+    ] {
+        let mut rules = population(1);
+        rules.field_rules = vec![
+            FieldRule {
+                field_index: 0,
+                consume_um_per_step: 0.0,
+                secrete_um_per_step: 1.0,
+                arrest_below_um: Some(2.0),
+                die_below_um: None,
+            },
+            FieldRule {
+                field_index: 1,
+                consume_um_per_step: 0.0,
+                secrete_um_per_step: 0.0,
+                arrest_below_um: None,
+                die_below_um: Some(1.0),
+            },
+        ];
+        let bounds = [-80.0, 80.0];
+        let mut fields = [arrest_signal, death_signal]
+            .map(|value| Some(ScalarField::new(bounds, 5, [value; 2], 0.0, 0.0).unwrap()));
+        let mut colony = Colony::new(bounds, 42, &[rules]).unwrap();
+
+        colony.step(&mut fields).unwrap();
+
+        assert_eq!(colony.cells().len(), usize::from(expected_arrest.is_some()));
+        assert_eq!(
+            colony.cells().first().map(|cell| cell.arrested),
+            expected_arrest
+        );
+        assert_eq!(
+            fields[0].as_ref().unwrap().sample([0.0; 3]),
+            arrest_signal + 1.0
+        );
+    }
+}
+
+#[test]
 fn cell_limit_leaves_the_previous_generation_intact() {
     let mut rules = population((MAX_CELLS / 2 + 1) as u32);
     rules.divide_at_um = Some(8.0);
@@ -273,4 +351,29 @@ fn cell_limit_leaves_the_previous_generation_intact() {
     assert_eq!(colony.cells()[0].volume_um3, volume);
     assert_eq!(colony.cells()[0].position_um, [0.0; 3]);
     assert_eq!(colony.next_id, (MAX_CELLS / 2 + 2) as u64);
+}
+
+#[test]
+fn rejected_capacity_discards_staged_interaction_draws() {
+    let mut dividers = population((MAX_CELLS / 2 + 1) as u32);
+    dividers.divide_at_um = Some(8.0);
+    let mut attacker = population(1);
+    attacker.center_um = [30.0, 0.0, 0.0];
+    attacker.interaction = Some(InteractionRule {
+        target_populations: vec![2],
+        radius_um: 4.0,
+        kill_probability: 0.5,
+    });
+    let mut target = population(1);
+    target.center_um = [32.0, 0.0, 0.0];
+    let mut colony = Colony::new([-80.0, 80.0], 42, &[dividers, attacker, target]).unwrap();
+    let mut control = colony.rng.clone();
+    let mut trial = colony.rng.clone();
+    control.random::<f64>();
+    colony.killed_cells(&mut trial);
+    assert_eq!(trial.random::<u64>(), control.random::<u64>());
+
+    let next = colony.rng.clone().random::<u64>();
+    assert!(colony.step(&mut []).is_err());
+    assert_eq!(colony.rng.random::<u64>(), next);
 }

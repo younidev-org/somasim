@@ -112,7 +112,7 @@ impl ScalarField {
             })
     }
 
-    // Sensing and exchange share the baseline nearest-node lookup.
+    // Sensing and exchange share the lookup so a cell reads the node it can change.
     fn node(&self, position_um: [f64; 3]) -> ([usize; 3], usize) {
         let n = self.resolution;
         let axes = position_um.map(|position| {
