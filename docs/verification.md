@@ -9,9 +9,12 @@ cargo clippy --locked --workspace --all-targets -- -D warnings
 cargo build --locked --release -p somasim-cli
 pnpm --dir apps/desktop install --frozen-lockfile
 pnpm --dir apps/desktop run build
+tests/baseline.sh target/release/somasim
 tests/cell-division-smoke.sh target/release/somasim
 tests/benchmark.sh target/release/somasim
 ```
+
+The [frozen engine baseline](development/baseline.md) describes the reference platform and exact-output check.
 
 The Rust tests cover cell division and mechanics, oxygen diffusion and response, spatial candidates, run supervision, and archived viewer data. The benchmark runs the full tumor and immune example under both conditions and reports wall time, peak RSS, and endpoint counts on Linux. The timer includes simulation and export.
 

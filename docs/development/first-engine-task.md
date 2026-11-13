@@ -4,7 +4,7 @@ The first implementation slice extracts and tests the agent lifecycle and step o
 
 ## 1. Capture the baseline
 
-Run from the repository root.
+The [frozen engine baseline](baseline.md) now provides input copies, file manifests, and the recorded toolchain. Run these original baseline commands from the repository root.
 
 ```sh
 cargo nextest run --locked -p somasim-core -p somasim-cli

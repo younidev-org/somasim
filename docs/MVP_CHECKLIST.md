@@ -16,13 +16,13 @@ For the MVP, represent tissue microenvironments as bounded 3D domains with named
 
 ## v0.1.0 — Establish the working baseline
 
-Start with the [first engine task](development/first-engine-task.md).
+Use the [frozen engine baseline](development/baseline.md) to verify behavior-preserving changes.
 
 - [x] Run the existing YAML fixtures from the CLI and replay them in Studio through the same Rust runtime.
 - [x] Record full-resolution cell data, active oxygen grids, CSV counts, and run metadata. Check the VTK files in ParaView.
 - [x] Create the source and project scaffolding. Record the ownership and activation rules in the [repository layout](architecture.md).
-- [ ] Freeze representative input fixtures, reference outputs, and repeatability tolerances before replacing numerical algorithms.
-- [ ] Record the commands and host configuration needed to reproduce benchmarks. Keep generated results and private paths out of Git.
+- [x] Freeze representative input fixtures, output manifests, and repeatability tolerances.
+- [x] Record the commands and host configuration needed to reproduce benchmarks. Keep generated results and private paths out of Git.
 
 ## v0.2.0 — Study BioDynaMo and specify the Rust subset
 
