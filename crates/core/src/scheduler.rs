@@ -27,6 +27,29 @@ use anyhow::{Result, ensure};
 use nalgebra::Vector3;
 // Stage and commit draws through the same run-local random stream.
 use rand::rngs::SmallRng;
+// Measure elapsed phase time independently of simulated time.
+use std::time::{Duration, Instant};
+
+/// Identifies completed work reported by the scheduler in execution order.
+#[derive(Clone, Copy, Debug)]
+pub enum StepPhase {
+    /// Check field references before observing or mutating state.
+    Validation,
+    /// Evaluate local attacks against starting positions.
+    LocalInteractions,
+    /// Evaluate cell fate against starting fields.
+    FieldSensing,
+    /// Check the projected live-cell limit.
+    CapacityCheck,
+    /// Apply field exchange, arrest, and removals.
+    ExchangeAndRemoval,
+    /// Apply active movement, growth, and births.
+    MovementGrowthDivision,
+    /// Confine cells and run the selected contact solver.
+    Mechanics,
+    /// Advance sources and transport for an active field, identified by declaration slot.
+    FieldAdvance(usize),
+}
 
 /// Advance the supplied agents and fields through one ordered transition. Validate field slots
 /// and projected capacity before committing state or randomness, so the caller can retain its
@@ -39,6 +62,7 @@ use rand::rngs::SmallRng;
 /// - `bounds_um` — Inclusive lower and upper coordinates shared by the three axes, in µm.
 /// - `mechanics` — Resolved force settings, or positional relaxation when absent.
 /// - `rng` — Committed random stream for this run.
+/// - `observe` — Receives each completed phase and its elapsed wall time.
 ///
 /// # Returns
 /// Success after all phases have committed. Units and ordering come from the resolved inputs.
@@ -53,7 +77,10 @@ pub(super) fn step(
     bounds_um: [f64; 2],
     mechanics: Option<SphericalMechanics>,
     rng: &mut SmallRng,
+    observe: &mut dyn FnMut(StepPhase, Duration),
 ) -> Result<()> {
+    // Start with validation so rejected steps cannot publish successful mutation timings.
+    let mut started = Instant::now();
     // Validate all rule references before any stochastic or mutable phase starts.
     ensure!(
         // Read the configured population rules, including those without live cells.
@@ -67,20 +94,44 @@ pub(super) fn step(
         // Report the unresolved dependency before any state changes.
         "cell rule references an unavailable scalar field"
     );
+    // Report completed validation before starting interaction timing.
+    observe(StepPhase::Validation, started.elapsed());
+    // Exclude observer overhead from the next phase.
+    started = Instant::now();
     // Stage random draws so capacity rejection preserves the next draw.
     let mut trial_rng = rng.clone();
     // Stage local deaths against starting positions.
     let killed = killed_cells(&agents.cells, rules, &mut trial_rng);
+    // Record interaction work, including trial RNG setup.
+    observe(StepPhase::LocalInteractions, started.elapsed());
+    // Time fate sensing separately from contact-based attacks.
+    started = Instant::now();
     // Read pre-exchange concentrations before any cell can alter another cell’s observation.
     let states = observe_fates(&agents.cells, rules, fields, &killed);
+    // Close the read-only field observation phase.
+    observe(StepPhase::FieldSensing, started.elapsed());
+    // Time the capacity projection before any commit.
+    started = Instant::now();
     // Reject an oversized projected generation before committing the trial draws.
     check_capacity(&agents.cells, rules, &states)?;
+    // Report capacity only when it passes.
+    observe(StepPhase::CapacityCheck, started.elapsed());
+    // Begin timing the lifecycle commit.
+    started = Instant::now();
     // Both fallible checks precede this commit. A rejected step needs no state rollback.
     *rng = trial_rng;
     // Commit exchange and deaths while positions still match the observation phase.
     apply_cell_states(agents, rules, states, fields);
+    // Attribute exchange and deaths to the same commit.
+    observe(StepPhase::ExchangeAndRemoval, started.elapsed());
+    // Time the active behaviors before mechanics.
+    started = Instant::now();
     // Update active survivors and append staged daughters before resolving geometry.
     move_grow_and_divide(agents, rules, bounds_um, rng);
+    // Close the growth phase after all births are visible.
+    observe(StepPhase::MovementGrowthDivision, started.elapsed());
+    // Include wall handling in the mechanics measurement.
+    started = Instant::now();
     // Include arrested cells and newborns in the wall pass.
     for cell in &mut agents.cells {
         // Account for the latest radius, which growth or division can change.
@@ -94,10 +145,19 @@ pub(super) fn step(
         // Preserve the legacy positional trajectory for existing models.
         relax_contacts(&mut agents.cells, bounds_um, rng);
     }
-    // Advance each active grid while preserving inactive declaration slots.
-    for field in fields.iter_mut().flatten() {
-        // Transport post-exchange concentrations for the next observation phase.
-        field.advance();
+    // Close mechanics before measuring the individual grids.
+    observe(StepPhase::Mechanics, started.elapsed());
+    // Preserve declaration indices when skipping inactive slots.
+    for (slot, field) in fields.iter_mut().enumerate() {
+        // Inactive fields perform no transport work.
+        if let Some(field) = field {
+            // Start timing only this field's advance.
+            let started = Instant::now();
+            // Transport post-exchange concentrations for the next observation phase.
+            field.advance();
+            // Identify the grid by its stable slot so the runtime can label it.
+            observe(StepPhase::FieldAdvance(slot), started.elapsed());
+        }
     }
     // Let the world publish a new step index only after every phase completes.
     Ok(())

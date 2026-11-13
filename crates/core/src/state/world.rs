@@ -137,6 +137,26 @@ impl World {
     /// Returns an error for step index overflow, unavailable required fields, or an oversized
     /// projected generation. The previous completed state remains available.
     pub fn step(&mut self) -> Result<()> {
+        // Use the same transition while discarding timing observations.
+        self.step_timed(|_, _| {})
+    }
+
+    /// Advance one transition and report elapsed wall time as each phase completes.
+    /// Use this to accumulate performance data outside the scientific snapshots.
+    ///
+    /// # Parameters
+    /// - `self` — World to advance from its last completed state.
+    /// - `observe` — Callback receiving completed phases and their elapsed durations.
+    ///
+    /// # Returns
+    /// Success once the next world index is published.
+    ///
+    /// # Errors
+    /// Returns an error for index overflow or scheduler rejection.
+    pub fn step_timed(
+        &mut self,
+        mut observe: impl FnMut(crate::StepPhase, std::time::Duration),
+    ) -> Result<()> {
         // Reject index overflow before the scheduler can commit any effects.
         // Calculate the next index before giving the scheduler mutable access.
         let next = self
@@ -147,8 +167,11 @@ impl World {
             // Return a specific error while the world still holds the preceding state.
             .context("step index overflow")?;
         // Publish neither a new index nor a snapshot if the transition is rejected.
-        self.colony
-            .step_with_mechanics(&mut self.fields, self.spherical_mechanics)?;
+        self.colony.step_with_mechanics(
+            &mut self.fields,
+            self.spherical_mechanics,
+            &mut observe,
+        )?;
         // Readers use this index to associate both cell and field snapshots with time.
         self.step_index = next;
         // Report success only after the state and index refer to the same step.

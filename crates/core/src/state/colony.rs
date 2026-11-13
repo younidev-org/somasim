@@ -158,7 +158,7 @@ impl Colony {
     /// generation. No state is committed on rejection.
     pub fn step(&mut self, fields: &mut [Option<ScalarField>]) -> Result<()> {
         // Standalone colony callers retain the positional contact policy.
-        self.step_with_mechanics(fields, None)
+        self.step_with_mechanics(fields, None, &mut |_, _| {})
     }
 
     /// Advance a colony with the contact policy selected by its world.
@@ -167,6 +167,7 @@ impl Colony {
     /// - `self` — Colony supplying ordered storage, rules, bounds, and RNG.
     /// - `fields` — Mutable grid slots in declaration order.
     /// - `mechanics` — Validated force settings, or positional contact when absent.
+    /// - `observe` — Callback receiving completed phase durations.
     ///
     /// # Returns
     /// Success after the scheduler commits the complete step.
@@ -177,6 +178,7 @@ impl Colony {
         &mut self,
         fields: &mut [Option<ScalarField>],
         mechanics: Option<SphericalMechanics>,
+        observe: &mut dyn FnMut(crate::StepPhase, std::time::Duration),
     ) -> Result<()> {
         // Delegate all mutation order to the shared scheduler.
         scheduler::step(
@@ -192,6 +194,8 @@ impl Colony {
             mechanics,
             // Continue the run’s random stream across step boundaries.
             &mut self.rng,
+            // Forward timings without changing phase order.
+            observe,
         )
     }
 }

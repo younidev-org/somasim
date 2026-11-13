@@ -24,3 +24,6 @@ pub use state::{Cell, Colony, World};
 pub const MAX_CELLS: usize = 65_536;
 /// Identify the engine build in recorded runs so results can be traced to their version.
 pub const VERSION: &str = concat!("somasim-core-", env!("CARGO_PKG_VERSION"));
+
+/// Identify scheduler phases for elapsed-time reports.
+pub use scheduler::StepPhase;

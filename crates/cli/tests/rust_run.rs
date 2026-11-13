@@ -583,6 +583,35 @@ fn coupled_force_and_transport_fixture_replays_exactly() {
     assert_eq!(frame(4)["cells"][1]["arrested"], false);
     assert!(frame(8)["cells"][1]["diameter_um"].as_f64().unwrap() > 3.0);
 
+    // Timings describe each invocation and are checked separately from replay bytes.
+    for run in [&first, &replay] {
+        let report: Value =
+            serde_json::from_slice(&fs::read(run.join("timing.json")).unwrap()).unwrap();
+        assert_eq!(report["schema_version"], 1);
+        assert_eq!(report["completed_steps"], 8);
+        assert_eq!(report["exported_snapshots"], 9);
+        assert_eq!(report["simulated_time_min"], 4.0);
+        for phase in [
+            "validation",
+            "local_interactions",
+            "field_sensing",
+            "capacity_check",
+            "exchange_and_removal",
+            "movement_growth_division",
+            "mechanics",
+        ] {
+            assert!(report["phase_seconds"][phase].as_f64().unwrap() >= 0.0);
+        }
+        assert_eq!(
+            report["field_transport_seconds"],
+            report["field_transport_seconds_by_name"]["cue"]
+        );
+        assert!(report["field_transport_seconds"].as_f64().unwrap() >= 0.0);
+        for category in ["setup", "simulation", "snapshot_and_export", "total"] {
+            assert!(report["wall_seconds"][category].as_f64().unwrap() >= 0.0);
+        }
+    }
+
     // Verify both file sets and bytes. Logs and metadata describe the invocation.
     for directory in ["inputs", "results", "vtk"] {
         let names = |run: &Path| {
