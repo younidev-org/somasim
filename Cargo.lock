@@ -3072,7 +3072,7 @@ dependencies = [
 
 [[package]]
 name = "somasim-cli"
-version = "0.1.0"
+version = "0.3.0"
 dependencies = [
  "anyhow",
  "clap",
@@ -3085,7 +3085,7 @@ dependencies = [
 
 [[package]]
 name = "somasim-core"
-version = "0.1.0"
+version = "0.3.0"
 dependencies = [
  "anyhow",
  "rand",
@@ -3093,7 +3093,7 @@ dependencies = [
 
 [[package]]
 name = "somasim-model"
-version = "0.1.0"
+version = "0.3.0"
 dependencies = [
  "anyhow",
  "serde",
@@ -3102,7 +3102,7 @@ dependencies = [
 
 [[package]]
 name = "somasim-runtime"
-version = "0.1.0"
+version = "0.3.0"
 dependencies = [
  "anyhow",
  "base64 0.13.1",
@@ -3117,7 +3117,7 @@ dependencies = [
 
 [[package]]
 name = "somasim-studio"
-version = "0.1.0"
+version = "0.3.0"
 dependencies = [
  "anyhow",
  "dunce",
@@ -3130,7 +3130,7 @@ dependencies = [
 
 [[package]]
 name = "somasim-validator"
-version = "0.1.0"
+version = "0.3.0"
 dependencies = [
  "anyhow",
  "somasim-model",

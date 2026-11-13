@@ -1,3 +1,5 @@
+//! Uniform buckets for finding nearby cells before applying exact distance tests.
+
 use std::collections::HashMap;
 
 /// Index of cell centers at the start of a contact sweep or interaction pass.
@@ -50,6 +52,8 @@ impl SpatialGrid {
         }
     }
 
+    /// Return candidates in bucket-offset and insertion order so seeded
+    /// interaction draws do not depend on hash-map iteration order.
     pub(super) fn candidates(&self, index: usize) -> impl Iterator<Item = usize> + '_ {
         self.neighbors[self.cell_buckets[index]]
             .iter()

@@ -6,7 +6,7 @@ use crate::{
     vtk::{Series, write_cells, write_field},
 };
 use anyhow::{Context, Result, ensure};
-use somasim_core::{Colony, FieldRule, InteractionRule, Population, ScalarField};
+use somasim_core::{FieldRule, InteractionRule, Population, ScalarField, World};
 use somasim_validator::ValidatedModel;
 use std::{
     fs::{self, OpenOptions},
@@ -78,7 +78,7 @@ pub(crate) fn run(
     let declarations = model.fields();
     let supplies = model.field_supplies(condition_index);
     let legacy = model.environment.field.is_some();
-    let mut fields = declarations
+    let fields = declarations
         .iter()
         .zip(supplies)
         .enumerate()
@@ -114,14 +114,14 @@ pub(crate) fn run(
                 .transpose()
         })
         .collect::<Result<Vec<_>>>()?;
-    let mut colony = Colony::new(bounds, model.experiment.seed, &populations)?;
+    let mut world = World::new(bounds, model.experiment.seed, &populations, fields)?;
     let mut output = results::Writer::new(root, record, if legacy { &[] } else { declarations })?;
     let directory = root.join("vtk");
     fs::create_dir(&directory)?;
     let mut series = Series::create(&directory.join("cells.pvd"))?;
     let mut field_series = declarations
         .iter()
-        .zip(&fields)
+        .zip(world.fields())
         .map(|(field, grid)| {
             let stem = if legacy {
                 "oxygen".into()
@@ -138,17 +138,19 @@ pub(crate) fn run(
     let mut log = OpenOptions::new().append(true).open(root.join("run.log"))?;
     writeln!(log, "Running {} with one thread", somasim_core::VERSION)?;
     let steps = model.experiment.steps;
-    for step in 0..=steps {
+    for scheduled_step in 0..=steps {
         ensure!(!cancelled(), "run cancelled");
-        if step > 0 {
-            colony
-                .step(&mut fields)
-                .with_context(|| format!("advancing Rust engine at step {step}"))?;
+        // Step zero exports the initialized world. Later frames use completed transitions.
+        if scheduled_step > 0 {
+            world
+                .step()
+                .with_context(|| format!("advancing Rust engine at step {scheduled_step}"))?;
         }
+        let step = world.step_index();
         if step % model.experiment.snapshot_interval != 0 && step != steps {
             continue;
         }
-        let ranges = fields.iter().zip(supplies).map(|(grid, supply)| {
+        let ranges = world.fields().iter().zip(supplies).map(|(grid, supply)| {
             grid.as_ref()
                 .map_or(supply.concentrations, ScalarField::range_um)
         });
@@ -165,7 +167,7 @@ pub(crate) fn run(
                     .zip(ranges)
                     .collect()
             },
-            cells: colony
+            cells: world
                 .cells()
                 .iter()
                 .map(|cell| Cell {
@@ -181,8 +183,10 @@ pub(crate) fn run(
         let name = format!("cells-{step}.vtp");
         write_cells(&directory.join(&name), &frame)?;
         series.frame(frame.time_min, &name)?;
-        for ((field, grid), (stem, series)) in
-            declarations.iter().zip(&fields).zip(&mut field_series)
+        for ((field, grid), (stem, series)) in declarations
+            .iter()
+            .zip(world.fields())
+            .zip(&mut field_series)
         {
             if let (Some(grid), Some(series)) = (grid, series) {
                 let name = format!("{stem}-{step}.vti");

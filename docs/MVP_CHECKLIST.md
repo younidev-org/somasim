@@ -26,11 +26,10 @@ Use the [frozen engine baseline](development/baseline.md) to verify behavior-pre
 
 ## v0.2.0 — Study BioDynaMo and specify the Rust subset
 
-- [ ] Pin the upstream source and license at commit `1101305846c22f28cbfa5e8f538e76b7a9100f66`. Keep any upstream checkout outside the runtime dependency graph. Review LICENSE and NOTICE before reusing source and retain attribution for any adapted code. [Pinned upstream tree](https://github.com/BioDynaMo/biodynamo/tree/1101305846c22f28cbfa5e8f538e76b7a9100f66) · [License](https://github.com/BioDynaMo/biodynamo/blob/1101305846c22f28cbfa5e8f538e76b7a9100f66/LICENSE) · [NOTICE](https://github.com/BioDynaMo/biodynamo/blob/1101305846c22f28cbfa5e8f538e76b7a9100f66/NOTICE)
-- [ ] For each subsystem below, trace entry points, state ownership, update order, equations, units, boundaries, and upstream unit tests. In [the port notes](research/biodynamo.md), record exact source locations, expected behavior, what to reimplement or defer, and a proposed Rust test and tolerance.
-- [ ] Use analytic checks first. For matched upstream comparisons, supply the same initial agents and field values, configure the same time step and rules, and record any deliberate differences. Compare stochastic distributions or seeded repeatability where the random streams differ.
-- [ ] Write the engine contract around general cell types, populations, fields, and behavior rules. Check that the same implementation can represent a founder cell, two unrelated interacting populations, and a population coupled to an environmental field.
-- [ ] Use BioDynaMo's separation of resource ownership, scheduling, behaviors, spatial queries, mechanics, and continua as the baseline for the [Rust engine structure](architecture.md#biological-engine-design). Record and test deliberate differences in each port.
+- [x] Verify the pinned BioDynaMo revision, LICENSE, and NOTICE. Keep the source checkout outside the runtime dependency graph.
+- [x] Trace the six subsystems below. Record upstream entry points, ownership, update order, equations and units where applicable, boundary behavior, and corresponding test cases. Define the Rust subset and its acceptance checks in the [porting guide](research/biodynamo.md).
+- [x] Specify the analytic checks and [matched comparison procedure](research/biodynamo.md#cross-engine-comparison-procedure). Run the matched comparisons when porting each mechanism.
+- [x] Verify the existing Rust contract with founder division, mixed-population interactions, and two-field signaling. Use BioDynaMo’s separation of storage, scheduling, behavior, spatial queries, mechanics, and continua as the reference for the [Rust engine structure](architecture.md#biological-engine-design).
 
 | Subsystem | Upstream study | Rust implementation and acceptance |
 | --- | --- | --- |
@@ -44,8 +43,11 @@ Use the [frozen engine baseline](development/baseline.md) to verify behavior-pre
 ## v0.3.0 — General Rust agent engine
 
 - [ ] Define the [mathematical agent model](architecture.md#mathematical-agent-model) for each mechanism. Specify local observations, cell state, actions, the world transition, units, and seeded randomness. Verify observations and actions in isolated tests before evaluating a full colony.
+  - [x] Define and test the [transition for the existing Rust mechanisms](development/world-transition.md). Apply this contract to each later numerical port.
 - [ ] Separate world state, agent storage, rule configuration, and step scheduling. Document the phase and mutation contract for each operation.
   - [x] Extract cell identity and the current step schedule. Verify birth and removal timing and byte-identical baseline results. [First engine task](development/first-engine-task.md)
+  - [x] Put the colony, fields, and completed-step index under one Rust world. Sample them together in the runtime and verify the frozen exports.
+  - [x] Isolate the current contact solver and keep engine test bodies under `crates/core/tests/`. Document [where each operation and its checks belong](development/world-transition.md#source-and-test-layout).
 - [ ] Support typed populations and stable IDs with staged additions and removals. Preserve deterministic outcomes for the supported single-threaded scheduler.
 - [ ] Specify domain and sphere boundary semantics. Implement named regions with membership queries and seeding constraints. Compare spatial queries against brute force with randomized and adversarial fixtures.
   - [x] Support named box and sphere regions and validate seed placement within them. [Microenvironment regions](model.md#microenvironment-regions)

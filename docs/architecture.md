@@ -36,13 +36,13 @@ docs/
 Use Michael Wooldridge's agent–environment model to define the semantics. Each cell has internal state, perceives part of its environment, and applies a behavior rule that selects actions. The environment transition determines how actions and physical processes change the world. In SomaSim, these are biological agents with configurable rules. Wooldridge's perception, state, and action decomposition supplies the formal model. BioDynaMo's CPU architecture supplies the implementation reference. [Wooldridge, *An Introduction to Multiagent Systems*, Chapter 2 teaching materials](https://www.cs.ox.ac.uk/people/michael.wooldridge/pubs/imas/videos/part2/) · [BioDynaMo porting guide](research/biodynamo.md)
 
 ```text
-Sₖ = (Cₖ, Fₖ, k, Rₖ)
+Sₖ = (Cₖ, Fₖ, k, Rₖ, next_idₖ)
 oᵢ = observeᵢ(S at the rule's scheduled phase)
 aᵢ = behaviorᵢ(cell state, oᵢ, configured parameters, random draw)
 Sₖ₊₁ = T(Sₖ; validated experiment, Δt)
 ```
 
-`Cₖ` is the set of live cells with stable IDs, positions, volumes, and biological state. `Fₖ` is the set of named spatial fields. `k` is the step index and `Rₖ` is the RNG state. The validated experiment supplies domain geometry, regions, boundary conditions, and behavior parameters. `T` is the ordered composition of observation, action application, lifecycle commits, mechanics, and field updates. A run is the resulting sequence of world states. A snapshot is a read-only view of a selected state for Studio and export.
+`Cₖ` is the ordered collection of live cells with stable IDs, positions, volumes, and biological state. `Fₖ` is the set of named spatial fields. `k` is the completed step index, `Rₖ` is the RNG state, and `next_idₖ` is the next available agent ID. Cell traversal order is part of the state because it affects random draws and competing uptake. The validated experiment supplies domain geometry, regions, boundary conditions, and behavior parameters. `T` is the ordered composition of observation, action application, lifecycle commits, mechanics, and field updates. A run is the resulting sequence of world states. A snapshot is a read-only view of a selected state for Studio and export. [Implemented transition contract](development/world-transition.md)
 
 For example, an oxygen-response rule samples a named field at the cell's position. If the sampled value falls below its configured arrest threshold, that cell skips movement and growth for the step. Uptake, field diffusion, and the visibility of new or removed cells follow the scheduler contract. Define the state a rule observes, the effects it may produce, and the phase that commits each effect. Preserve the existing phase order during structural extraction. For any later change, document how the transition changes and test the result in an isolated fixture. [Current Rust phase order](research/biodynamo.md#2-scheduling-and-visibility)
 

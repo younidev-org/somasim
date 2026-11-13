@@ -2,7 +2,11 @@
 
 use std::f64::consts::PI;
 
+/// Live agent state with an identity independent of its storage slot.
+///
 /// A cell ID survives growth and identifies the retained parent after division.
+/// Volume is the state used for growth and equal division. Geometry and export
+/// derive diameter from it so both use the same size.
 pub struct Cell {
     pub id: u64,
     pub position_um: [f64; 3],

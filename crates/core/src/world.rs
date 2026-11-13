@@ -1,0 +1,52 @@
+//! Owns one simulation's cells, scalar fields, random state, and completed step count.
+
+use super::{Cell, Colony, Population, ScalarField};
+use anyhow::{Context, Result};
+
+/// A seeded simulation. Read cells and fields together at a completed step boundary.
+pub struct World {
+    colony: Colony,
+    fields: Vec<Option<ScalarField>>,
+    step_index: u32,
+}
+
+impl World {
+    /// Create step zero from validated populations and initialized fields.
+    pub fn new(
+        bounds_um: [f64; 2],
+        seed: u32,
+        populations: &[Population],
+        fields: Vec<Option<ScalarField>>,
+    ) -> Result<Self> {
+        Ok(Self {
+            colony: Colony::new(bounds_um, seed, populations)?,
+            fields,
+            step_index: 0,
+        })
+    }
+
+    /// Count completed transitions. The initial state is step zero.
+    pub fn step_index(&self) -> u32 {
+        self.step_index
+    }
+
+    pub fn cells(&self) -> &[Cell] {
+        self.colony.cells()
+    }
+
+    /// Empty slots retain declaration indices so rules and exports share the same lookup.
+    pub fn fields(&self) -> &[Option<ScalarField>] {
+        &self.fields
+    }
+
+    /// Advance one transition. A rejected step leaves the last completed state available.
+    pub fn step(&mut self) -> Result<()> {
+        let next = self
+            .step_index
+            .checked_add(1)
+            .context("step index overflow")?;
+        self.colony.step(&mut self.fields)?;
+        self.step_index = next;
+        Ok(())
+    }
+}

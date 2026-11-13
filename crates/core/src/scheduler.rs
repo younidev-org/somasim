@@ -1,4 +1,8 @@
-//! Ordered simulation phases. The runtime samples state after a completed step.
+//! Ordered simulation phases for the deterministic world transition.
+//!
+//! Local interactions and field responses observe the start of the step.
+//! Lifecycle changes and contact then update the colony, and the field advance
+//! prepares concentrations for the next step. The runtime samples the completed state.
 
 use super::{
     Cell, CellState, Colony, MAX_CELLS, ScalarField, confine, sample_ball, sample_direction,
@@ -16,8 +20,10 @@ impl Colony {
                 .all(|rule| fields.get(rule.field_index).is_some_and(Option::is_some)),
             "cell rule references an unavailable scalar field"
         );
+        // Stage random draws so capacity rejection preserves the next draw.
         let mut rng = self.rng.clone();
         let killed = self.killed_cells(&mut rng);
+        // Every response samples the same field state before any cell exchanges with it.
         let states = if !fields.is_empty() || !killed.is_empty() {
             self.cells
                 .iter()
@@ -60,7 +66,7 @@ impl Colony {
     fn check_capacity(&self, states: &[CellState]) -> Result<()> {
         let existing = self.cells.len();
         if existing > MAX_CELLS / 2 {
-            // Check capacity before changing agents, fields, or RNG state.
+            // Each existing cell can add at most one daughter, so only larger colonies need a projection.
             let next_count = self
                 .cells
                 .iter()
@@ -118,6 +124,7 @@ impl Colony {
 
     fn move_grow_and_divide(&mut self) {
         let max_volume = sphere_volume(self.bounds_um[1] - self.bounds_um[0]);
+        // Daughters enter contact this step and run their first biological actions next step.
         let mut daughters = Vec::new();
         for cell in &mut self.cells {
             if cell.arrested {
