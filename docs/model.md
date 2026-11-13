@@ -10,11 +10,11 @@ The Rust solver holds all six faces at the condition's boundary concentration. I
 
 ## Named fields
 
-Use `environment.yaml.fields` for a list of named concentration grids. Each field has its own resolution, diffusion rate, and decay rate. Each experiment condition supplies `initial_um` and `boundary_um` for every declared field by name. These concentrations are in µM. A cell type may declare `field_rules` that refer to those names. Declare `field_response` in the experiment when using these rules, and `death` when a death threshold is present. See the [two-field signaling fixture](../tests/fixtures/engine/signaling).
+Use `environment.yaml.fields` for a list of named concentration grids. Each field has its own resolution, diffusion rate, and decay rate. Each experiment condition supplies `initial_um` for every declared field by name. A field may declare `boundary_policy: fixed_concentration` (the default) or `boundary_policy: zero_flux`. Fixed concentration requires `boundary_um` in each condition. Zero flux omits it, initializes all nodes with `initial_um`, and permits exchange and regional writes on face nodes while blocking transport across the exterior. Legacy single-field oxygen uses fixed concentration. These concentrations are in µM. A cell type may declare `field_rules` that refer to those names. Declare `field_response` in the experiment when using these rules, and `death` when a death threshold is present. See the [two-field signaling fixture](../tests/fixtures/engine/signaling).
 
 A rule can use `consume_um_per_min` and `secrete_um_per_min` for concentration changes per cell, or `consume_fmol_per_min` and `secrete_fmol_per_min` for amounts per cell. Choose one unit for uptake and one for secretion. The validator converts each rate to a concentration change per step before execution.
 
-For an amount rate, the conversion is `Δc [µM] = rate [fmol/min] × Δt [min] / (10⁻⁶ × h³ [µm³])`, where `h` is the spacing of the target field. Each cell exchanges with its nearest grid node. At an interior node, uptake is limited to the amount available when that cell is processed, then secretion is added. Cells are processed in simulation order, so competing uptake can depend on that order. Fixed boundary nodes accept neither uptake nor secretion.
+For an amount rate, the conversion is `Δc [µM] = rate [fmol/min] × Δt [min] / (10⁻⁶ × h³ [µm³])`, where `h` is the spacing of the target field. Each cell exchanges with its nearest grid node. At a mutable node, uptake is limited to the amount available when that cell is processed, then secretion is added. Cells are processed in simulation order, so competing uptake can depend on that order. Fixed boundary nodes accept neither uptake nor secretion.
 
 Rules read fields at the start of the step. A receiver can respond to a new signal on the next step. Below-threshold death takes priority over arrest across all referenced fields. An arrest threshold pauses growth and movement while allowing exchange. The amount balance applies to the extracellular exchange itself. Diffusion, decay, regional supply, and fixed boundaries can change the field total.
 
@@ -28,9 +28,9 @@ Declare named `regions` in `environment.yaml`. A box uses `shape: box` with `min
 
 A population can name a `region` in `cells.yaml`. Its existing seed sphere, plus the initial cell radius, must fit entirely inside that region. The engine samples the same seed sphere as before. Cells can leave the region during the run. World boundaries still govern confinement.
 
-For a named field, a condition may list `regions` under its field supply. Each entry names a region and sets an optional `initial_um` concentration or `source_um_per_min` rate. At overlapping interior grid nodes, the last specified initial value wins and source rates add. Fixed boundary nodes keep their configured values. A region containing no interior grid nodes has no field effect.
+For a named field, a condition may list `regions` under its field supply. Each entry names a region and sets an optional `initial_um` concentration or `source_um_per_min` rate. At overlapping mutable grid nodes, the last specified initial value wins and source rates add. Fixed boundary nodes keep their configured values. A region containing no mutable grid nodes has no field effect.
 
-Source rates add concentration in µM per minute at each matching interior node. They apply after cell exchange and before diffusion and decay. Cells observe the resulting field on the next step. The [regional supply fixture](../tests/fixtures/engine/regional-fields) uses the same cells and seed in two conditions. The supplied cell resumes activity on step two, while the unsupplied cell remains arrested.
+Source rates add concentration in µM per minute at each matching mutable node. They apply after cell exchange and before diffusion and decay. Cells observe the resulting field on the next step. The [regional supply fixture](../tests/fixtures/engine/regional-fields) uses the same cells and seed in two conditions. The supplied cell resumes activity on step two, while the unsupplied cell remains arrested.
 
 ## Cells
 

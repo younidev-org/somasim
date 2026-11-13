@@ -1,8 +1,7 @@
 //! Scalar concentration on a regular cubic grid, with positions in µm and concentrations in µM.
 //!
-//! Fixed face nodes represent the exterior supply. Interior nodes accept
-//! cell exchanges and regional sources, then advance together with an
-//! explicit diffusion and decay update. The buffers use three-dimensional
+//! Fixed faces represent exterior supply. Sealed faces evolve with zero normal flux.
+//! Both policies use the same nearest-node lookup and explicit diffusion and decay update. The buffers use three-dimensional
 //! ndarray indexing so each stencil offset identifies a physical axis.
 
 // Reject invalid grid inputs before allocating buffers or stepping.
@@ -10,22 +9,33 @@ use anyhow::{Result, ensure};
 // Use shaped buffers, aligned source iteration, and an interior view for fixed faces.
 use ndarray::{Array3, Zip, s};
 
-/// A node-centered field with fixed concentrations on all six faces.
+/// Select how all six faces of one field participate in transport.
+#[derive(Clone, Copy)]
+pub enum FieldBoundary {
+    /// Hold face nodes at the supplied concentration in µM.
+    FixedConcentration(f64),
+    /// Update face nodes and omit diffusion links across the exterior.
+    ZeroFlux,
+}
+
+/// A node-centered field with a boundary policy fixed at construction.
 pub struct ScalarField {
     /// Physical coordinate of the first node on each axis, in µm.
     min_um: f64,
     /// Distance between adjacent nodes on any axis, in µm.
     spacing_um: f64,
-    /// Node count per axis, including the two fixed boundary nodes.
+    /// Node count per axis, including both face nodes.
     resolution: usize,
     /// Dimensionless diffusion coefficient DΔt/h² for this grid and step size.
     diffusion_step: f64,
     /// Dimensionless first-order decay coefficient λΔt for one step.
     decay_step: f64,
+    /// First mutable node on each axis. Zero includes faces and one excludes them.
+    first_mutable: usize,
     // Row-major (z, y, x) keeps x contiguous for the flat VTK export.
     /// Current concentrations in µM, indexed in z, y, x order.
     values: Array3<f64>,
-    /// Transport output buffer with fixed faces matching the current grid.
+    /// Transport output buffer. Under fixed concentration its faces match the current grid.
     next: Array3<f64>,
     // Allocate another cubic buffer only for fields with a regional source.
     /// Summed regional supply in µM per step at each node, when configured.
@@ -59,6 +69,54 @@ impl ScalarField {
         diffusion_step: f64,
         decay_step: f64,
     ) -> Result<Self> {
+        // Preserve fixed faces for callers using the original constructor.
+        Self::with_boundary(
+            // Keep the same physical grid geometry.
+            [min, max],
+            // Retain the requested node count.
+            resolution,
+            // Seed the mutable interior with its own initial concentration.
+            initial,
+            // Treat the supplied boundary value as a fixed exterior reservoir.
+            FieldBoundary::FixedConcentration(boundary),
+            // Use the same dimensionless coefficients for the stencil.
+            diffusion_step,
+            // Use the same decay coefficient as for a sealed grid.
+            decay_step,
+        )
+    }
+
+    /// Initialize the grid with its chosen face policy. A sealed grid starts at
+    /// the initial concentration everywhere because it has no exterior reservoir.
+    ///
+    /// # Parameters
+    /// - `[min, max]` — Lower and upper node coordinates on all three axes, in µm.
+    /// - `resolution` — Node count per axis, including both faces.
+    /// - `initial` — Initial concentration of mutable nodes, in µM.
+    /// - `boundary` — Fixed face concentration or zero normal flux.
+    /// - `diffusion_step` — Dimensionless diffusion coefficient DΔt/h².
+    /// - `decay_step` — Dimensionless first-order decay coefficient λΔt.
+    ///
+    /// # Returns
+    /// Initialized concentration and scratch buffers for the selected policy.
+    ///
+    /// # Errors
+    /// Rejects invalid grid geometry, concentrations, or unstable transport.
+    pub fn with_boundary(
+        [min, max]: [f64; 2],
+        resolution: usize,
+        initial: f64,
+        boundary: FieldBoundary,
+        diffusion_step: f64,
+        decay_step: f64,
+    ) -> Result<Self> {
+        // Use one mutable range for initialization, exchange, sources, and transport.
+        let (first_mutable, face_value) = match boundary {
+            // A fixed face acts as a prescribed reservoir.
+            FieldBoundary::FixedConcentration(value) => (1, value),
+            // A sealed face is part of the evolving grid.
+            FieldBoundary::ZeroFlux => (0, initial),
+        };
         // Check geometry before allocating either cubic buffer.
         ensure!(
             // Require an interior node, bound memory use, and require positive finite spacing.
@@ -69,7 +127,7 @@ impl ScalarField {
         // Check the starting concentrations before constructing the boundary.
         ensure!(
             // Validate both possible starting values.
-            [initial, boundary]
+            [initial, face_value]
                 // Check each value independently.
                 .into_iter()
                 // Reject negative, non-finite, or excessive concentrations.
@@ -87,14 +145,18 @@ impl ScalarField {
             "unstable explicit field diffusion/decay"
         );
         // Fill all faces initially, then overwrite only interior nodes.
-        let mut values = Array3::from_elem((resolution, resolution, resolution), boundary);
-        // Use the last node as the exclusive interior endpoint on each axis.
-        let last = resolution - 1;
-        // Apply the interior value through a view of the allocated grid.
+        let mut values = Array3::from_elem((resolution, resolution, resolution), face_value);
+        // The upper endpoint mirrors the lower margin on every axis.
+        let last = resolution - first_mutable;
+        // Initialize all mutable nodes together before regional overrides.
         values
-            // Exclude both fixed faces along each axis.
-            .slice_mut(s![1..last, 1..last, 1..last])
-            // Give every interior node the same starting concentration before regional overrides.
+            // Exclude face reservoirs only for fixed concentration.
+            .slice_mut(s![
+                first_mutable..last,
+                first_mutable..last,
+                first_mutable..last
+            ])
+            // Keep faces and interior uniform when the grid is sealed.
             .fill(initial);
         // Return a grid ready to configure or advance.
         Ok(Self {
@@ -108,6 +170,8 @@ impl ScalarField {
             diffusion_step,
             // Keep the per-step decay coefficient alongside diffusion.
             decay_step,
+            // Share the update range with all later writes.
+            first_mutable,
             // Initialize fixed faces in the second buffer so swapping preserves them.
             next: values.clone(),
             // Allocate a source grid only if a region supplies concentration.
@@ -117,7 +181,7 @@ impl ScalarField {
         })
     }
 
-    /// Apply a point-membership predicate to interior nodes before stepping. The last supplied
+    /// Apply a point-membership predicate to mutable nodes before stepping. The last supplied
     /// initial value wins at overlaps, while source rates add because several regions may
     /// supply the same node.
     ///
@@ -126,7 +190,7 @@ impl ScalarField {
     /// - `contains` — Membership predicate called with physical [x, y, z] coordinates in µm.
     /// - `initial_um` — Optional initial concentration override in µM.
     /// - `source_um_per_step` — Positive concentration increment in µM per step for each
-    ///   matching interior node. Zero leaves source values alone.
+    ///   matching mutable node. Zero leaves source values alone.
     ///
     /// # Returns
     /// Updates the initial concentration and source buffers in place.
@@ -136,8 +200,10 @@ impl ScalarField {
         initial_um: Option<f64>,
         source_um_per_step: f64,
     ) {
-        // Use the same interior bounds in all three directions.
-        let n = self.resolution;
+        // Use the same mutable bounds in all three directions.
+        let start = self.first_mutable;
+        // Leave fixed faces outside regional sources.
+        let end = self.resolution - start;
         // Only a positive supply requires a writable source buffer for this region.
         let mut sources = (source_um_per_step > 0.0).then(|| {
             // Reuse contributions from previous regions when present.
@@ -145,12 +211,12 @@ impl ScalarField {
                 // Start an empty source grid with matching node coordinates.
                 .get_or_insert_with(|| Array3::zeros(self.values.raw_dim()))
         });
-        // Visit interior planes and leave the outer z faces fixed.
-        for z in 1..n - 1 {
-            // Exclude the y faces from regional writes.
-            for y in 1..n - 1 {
-                // Visit contiguous interior nodes and leave the x faces fixed.
-                for x in 1..n - 1 {
+        // Include outer planes only for sealed fields.
+        for z in start..end {
+            // Apply the same policy along y.
+            for y in start..end {
+                // Keep x contiguous for each regional write pass.
+                for x in start..end {
                     // Pass the region predicate physical coordinates in x, y, z order.
                     let position = [x, y, z].map(|i| self.min_um + i as f64 * self.spacing_um);
                     // Apply this region only to nodes it contains.
@@ -246,7 +312,7 @@ impl ScalarField {
             ((position - self.min_um) / self.spacing_um)
                 // Select the nearest node, with positive midpoint ties going to the larger index.
                 .round()
-                // Keep out-of-domain samples on the closest fixed face.
+                // Keep out-of-domain samples on the closest face node.
                 .clamp(0.0, (n - 1) as f64) as usize
         });
         // Name the physical axes before changing their order.
@@ -263,16 +329,14 @@ impl ScalarField {
     /// - `position_um` — Cell center in [x, y, z] order, in µm.
     ///
     /// # Returns
-    /// The nearest node’s concentration in µM, including the fixed value if the sample lands
-    /// on a face.
+    /// The nearest node’s concentration in µM, including the prescribed or evolving face value.
     pub(crate) fn sample(&self, position_um: [f64; 3]) -> f64 {
         // Read the same node that a later exchange at this center would address.
         self.values[self.node(position_um)]
     }
 
-    /// Apply uptake and secretion to a sampled interior node after observations finish. Uptake
-    /// is limited by concentration left by earlier cells, and face nodes retain the prescribed
-    /// supply.
+    /// Apply uptake and secretion to a sampled mutable node after observations finish. Uptake
+    /// is limited by concentration left by earlier cells, and fixed faces retain the prescribed supply.
     ///
     /// # Parameters
     /// - `self` — Grid being mutated during exchange commit.
@@ -281,16 +345,16 @@ impl ScalarField {
     /// - `secrete` — Concentration increment in µM per step, applied after uptake.
     ///
     /// # Returns
-    /// Updates the selected interior node in place. A face sample leaves the field unchanged.
+    /// Updates the selected node in place unless it lies on a fixed face.
     pub(crate) fn exchange(&mut self, position_um: [f64; 3], consume: f64, secrete: f64) {
-        // Use the observation mapping before applying the interior-only constraint.
+        // Use the observation mapping before checking the boundary policy.
         let index = self.node(position_um);
         // Reject exchange when any index lies on a fixed face.
         if index
             // Check all three array axes.
             .into_iter()
-            // Only interior nodes may gain or lose concentration through cells.
-            .all(|axis| (1..self.resolution - 1).contains(&axis))
+            // Allow exchange at sealed faces and protect fixed reservoirs.
+            .all(|axis| (self.first_mutable..self.resolution - self.first_mutable).contains(&axis))
         {
             // Limit uptake to available concentration, then deposit secretion.
             self.values[index] = (self.values[index] - consume).max(0.0) + secrete;
@@ -321,32 +385,37 @@ impl ScalarField {
             // Retain the current buffer without sweeping or swapping it.
             return;
         }
-        // Use the common node count to define the stencil’s interior.
-        let n = self.resolution;
+        // Read the edge index for the clamped neighbor lookup.
+        let last = self.resolution - 1;
+        // Include face nodes only when they are part of the evolving field.
+        let start = self.first_mutable;
+        // Exclude the last plane on every axis for fixed concentration.
+        let end = self.resolution - start;
         // Read one grid and write the other so every update sees the same concentrations.
         let c = &self.values;
-        // Leave both z faces unchanged in the destination buffer.
-        for z in 1..n - 1 {
-            // Keep the fixed y faces out of the stencil update.
-            for y in 1..n - 1 {
-                // Visit contiguous interior nodes while preserving both x faces.
-                for x in 1..n - 1 {
+        // Sweep only the nodes that the policy allows to evolve.
+        for z in start..end {
+            // Use the same mutable interval on every axis.
+            for y in start..end {
+                // Keep the innermost loop contiguous.
+                for x in start..end {
                     // Reuse the old center concentration in every directional difference.
                     let center = c[[z, y, x]];
                     // Keep the neighbor order for reproducible rounding. Subtracting the center
                     // first also makes a uniform grid's Laplacian exactly zero.
+                    // Missing neighbors contribute zero by sampling the center itself.
                     // Start with the negative x neighbor in the established sum order.
-                    let laplacian = (c[[z, y, x - 1]] - center)
+                    let laplacian = (c[[z, y, x.saturating_sub(1)]] - center)
                         // Add the opposing x contribution.
-                        + (c[[z, y, x + 1]] - center)
+                        + (c[[z, y, (x + 1).min(last)]] - center)
                         // Add the negative y contribution without mixing in updated nodes.
-                        + (c[[z, y - 1, x]] - center)
+                        + (c[[z, y.saturating_sub(1), x]] - center)
                         // Complete the y contributions from the same input grid.
-                        + (c[[z, y + 1, x]] - center)
+                        + (c[[z, (y + 1).min(last), x]] - center)
                         // Add the adjacent lower z plane.
-                        + (c[[z - 1, y, x]] - center)
+                        + (c[[z.saturating_sub(1), y, x]] - center)
                         // Complete the six-neighbor stencil with the upper z plane.
-                        + (c[[z + 1, y, x]] - center);
+                        + (c[[(z + 1).min(last), y, x]] - center);
                     // Apply the scaled diffusion increment to the starting center.
                     self.next[[z, y, x]] = (center + self.diffusion_step * laplacian
                         // Apply decay to the same starting value used by the explicit stencil.

@@ -7,8 +7,10 @@ use crate::{
 };
 use anyhow::{Context, Result, ensure};
 use somasim_core::{
-    FieldRule, InteractionRule, Population, PopulationId, ScalarField, SphericalMechanics, World,
+    FieldBoundary, FieldRule, InteractionRule, Population, PopulationId, ScalarField,
+    SphericalMechanics, World,
 };
+use somasim_model::FieldBoundaryPolicy;
 use somasim_validator::ValidatedModel;
 use std::{
     fs::{self, OpenOptions},
@@ -101,10 +103,19 @@ pub(crate) fn run(
                     .any(|p| p.field_rules.iter().any(|rule| rule.field_index == index));
             active
                 .then(|| {
-                    let mut grid = ScalarField::new(
+                    // Resolve the declaration policy with the selected condition's supply.
+                    let [initial, fixed_face] = supply.concentrations;
+                    let boundary = match field.boundary_policy {
+                        FieldBoundaryPolicy::FixedConcentration => {
+                            FieldBoundary::FixedConcentration(fixed_face)
+                        }
+                        FieldBoundaryPolicy::ZeroFlux => FieldBoundary::ZeroFlux,
+                    };
+                    let mut grid = ScalarField::with_boundary(
                         bounds,
                         resolution,
-                        supply.concentrations,
+                        initial,
+                        boundary,
                         field.diffusion_um2_per_min * dt / spacing.powi(2),
                         field.decay_per_min * dt,
                     )?;

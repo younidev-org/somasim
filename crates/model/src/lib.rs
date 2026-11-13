@@ -78,6 +78,20 @@ pub struct Field {
     pub resolution: u32,
     pub diffusion_um2_per_min: f64,
     pub decay_per_min: f64,
+    /// Face behavior for this field in every condition. Older models omit it.
+    #[serde(default)]
+    pub boundary_policy: FieldBoundaryPolicy,
+}
+
+/// Selects the field boundary rule independently of the condition's concentrations.
+#[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum FieldBoundaryPolicy {
+    /// Hold all face nodes at the condition's prescribed concentration.
+    #[default]
+    FixedConcentration,
+    /// Evolve face nodes while preventing transport across the outer faces.
+    ZeroFlux,
 }
 
 /// Reusable types and their starting populations.
@@ -132,12 +146,13 @@ pub struct FieldResponse {
 #[serde(deny_unknown_fields)]
 pub struct FieldSupply {
     pub initial_um: f64,
-    pub boundary_um: f64,
+    /// Required for fixed concentration and omitted for zero flux.
+    pub boundary_um: Option<f64>,
     #[serde(default)]
     pub regions: Vec<RegionalSupply>,
 }
 
-/// A concentration override or a constant concentration source at interior nodes.
+/// A concentration override or source at nodes writable under the field's boundary policy.
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct RegionalSupply {

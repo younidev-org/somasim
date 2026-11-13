@@ -1,7 +1,7 @@
 //! Validation of model invariants and the biological simulator's capabilities.
 
 use anyhow::{Result, ensure};
-use somasim_model::{Model, SphericalCoefficients};
+use somasim_model::{FieldBoundaryPolicy, Model, SphericalCoefficients};
 use std::{collections::HashSet, ops::Deref};
 
 /// A model the simulator can execute. The validated fields are read-only.
@@ -227,6 +227,11 @@ pub fn validate(model: Model) -> Result<ValidatedModel> {
             format!("environment.yaml.fields[{}]", field.name)
         };
         unique(&mut field_names, &field.name, &path)?;
+        // The legacy oxygen supply format always declares a fixed face concentration.
+        ensure!(
+            !legacy || field.boundary_policy == FieldBoundaryPolicy::FixedConcentration,
+            "{path}.boundary_policy: zero_flux requires environment.fields"
+        );
         ensure!(
             (3..=256).contains(&field.resolution),
             "{path}.resolution: expected 3 to 256"
@@ -352,7 +357,18 @@ pub fn validate(model: Model) -> Result<ValidatedModel> {
                         ensure!(total_source <= MAX_SECRETION_PER_STEP_UM, "{path}: combined regional source per step must be at most {MAX_SECRETION_PER_STEP_UM}");
                         Ok(ResolvedRegionalSupply { region_index: index, initial_um: entry.initial_um, source_um_per_step })
                     }).collect::<Result<Vec<_>>>()?;
-                    Ok(ResolvedFieldSupply { concentrations: [supply.initial_um, supply.boundary_um], regions })
+                    // Require an explicit reservoir only for fixed concentration.
+                    let boundary = match (field.boundary_policy, supply.boundary_um) {
+                        (FieldBoundaryPolicy::FixedConcentration, Some(value)) => value,
+                        (FieldBoundaryPolicy::FixedConcentration, None) => anyhow::bail!(
+                            "{path}.fields.{}.boundary_um: required for fixed_concentration", field.name
+                        ),
+                        (FieldBoundaryPolicy::ZeroFlux, None) => supply.initial_um,
+                        (FieldBoundaryPolicy::ZeroFlux, Some(_)) => anyhow::bail!(
+                            "{path}.fields.{}.boundary_um: omit for zero_flux", field.name
+                        ),
+                    };
+                    Ok(ResolvedFieldSupply { concentrations: [supply.initial_um, boundary], regions })
                 })
                 .collect::<Result<Vec<_>>>()?
         };

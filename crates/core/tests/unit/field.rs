@@ -115,3 +115,56 @@ fn regional_source_spreads_during_the_same_field_advance() {
 fn rejects_unstable_diffusion_and_decay_together() {
     assert!(ScalarField::new([0.0, 4.0], 5, [40.0, 40.0], 0.15, 0.2).is_err());
 }
+
+/// Compare one-axis samples against indices derived from the pinned BioDynaMo
+/// implementation, including the floor before division on a fractional grid.
+#[test]
+fn nearest_node_differs_from_pinned_box_mapping() {
+    let field = ScalarField::new([-2.0, 3.0], 5, [0.0, 1.0], 0.0, 0.0).unwrap();
+    for (x, nearest, pinned) in [
+        (-2.0_f64, 0, 0), // Lower face.
+        (-1.375, 1, 0),   // Exact nearest-node midpoint.
+        (-0.75, 1, 0),    // Exact nominal grid interval boundary.
+        (-0.01, 2, 0),    // Just below the integer coordinate boundary.
+        (0.0, 2, 1),      // Exact integer coordinate boundary.
+        (0.5, 2, 1),      // Interior node.
+        (2.875, 4, 3),    // Interior point mapping to the upper face.
+        (3.0, 4, 4),      // Upper face.
+    ] {
+        assert_eq!(field.node([x, 0.0, 0.0])[2], nearest, "x={x}");
+        assert_eq!(((x.floor() + 2.0) / 1.25) as usize, pinned, "x={x}");
+    }
+}
+
+/// Verify the sealed stencil can update a corner and conserve total represented
+/// amount over time with no sources, sinks, or decay.
+#[test]
+fn zero_flux_conserves_amount_and_keeps_concentrations_nonnegative() {
+    let mut field =
+        ScalarField::with_boundary([0.0, 4.0], 5, 0.0, FieldBoundary::ZeroFlux, 0.125, 0.0)
+            .unwrap();
+    field.configure_region(|p| p == [0.0; 3], Some(8.0), 0.0);
+    field.advance();
+    assert_eq!(field.sample([0.0; 3]), 5.0);
+    for position in [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]] {
+        assert_eq!(field.sample(position), 1.0);
+    }
+    for _ in 0..30 {
+        field.advance();
+        assert!(field.values().iter().all(|&value| value >= 0.0));
+        assert!((field.values().iter().sum::<f64>() - 8.0).abs() < 1e-12);
+    }
+}
+
+/// Keep the lookup shared with deposition while allowing sealed face nodes to exchange.
+#[test]
+fn zero_flux_face_supports_exchange_sources_and_decay() {
+    let mut field =
+        ScalarField::with_boundary([0.0, 4.0], 5, 1.0, FieldBoundary::ZeroFlux, 0.0, 0.5).unwrap();
+    field.exchange([0.1; 3], 2.0, 3.0);
+    assert_eq!(field.sample([0.0; 3]), 3.0);
+    field.configure_region(|p| p == [0.0; 3], None, 1.0);
+    field.advance();
+    assert_eq!(field.sample([0.0; 3]), 2.0);
+    assert_eq!(field.sample([4.0; 3]), 0.5);
+}

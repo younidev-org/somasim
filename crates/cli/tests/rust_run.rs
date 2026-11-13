@@ -446,3 +446,93 @@ conditions:
     );
     assert_eq!(record["spherical_mechanics"]["coincident_force"], 3.0);
 }
+
+/// Run sealed and fixed fields in the same world to check that boundary settings
+/// affect initialization, transport, and exported concentrations per field.
+#[test]
+fn field_boundary_policies_are_applied_per_field() {
+    let tmp = tempfile::tempdir().unwrap();
+    let model = tmp.path().join("model");
+    let run = tmp.path().join("run");
+    fs::create_dir(&model).unwrap();
+    fs::write(model.join("environment.yaml"), r#"schema_version: 1
+bounds_um: [0, 4]
+regions:
+  - {name: corner, shape: box, min_um: [0, 0, 0], max_um: [0.1, 0.1, 0.1]}
+fields:
+  - {name: sealed, resolution: 5, diffusion_um2_per_min: 0.125, decay_per_min: 0, boundary_policy: zero_flux}
+  - {name: fixed, resolution: 5, diffusion_um2_per_min: 0.125, decay_per_min: 0}
+"#).unwrap();
+    fs::write(
+        model.join("cells.yaml"),
+        r#"schema_version: 1
+types: [{id: cell, diameter_um: 1}]
+populations:
+  - {id: founder, cell_type: cell, count: 1, center_um: [2, 2, 2], radius_um: 0}
+"#,
+    )
+    .unwrap();
+    let experiment = r#"schema_version: 1
+seed: 42
+threads: 1
+time_step_min: 1
+steps: 1
+snapshot_interval: 1
+capabilities: [mechanics, diffusion]
+conditions:
+  - id: standard
+    fields:
+      sealed: {initial_um: 0, regions: [{region: corner, initial_um: 8}]}
+      fixed: {initial_um: 0, boundary_um: 10, regions: [{region: corner, initial_um: 8}]}
+"#;
+    fs::write(model.join("experiment.yaml"), experiment).unwrap();
+    let result = Command::new(env!("CARGO_BIN_EXE_somasim"))
+        .arg("run")
+        .arg(&model)
+        .arg(&run)
+        .output()
+        .unwrap();
+    assert!(
+        result.status.success(),
+        "{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+    for (step, sealed_max) in [(0, 8.0), (1, 5.0)] {
+        let frame: Value =
+            serde_json::from_slice(&fs::read(run.join(format!("results/{step}.json"))).unwrap())
+                .unwrap();
+        assert_eq!(
+            frame["field_ranges_um"]["sealed"],
+            serde_json::json!([0.0, sealed_max])
+        );
+        assert_eq!(
+            frame["field_ranges_um"]["fixed"],
+            serde_json::json!([0.0, 10.0])
+        );
+    }
+    assert!(run.join("vtk/field-sealed-1.vti").is_file());
+
+    // Check both sides of the cross-document supply contract.
+    for (invalid, diagnostic) in [
+        (
+            experiment.replace(
+                "sealed: {initial_um: 0",
+                "sealed: {initial_um: 0, boundary_um: 10",
+            ),
+            "omit for zero_flux",
+        ),
+        (
+            experiment.replace("boundary_um: 10, ", ""),
+            "required for fixed_concentration",
+        ),
+    ] {
+        fs::write(model.join("experiment.yaml"), invalid).unwrap();
+        let result = Command::new(env!("CARGO_BIN_EXE_somasim"))
+            .arg("validate")
+            .arg(&model)
+            .output()
+            .unwrap();
+        assert!(!result.status.success());
+        assert!(String::from_utf8_lossy(&result.stderr).contains(diagnostic));
+    }
+}

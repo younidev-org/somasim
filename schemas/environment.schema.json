@@ -53,7 +53,8 @@
         "name": { "type": "string", "pattern": "^[A-Za-z0-9_-]{1,64}$" },
         "resolution": { "type": "integer", "minimum": 3, "maximum": 256 },
         "diffusion_um2_per_min": { "type": "number", "minimum": 0 },
-        "decay_per_min": { "type": "number", "minimum": 0 }
+        "decay_per_min": { "type": "number", "minimum": 0 },
+        "boundary_policy": { "enum": ["fixed_concentration", "zero_flux"], "default": "fixed_concentration" }
       }
     }
   }

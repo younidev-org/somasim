@@ -52,7 +52,7 @@
             "additionalProperties": {
               "type": "object",
               "additionalProperties": false,
-              "required": ["initial_um", "boundary_um"],
+              "required": ["initial_um"],
               "properties": {
                 "initial_um": { "type": "number", "minimum": 0, "maximum": 1e15 },
                 "boundary_um": { "type": "number", "minimum": 0, "maximum": 1e15 },
