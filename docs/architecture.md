@@ -1,6 +1,6 @@
 # Repository layout
 
-The working YAML path stays available while the language and project layers are built. Empty files mark future ownership. Rust crate scaffolds have no manifests and enter the explicit Cargo workspace only when they have buildable targets. The Studio scaffolds are unreferenced until their views are implemented.
+The working YAML path stays available while the language and project layers are built. Scaffold files document future ownership. Rust crate scaffolds enter the explicit Cargo workspace when they have buildable targets. Studio scaffolds join the application as their views are implemented.
 
 ```text
 crates/
@@ -71,6 +71,26 @@ Use owned Rust state, stable identifiers, and scoped borrows to make mutation bo
 - **Verification applies to each mechanism.** Check stability, nonnegative concentrations, and sensitivity to time step and grid spacing where applicable. Test each rule independently, then test interacting rules with a small model. Biological calibration requires separate evidence for the selected cell type, environment, and parameters.
 
 The MVP exercises these boundaries with two fields and two cell types. One cell type releases a signal and the other senses it and changes state at the documented step. A separate field has its own transport and exchange rules. The fixture uses model-defined names and parameters and checks observed field values and cell state against independently derived expectations.
+
+### Where changes belong
+
+The MVP should prove that the same biological mechanisms can be composed into different models. Keep three kinds of changes distinct in the design and test them at the layer that owns them.
+
+| Change | Owner and contract | Example and acceptance check |
+| --- | --- | --- |
+| New model using supported mechanisms | The project and library declare cell types, fields, regions, rule parameters, and experimental conditions. Validation resolves references to the same engine inputs for CLI and Studio. | Add a glucose field or a bacterial population using existing rules. Rename the declarations and reuse the population in a second environment. Both changes work through model data. |
+| New biological mechanism | The typed model defines its parameters. Validation checks references, units, and supported combinations. The engine defines the state, observation, effect, and phase that gives the mechanism meaning. | Add directional movement in response to a field gradient. Define how the gradient is measured and how the movement combines with other motion. Check the expected direction and displacement in an isolated world before using a tissue example. |
+| New numerical method | The engine owns its geometry, indexing, and numerical update. Validation checks that its inputs are valid and the run records which method was used. Export reads the completed state through the runtime. | Add a different grid sampling method. Check boundaries, exact sample values, and cell exchange against analytic cases. Use matched BioDynaMo cases where the two methods share semantics. |
+| New observation or output | The runtime derives observations from completed world states. Result schemas carry identity, time, units, and geometry. Studio and VTK adapters consume the same run contract. | Add an observable for activated macrophages after activation state is modeled. Check that summaries, snapshots, and exports agree at a known step. |
+
+### Contract for adding a mechanism
+
+1. **Declare and resolve.** Specify required inputs, units, defaults, valid ranges, and supported combinations. Resolve names and library defaults before stepping. Keep one authoritative source for each capability’s accepted parameters and constraints across the validator and engine.
+2. **Observe and act.** Define which agent state, neighbor data, or field values are visible in its phase. State which effects it can produce, their units, how repeated effects combine, which outcomes take precedence, and which state daughters inherit. Specify random draw order when it affects replay.
+3. **Commit and publish.** The scheduler owns when mutations take effect. Specify the state that a rejected step retains and the first completed snapshot that exposes the effect. Add output fields when there is a consumer for them.
+4. **Verify and record.** Test the smallest world with a known result, then a composition with another rule, then replay through the public pipeline. Record effective parameters and version information needed to interpret the run. A changed numerical default or phase order needs an explicit compatibility decision and an expected result.
+
+Implement the MVP with typed Rust rules and the documented single-threaded schedule. Introduce a shared interface when two concrete mechanisms need it and their tests establish the common contract. External plugins, arbitrary user code, and user-defined phase scheduling remain outside the MVP.
 
 ## Studio and scientific output
 

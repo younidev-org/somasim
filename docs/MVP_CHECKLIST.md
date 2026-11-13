@@ -14,6 +14,15 @@ The full pipeline is **Monaco editor and project files → parser and diagnostic
 
 For the MVP, represent tissue microenvironments as bounded 3D domains with named box and sphere regions. Define how overlapping regions are resolved and where populations may seed. Document the boundaries and parameters of each illustrative tissue model. Model bacteria with spherical agents for the first release and document the geometric approximation.
 
+## Extension and release gates
+
+Use the [architecture extension contracts](architecture.md#where-changes-belong) to decide whether a request belongs in model data, a new biological mechanism, a numerical method, or an output adapter. Each milestone should produce an independently verifiable slice through the relevant layers. Follow the [mechanism checklist](architecture.md#contract-for-adding-a-mechanism) when introducing a new operation.
+
+- **Model reuse.** A new named population, field, or region that uses supported rules can be expressed in project data and run through the shared pipeline.
+- **Mechanism evidence.** A new rule or solver has an isolated expected result, a composition test where applicable, and a documented compatibility decision for changes to existing behavior. Use the [frozen baseline](development/baseline.md) for behavior-preserving changes.
+- **Saved runs.** Version authored source and persisted results independently. Record the effective configuration and engine version for replay. A reader either supports a recorded format or reports an actionable version error.
+- **Tooling.** Use the existing implementation and verification tools for each milestone. Add optional libraries when the feature that needs them has an acceptance case.
+
 ## v0.1.0 — Establish the working baseline
 
 Use the [frozen engine baseline](development/baseline.md) to verify behavior-preserving changes.
@@ -52,11 +61,12 @@ Use the [frozen engine baseline](development/baseline.md) to verify behavior-pre
   - [x] Support named box and sphere regions and validate seed placement within them. [Microenvironment regions](model.md#microenvironment-regions)
   - [x] Use Proptest to compare mixed-radius contact candidates against brute force, including coincident centers and bucket boundaries. [Engine tooling](development/world-transition.md#engine-tooling)
 - [ ] Port and validate the selected contact equations before replacing the current positional solver. Document retained differences and numerical limits.
+- [ ] Compare nearest-node sampling with the pinned BioDynaMo grid-box mapping at interior points, exact boundaries, and domain faces. Record the MVP sampling choice and its consequences for sensing and exchange. If the default changes, verify analytic samples and uptake and record the expected export differences. [Environmental field reference](research/biodynamo.md#5-named-scalar-fields-and-cell-exchange)
 - [ ] Exercise empty, sparse, dense, and mixed-radius worlds independently of any biological example.
 
 ## v0.4.0 — General biological mechanisms
 
-- [ ] Implement reusable lifecycle and interaction rules with explicit composition, priority, inheritance, and units.
+- [ ] Implement reusable lifecycle and interaction rules with explicit composition, priority, inheritance, and units. Show a composed model with two rules that affect the same cell, and test how those effects combine or take precedence. Verify which rule settings and cell state a daughter receives. [Mechanism contract](architecture.md#contract-for-adding-a-mechanism)
 - [ ] Verify that a project can rename and add a field or population, override a library parameter, and run the same supported rules through the existing engine. Check that invalid references or missing required parameters produce diagnostics and that run metadata records the effective configuration.
 - [ ] Expose configurable spherical movement, division, and cell fate. Validate force, volume, threshold, and probability behavior in isolated tests.
 - [x] Replace the dedicated oxygen grid with named scalar fields. Resolve field names to IDs during validation, and make sampling, uptake, and secretion rules target those IDs. Use oxygen as the first configured field and test a second field with the same solver. Document uptake units and how they depend on discretization.
@@ -74,6 +84,7 @@ Use the [frozen engine baseline](development/baseline.md) to verify behavior-pre
 - [ ] Build a lexer, source spans, AST, parser, and actionable syntax diagnostics. Test valid, invalid, incomplete, and ambiguous input.
   - [ ] Use Miette to render the shared source-span diagnostics in the CLI. Keep the structured diagnostics available to Studio for Monaco markers.
 - [ ] Lower parsed declarations into the shared model. Validate references, dimensions, physical ranges, numerical stability, and unsupported behavior before execution.
+- [ ] Define language-version handling and the diagnostic for a project using an unsupported version. Keep the first grammar focused on declaring supported mechanisms and composing them through the typed model.
 - [ ] Show that an equivalent YAML fixture and `.soma` fixture resolve to equivalent engine inputs and produce equivalent runs.
 
 ## v0.6.0 — Projects and biological library
@@ -86,7 +97,7 @@ Use the [frozen engine baseline](development/baseline.md) to verify behavior-pre
 ## v0.7.0 — End-to-end CLI and scientific output
 
 - [ ] Run project initialization, validation, execution, cancellation, and inspection through the shared runtime. Preserve useful diagnostics and partial run metadata on failure.
-- [ ] Capture input files, library and engine versions, seed, units, and resolved conditions in each run record.
+- [ ] Capture input files, language, library and engine versions, seed, units, and resolved conditions in each run record. Define a separate result schema version and test reopening a supported older run and reporting an unsupported version.
 - [ ] Export cells, fields, and region metadata through the Rust VTK adapter. Round-trip datasets, counts, times, region labels, and geometry in ParaView and validate empty or all-dead snapshots. Verify that Studio and the export refer to the same run ID and simulation time.
 - [ ] Test `project → parse → validate → simulate → export → reopen` from a clean checkout without external simulation tools.
 
@@ -111,6 +122,7 @@ Use the [frozen engine baseline](development/baseline.md) to verify behavior-pre
 
 - [ ] A user can create a project, write or edit a biological model in `.soma`, validate it, and run an experiment through the CLI or Studio. Retire the public YAML authoring and run paths after equivalent `.soma` fixtures pass.
 - [ ] A user can author separate lung and kidney tissue microenvironments in Studio and run tumor and bacterial models in them through the same parser, validator, Rust core, run format, and exports. The founder and mixed-population fixtures use the same pipeline. Scientific tests cover mechanisms independently of the fixtures.
+- [ ] Add a named field and a population to an example using supported rules entirely in project data. Confirm CLI and Studio agree on the resolved experiment and that the exported results identify both additions.
 - [ ] Run the same cell model in two user-authored microenvironments while keeping its cell rules and seed fixed. Change one environmental parameter and check a predeclared expected effect against an independent test. Run a different cell type through the same pipeline and verify matching simulation times and data in Studio and ParaView.
 - [ ] A user can reproduce a seeded run, inspect it with vtk.js in Studio, and open the matching VTK results in ParaView.
 - [ ] Tag and publish only after release artifacts, install docs, licenses, and acceptance evidence have been reviewed.
