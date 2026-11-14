@@ -708,3 +708,210 @@ fn runs_authored_division_and_resolves_chemotaxis_field() {
         assert!(String::from_utf8_lossy(&result.stderr).contains(diagnostic));
     }
 }
+
+/// Exercise field and contact decisions on the same receiver through the
+/// authoring boundary. Reuse the fixture with renamed references, an independent
+/// field and population, and an override of the bundled mechanics preset.
+#[test]
+fn contact_and_field_signaling_survive_model_reuse() {
+    let work = tempfile::tempdir().unwrap();
+    let model = work.path().join("model");
+    fs::create_dir(&model).unwrap();
+    let fixture = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../tests/fixtures/engine/coupled-acceptance");
+    let cells = fs::read_to_string(fixture.join("cells.yaml"))
+        .unwrap()
+        .replace(
+            "    diameter_um: 2",
+            "    diameter_um: 2\n    interaction: {target_type: receiver, radius_um: 8, kill_probability: 0}",
+        )
+        .replace("arrest_below_um: 0.001", "consume_um_per_min: 0.001, arrest_below_um: 0.001");
+    let environment = fs::read_to_string(fixture.join("environment.yaml")).unwrap();
+    let experiment = fs::read_to_string(fixture.join("experiment.yaml"))
+        .unwrap()
+        .replace(
+            "field_response, growth",
+            "field_response, growth, local_interactions, death",
+        );
+    let cli = env!("CARGO_BIN_EXE_somasim");
+    let write_model = |cells: &str, environment: &str, experiment: &str| {
+        fs::write(model.join("cells.yaml"), cells).unwrap();
+        fs::write(model.join("environment.yaml"), environment).unwrap();
+        fs::write(model.join("experiment.yaml"), experiment).unwrap();
+    };
+    let run = |name: &str| {
+        let directory = work.path().join(name);
+        let output = Command::new(cli)
+            .arg("run")
+            .arg(&model)
+            .arg(&directory)
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        directory
+    };
+    let json = |directory: &Path, file: &str| -> Value {
+        serde_json::from_slice(&fs::read(directory.join(file)).unwrap()).unwrap()
+    };
+
+    // With attack disabled, contact moves the receiver while diffusion later releases arrest.
+    write_model(&cells, &environment, &experiment);
+    let control = run("control");
+    let initial = json(&control, "results/0.json");
+    let early = json(&control, "results/1.json");
+    assert_ne!(
+        initial["cells"][1]["position_um"],
+        early["cells"][1]["position_um"]
+    );
+    assert_eq!(early["cells"][1]["arrested"], true);
+    assert_eq!(
+        json(&control, "results/3.json")["cells"][1]["arrested"],
+        true
+    );
+    assert_eq!(
+        json(&control, "results/4.json")["cells"][1]["arrested"],
+        false
+    );
+
+    // Make the signal immediately permissive. A guaranteed contact kill must
+    // still prevent uptake and growth. The surviving sender continues secreting.
+    let permissive = experiment.replace("initial_um: 0", "initial_um: 1");
+    write_model(&cells, &environment, &permissive);
+    let permissive_control = run("permissive");
+    assert_eq!(
+        json(&permissive_control, "results/1.json")["cells"][1]["arrested"],
+        false
+    );
+    let lethal = cells.replace("kill_probability: 0", "kill_probability: 1");
+    write_model(&lethal, &environment, &permissive);
+    let killed = run("killed");
+    let killed_frame = json(&killed, "results/1.json");
+    assert_eq!(killed_frame["cells"].as_array().unwrap().len(), 1);
+    assert_eq!(killed_frame["cells"][0]["id"], 1);
+    assert_eq!(killed_frame["field_ranges_um"]["cue"][0], 1.0);
+    assert!(killed_frame["field_ranges_um"]["cue"][1].as_f64().unwrap() > 1.0);
+    assert!(
+        json(&permissive_control, "results/1.json")["field_ranges_um"]["cue"][0]
+            .as_f64()
+            .unwrap()
+            < 1.0
+    );
+
+    // Rename type IDs and population names together to exercise both target
+    // resolution and output labels. Append unrelated declarations to keep RNG
+    // assignment for the original founders fixed.
+    let renamed = |input: &str| {
+        input
+            .replace("sender", "emitter")
+            .replace("receiver", "responder")
+            .replace("cue", "signal")
+    };
+    let renamed_cells = format!(
+        "{}  - {{id: distant, cell_type: bystander, count: 1, center_um: [0, 6, 6], radius_um: 0}}\n",
+        renamed(&cells).replace(
+            "populations:",
+            "  - {id: bystander, diameter_um: 1}\npopulations:"
+        )
+    );
+    let renamed_environment = format!(
+        "{}  - {{name: control_field, resolution: 3, diffusion_um2_per_min: 0, decay_per_min: 0, boundary_policy: zero_flux}}\n",
+        renamed(&environment)
+    );
+    let renamed_experiment = format!(
+        "{}      control_field: {{initial_um: 7}}\n",
+        renamed(&experiment)
+    );
+    write_model(&renamed_cells, &renamed_environment, &renamed_experiment);
+    let reused = run("reused");
+    assert_eq!(
+        json(&reused, "run.json")["populations"],
+        serde_json::json!(["emitters", "responders", "distant"])
+    );
+    for step in 0..=8 {
+        let file = format!("results/{step}.json");
+        let original = json(&control, &file);
+        let renamed = json(&reused, &file);
+        assert_eq!(
+            original["cells"].as_array().unwrap(),
+            &renamed["cells"].as_array().unwrap()[..2]
+        );
+        assert_eq!(
+            original["field_ranges_um"]["cue"],
+            renamed["field_ranges_um"]["signal"]
+        );
+        assert_eq!(
+            renamed["field_ranges_um"]["control_field"],
+            serde_json::json!([7.0, 7.0])
+        );
+    }
+
+    // Exercise the renamed target with an active attack as well.
+    let renamed_lethal = renamed_cells.replace("kill_probability: 0", "kill_probability: 1");
+    let renamed_permissive =
+        renamed_experiment.replace("signal: {initial_um: 0}", "signal: {initial_um: 1}");
+    write_model(&renamed_lethal, &renamed_environment, &renamed_permissive);
+    let renamed_killed = json(&run("renamed-kill"), "results/1.json");
+    assert_eq!(
+        renamed_killed["cells"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|cell| cell["id"].as_u64().unwrap())
+            .collect::<Vec<_>>(),
+        vec![1, 3]
+    );
+    assert_eq!(
+        renamed_killed["field_ranges_um"]["signal"],
+        killed_frame["field_ranges_um"]["cue"]
+    );
+
+    let overridden =
+        renamed_experiment.replace("adherence: 0", "repulsion: 0, attraction: 0, adherence: 0");
+    write_model(&renamed_cells, &renamed_environment, &overridden);
+    let override_run = run("override");
+    let record = json(&override_run, "run.json");
+    assert_eq!(
+        record["spherical_mechanics"]["preset"],
+        "biodynamo-sphere-v1"
+    );
+    assert_eq!(
+        record["spherical_mechanics"]["coefficients"]["repulsion"],
+        0.0
+    );
+    assert_eq!(
+        json(&override_run, "results/1.json")["cells"][1]["position_um"],
+        initial["cells"][1]["position_um"]
+    );
+
+    for (invalid, diagnostic) in [
+        (
+            renamed_cells.replace("target_type: responder", "target_type: absent"),
+            "interaction.target_type",
+        ),
+        (
+            renamed_cells.replace("field: signal", "field: absent"),
+            "unknown field",
+        ),
+        (
+            renamed_cells.replace(", radius_um: 8", ""),
+            "missing field `radius_um`",
+        ),
+    ] {
+        write_model(&invalid, &renamed_environment, &renamed_experiment);
+        let output = Command::new(cli)
+            .arg("validate")
+            .arg(&model)
+            .output()
+            .unwrap();
+        assert!(!output.status.success());
+        assert!(
+            String::from_utf8_lossy(&output.stderr).contains(diagnostic),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
+}

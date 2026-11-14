@@ -13,6 +13,43 @@ python3 tests/engine-sensitivity.py target/release/somasim
 
 The [mechanics tests](../../crates/core/tests/unit/mechanics.rs) check empty, sparse, and dense worlds with mixed diameters, including a 96-cell coincident start. They check stable IDs, full-sphere confinement, and exact replay across six steps. Isolated force tests compare the pinned pair vectors, the analytic interaction cutoff, indexed forces against all pairs, and adherence and displacement limits. The [transport tests](../../crates/core/tests/unit/field.rs) independently check fixed face values, a sealed corner impulse, nonnegative concentrations, and amount conservation. The [CLI replay test](../../crates/cli/tests/rust_run.rs) checks that the receiver starts arrested, responds at step four, and grows, while both cells move under the force law. Its two invocations compare every file in the inputs, results, and VTK directories byte for byte.
 
+## Contact and field signaling
+
+The CLI acceptance test `contact_and_field_signaling_survive_model_reuse` adapts the coupled fixture. Spherical contact moves the arrested receiver on step one. The sender's secretion diffuses before the receiver senses it, and the receiver first resumes growth on step four. With an initially permissive field and a guaranteed contact kill, the receiver is marked from starting-position neighbor observations and skips sensing and uptake. The scheduler removes it during the exchange and fate commit. The sender still secretes. Interaction targets resolve to population IDs and field rules to declaration slots before stepping. This exercises SomaSim's fixed phase order for staged removal and exchange. [BioDynaMo scheduling reference](../research/biodynamo.md#2-scheduling-and-visibility)
+
+Renaming the field, cell types, and populations while adding an unrelated field and population preserves the original trajectories and signal ranges. Append the independent population to keep the original founder draw order. The test also checks the renamed target with killing enabled, rejects broken references and a missing interaction radius, and verifies that an experiment override of the bundled mechanics preset changes the trajectory and appears in the run record. [CLI acceptance test](../../crates/cli/tests/rust_run.rs)
+
+## Biological fixture acceptance and release measurements
+
+Run the suite with Python 3 and GNU time on Linux. It checks endpoint counts or arrest behavior and repeats each case three times by default. It keeps simulated duration and physical snapshot cadence fixed across time steps. Founder scaling multiplies each population count without changing the seed geometry or field grid.
+
+```sh
+cargo build --locked --release -p somasim-cli
+python3 tests/engine-acceptance.py target/release/somasim
+```
+
+| Fixture | Illustrative assumptions |
+| --- | --- |
+| [Founder division](../../models/cell-division) | One 8 µm spherical founder grows at 16 µm³/min and divides at 10 µm. Equal splitting and a uniform unused oxygen field isolate a 120-minute growth trajectory. |
+| [Mixed populations](../../tests/fixtures/engine/mixed-interactions) | Three groups of four 2 µm spherical cells. The attacker has a 5 µm encounter radius and unit kill probability for its target type. The near group is within reach at step one and the far group is 20 µm from the attackers' seed center. |
+| [Lung tumor](../../tests/fixtures/engine/lung-tumor) | An 80 µm wide box seeds 24 spherical tumor cells. The named tissue box supplies oxygen at 12 µM/min per mutable node in the supplied condition. Cells take up oxygen and arrest below 15 µM. The box and source approximate a supplied tissue region. |
+| [Kidney bacteria](../../tests/fixtures/engine/kidney-bacteria) | A 20 µm wide box seeds 24 spherical bacterial agents. The supplied condition adds a generic nutrient at 3 µM/min per mutable node inside the box. Cells take up nutrient and arrest below 1 µM. The geometry and rates provide a controlled colony-growth example. |
+
+All four use the existing positional contact solver and seed 42. The tissue cases run for 12 minutes with 17 nodes per axis and sealed outer faces. Tissue boxes constrain initial placement and regional supply. World walls govern subsequent motion. These are illustrative agent models with no organ anatomy, flow, vascular transport, or calibrated proliferation rates.
+
+Measured on Linux with an Intel Core i3-1115G4, 7.3 GiB RAM, Rust 1.99.0, and one simulation thread. Each timing is the median runtime reported by the engine over three release runs, including setup and output. Peak RSS is the largest GNU time measurement across the three CLI processes.
+
+| Fixture | Founders at 1× / 4× / 16× | Final cells at 1× / 4× / 16× | Runtime (ms) at 1× / 4× / 16× | Peak RSS (KiB) at 1× / 4× / 16× |
+| --- | --- | --- | --- | --- |
+| Founder division | 1 / 4 / 16 | 128 / 512 / 2,048 | 29.32 / 122.28 / 512.89 | 4,664 / 4,936 / 5,980 |
+| Mixed populations | 12 / 48 / 192 | 8 / 32 / 128 | 0.66 / 1.27 / 4.48 | 4,336 / 4,408 / 4,424 |
+| Lung tumor, supplied | 24 / 96 / 384 | 48 / 192 / 768 | 5.07 / 20.55 / 76.19 | 4,600 / 4,728 / 5,104 |
+| Kidney bacteria, supplied | 24 / 96 / 384 | 192 / 768 / 3,072 | 9.01 / 41.73 / 163.41 | 4,736 / 5,000 / 6,780 |
+
+At the original founder counts, the final cell totals for Δt = 1, 0.5, and 0.25 min were respectively 128 / 128 / 128 for founder division, 8 / 8 / 8 for mixed populations, 48 / 96 / 96 for the supplied lung model, and 192 / 192 / 192 for the supplied kidney model. The unsupplied tissue controls each retained all 24 founders in arrest at 1 min per step. Both finer lung runs permit a second division by minute 12. Growth is capped at division and a daughter first grows on the next step. Threshold timing and the number of contact sweeps per simulated minute both depend on Δt. One matching count at two resolutions in time gives limited evidence about convergence. At 16× founders, two lung cells were arrested at the endpoint.
+
+Increasing founders inside the same seed region changes crowding and contact work. These timings describe that workload and do not establish an asymptotic scaling law. Short runs are sensitive to process and I/O variability. The time-step sweep holds the spatial grid fixed and describes endpoint sensitivity under these settings. The separate coupled fixture below probes spatial resolution and amount conservation. [Numerical transition contract](world-transition.md#mathematical-specification)
+
 ## Measured sensitivity
 
 These release CLI results use Rust 1.99.0, seed 42, one thread, and four simulated minutes in a 16 µm cube. The first four rows vary the timestep on one grid. The last three rows share the same timestep across grid resolutions. First active time is the first completed step at which the receiver is no longer arrested. Step zero precedes fate evaluation.

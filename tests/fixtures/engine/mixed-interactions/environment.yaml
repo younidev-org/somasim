@@ -1,0 +1,5 @@
+# Uniform background with no cellular exchange.
+schema_version: 1
+bounds_um: [-40, 40]
+fields:
+  - {name: cue, resolution: 5, diffusion_um2_per_min: 0, decay_per_min: 0, boundary_policy: zero_flux}

@@ -1,0 +1,11 @@
+# A coincident target within strict attack reach and an out-of-range control.
+schema_version: 1
+types:
+  - id: attacker
+    diameter_um: 2
+    interaction: {target_type: target, radius_um: 5, kill_probability: 1}
+  - {id: target, diameter_um: 2}
+populations:
+  - {id: attackers, cell_type: attacker, count: 4, center_um: [0, 0, 0], radius_um: 1}
+  - {id: near, cell_type: target, count: 4, center_um: [0, 0, 0], radius_um: 1}
+  - {id: far, cell_type: target, count: 4, center_um: [20, 0, 0], radius_um: 1}
