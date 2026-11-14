@@ -9,3 +9,7 @@ Format each Rustdoc parameter entry as ``/// - `name`: Description.``
 ## BioDynaMo reference
 
 Use the pinned BioDynaMo CPU implementation as the reference for SomaSim engine design and changes, including cell definitions, behavior composition, and inheritance. Consult the relevant upstream subsystem through the [BioDynaMo porting guide](docs/research/biodynamo.md). Document which upstream semantics SomaSim adopts, where it differs and why, and how the implementation is verified. For mechanisms without an upstream equivalent, document the scientific model and how it fits the engine's observation, effect, and commit phases.
+
+## Diagnostics
+
+For checked engine failures, use `ensure!(condition, DiagnosticCode::Variant.error(format_args!(...)))`. Keep stable identifiers in `crates/core/src/diagnostic.rs`, and put the failing value, units, and declaration path or slot in the message at the check site. Render failures as `[ERROR] [CODE] message`. Reserve `[WARN] [CODE] message` for recoverable diagnostics when a caller can continue. Return errors through the caller so each failure is rendered once.

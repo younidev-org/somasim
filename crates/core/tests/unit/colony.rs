@@ -1,4 +1,13 @@
-//! Isolated colony, scheduler, and spatial-index contracts.
+//! Verify seeded colony initialization, lifecycle effects, and interaction order.
+//!
+//! Use controlled cell counts, positions, and rules to make expected births, removals, and
+//! motion observable. Compare indexed candidate coverage against brute-force cases and check
+//! that capacity rejection preserves cells, IDs, fields, and tentative RNG draws across
+//! retry.
+//!
+//! Access private storage and random state where needed because equal endpoint counts alone
+//! would miss changes to draw assignment or ID lookup. Public world tests independently
+//! cover completed-state visibility.
 
 use super::*;
 use crate::{

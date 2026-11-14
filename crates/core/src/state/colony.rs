@@ -1,5 +1,13 @@
-//! Holds the inputs shared by all steps. The scheduler borrows the rules so
-//! individual cells need only carry a population index.
+//! Own a seeded colony's agents, shared rules, bounds, and random stream.
+//!
+//! Seed founders in population declaration order and retain the resolved rules for later
+//! steps. Each cell stores its population slot so the configuration can be reused by
+//! founders and descendants without copying rates or lookup tables into live state.
+//!
+//! The colony delegates transitions to the common scheduler. A caller can supply field slots
+//! directly, while [World](crate::World) owns those slots and the completed time index for
+//! full simulations. Both entry points use the same mutation and draw order.
+use crate::diagnostic::DiagnosticCode;
 
 // Bring together the types and operations needed to initialize and advance a colony.
 use crate::{
@@ -18,10 +26,11 @@ use crate::{
     behavior::Rules,
     // Apply the same wall constraint to founders as to later cells.
     environment::mechanics::confine,
+    // Seed positions and volumes using the same geometry as lifecycle rules.
+    math::{sample_ball, sphere_volume},
     // Delegate phase ordering to the common transition.
     scheduler,
-    // Seed positions and volumes using the same geometry as lifecycle rules.
-    state::agent::{Agents, sample_ball, sphere_volume},
+    state::agent::Agents,
 };
 // Return a capacity error before publishing a partially seeded colony.
 use anyhow::{Result, ensure};
@@ -79,7 +88,9 @@ impl Colony {
                 // Count the existing founders and the proposed batch together.
                 colony.agents.cells.len() + population.count as usize <= MAX_CELLS,
                 // Expose the same capacity limit used for later division.
-                "Rust backend supports at most {MAX_CELLS} live cells"
+                DiagnosticCode::CellCapacity.error(format_args!(
+                    "Rust backend supports at most {MAX_CELLS} live cells"
+                ))
             );
             // Resolve settings once so daughters can inherit rules by population ID.
             colony.rules.push(Rules::from_population(population));

@@ -1,13 +1,16 @@
-//! Ordered simulation phases for the deterministic world transition.
+//! Order observations, biological commits, mechanics, and transport for one transition.
 //!
-//! Local interactions and field responses observe the start of the step.
-//! Lifecycle changes and contact then update the colony, and the field advance
-//! prepares concentrations for the next step. The runtime samples the completed state.
+//! Plan attacks, field fates, and active effects from the starting snapshot. Check field
+//! dependencies and projected capacity before committing state or the random stream. Apply
+//! exchange and removals before movement, growth, and births. Mechanics sees the resulting
+//! generation, and transport prepares the field concentrations for the following step.
+//!
+//! One schedule gives shared-node exchange, newborn visibility, and seeded draw order a
+//! single definition. The scheduler reports phase timings as work completes. The world owner
+//! publishes the new index only after the transition succeeds.
 
 // Bring the state, rules, and physical operations together at the phase boundary.
 use super::{
-    // Commit fates against the original cell slots.
-    Cell,
     // Enforce the same live-cell ceiling as seeding.
     MAX_CELLS,
     // Advance only the grids that occupy active field slots.
@@ -19,16 +22,19 @@ use super::{
     // Constrain full spheres and resolve overlap after lifecycle commits.
     environment::mechanics::{confine, integrate_forces, relax_contacts},
     // Reuse ordered agent storage and shared geometry for motion and birth.
-    state::agent::{Agents, sample_ball, sample_direction, sphere_volume},
+    math::sphere_volume,
+    state::agent::Agents,
 };
+use crate::diagnostic::DiagnosticCode;
 // Report invalid field references or capacity before publishing a new state.
 use anyhow::{Result, ensure};
-// Apply movement and division offsets in physical coordinates.
-use nalgebra::Vector3;
 // Stage and commit draws through the same run-local random stream.
 use rand::rngs::SmallRng;
 // Measure elapsed phase time independently of simulated time.
 use std::time::{Duration, Instant};
+
+// Keep lifecycle writes separate from phase ordering.
+mod lifecycle;
 
 /// Identifies completed work reported by the scheduler in execution order.
 #[derive(Clone, Copy, Debug)]
@@ -79,25 +85,57 @@ pub(super) fn step(
     rng: &mut SmallRng,
     observe: &mut dyn FnMut(StepPhase, Duration),
 ) -> Result<()> {
+    // Stage all fallible biological work before mutation.
+    let plan = plan_step(agents, rules, fields, bounds_um, rng, observe)?;
+    // Publish the RNG and biological changes only after capacity validation.
+    commit_biology(agents, rules, fields, bounds_um, rng, plan, observe);
+    // Resolve walls and contacts on the post-division generation.
+    let started = Instant::now();
+    apply_mechanics(&mut agents.cells, bounds_um, mechanics, rng);
+    observe(StepPhase::Mechanics, started.elapsed());
+    // Supply and transport prepare concentrations for the next step.
+    advance_fields(fields, observe);
+    // Let the world publish only after all phases succeed.
+    Ok(())
+}
+
+/// Staged biological decisions aligned with the starting storage slots.
+struct StepPlan {
+    /// Staged fates, or an empty vector if sensing was skipped.
+    states: Vec<CellState>,
+    /// Active effects in starting-slot order.
+    effects: Vec<Option<ActiveEffects>>,
+    /// Random stream after staged interaction draws.
+    trial_rng: SmallRng,
+}
+
+/// Evaluate biological decisions and capacity against the starting snapshot.
+///
+/// # Parameters
+/// - `agents`: Starting live cells and identity allocator.
+/// - `rules`: Resolved population rules.
+/// - `fields`: Starting scalar grids in declaration order.
+/// - `bounds_um`: Cubic bounds in µm.
+/// - `rng`: Committed RNG to clone for tentative attack draws.
+/// - `observe`: Reports completed phase timings.
+///
+/// # Returns
+/// A plan for the commit phases.
+///
+/// # Errors
+/// Returns an error on unavailable field dependencies or oversized generation.
+fn plan_step(
+    agents: &Agents,
+    rules: &[Rules],
+    fields: &[Option<ScalarField>],
+    bounds_um: [f64; 2],
+    rng: &SmallRng,
+    observe: &mut dyn FnMut(StepPhase, Duration),
+) -> Result<StepPlan> {
     // Start with validation so rejected steps cannot publish successful mutation timings.
     let mut started = Instant::now();
-    // Validate all rule references before any stochastic or mutable phase starts.
-    ensure!(
-        // Read the configured population rules, including those without live cells.
-        rules
-            // Walk rule sets in their resolved declaration order.
-            .iter()
-            // Include both exchange and gradient observations in field dependency checks.
-            .all(|rule| rule
-                .field_rules
-                .iter()
-                .map(|rule| rule.exchange.field.0)
-                .chain(rule.chemotaxis.map(|rule| rule.field_index))
-                // Require each slot to exist and contain an active grid.
-                .all(|slot| fields.get(slot).is_some_and(Option::is_some))),
-        // Report the unresolved dependency before any state changes.
-        "cell rule references an unavailable scalar field"
-    );
+    // Check all field dependencies before advancing the tentative RNG.
+    validate_dependencies(rules, fields)?;
     // Report completed validation before starting interaction timing.
     observe(StepPhase::Validation, started.elapsed());
     // Exclude observer overhead from the next phase.
@@ -116,57 +154,179 @@ pub(super) fn step(
     observe(StepPhase::FieldSensing, started.elapsed());
     // Measure effect staging together with capacity projection.
     started = Instant::now();
-    // Stage active effects by original slot so deaths and arrest suppress division.
-    let max_volume = sphere_volume(bounds_um[1] - bounds_um[0]);
-    // Keep the starting slots until exchange and removal have committed.
-    let effects: Vec<_> = agents
-        .cells
-        .iter()
-        .enumerate()
-        .map(|(index, cell)| {
-            // A skipped fate pass preserves any existing arrest flag.
-            let active = states
-                .get(index)
-                .map_or(!cell.arrested, |state| *state == CellState::Growing);
-            // Dead and arrested cells emit no active effects and consume no draws.
-            active.then(|| rules[cell.population.index()].active_effects(cell, fields, max_volume))
-        })
-        .collect();
+    // Evaluate active behavior using the same starting snapshot as the fates.
+    let effects = stage_active_effects(agents, rules, fields, bounds_um, &states);
     // Count the same staged divisions that will be committed.
     check_capacity(agents.cells.len(), &states, &effects)?;
     // Report capacity only when it passes.
     observe(StepPhase::CapacityCheck, started.elapsed());
+    // Retain the slot alignment and tentative draws together.
+    Ok(StepPlan {
+        states,
+        effects,
+        trial_rng,
+    })
+}
+
+/// Check the resolved dependencies of all populations before observation.
+///
+/// # Parameters
+/// - `rules`: Resolved population rules.
+/// - `fields`: Grid slots supplied for this step.
+///
+/// # Returns
+/// Success if every required grid is present and active.
+///
+/// # Errors
+/// Returns an error for a missing or inactive required slot.
+fn validate_dependencies(rules: &[Rules], fields: &[Option<ScalarField>]) -> Result<()> {
+    // Validate all rule references before any stochastic or mutable phase starts.
+    ensure!(
+        // Read the configured population rules, including those without live cells.
+        rules
+            // Walk rule sets in their resolved declaration order.
+            .iter()
+            // Include both exchange and gradient observations in field dependency checks.
+            .all(|rule| rule
+                .field_rules
+                // Check exchange targets before the optional gradient dependency.
+                .iter()
+                // Read the resolved slot carried by each exchange effect.
+                .map(|rule| rule.exchange.field.0)
+                // Include gradient-only fields even when they have no exchanges.
+                .chain(rule.chemotaxis.map(|rule| rule.field_index))
+                // Require each slot to exist and contain an active grid.
+                .all(|slot| fields.get(slot).is_some_and(Option::is_some))),
+        // Report the unresolved dependency before any state changes.
+        DiagnosticCode::UnavailableField.error("cell rule references an unavailable scalar field")
+    );
+    // The observation and commit phases can now index required fields.
+    Ok(())
+}
+
+/// Stage the motion, volume, and birth decision for each active survivor.
+///
+/// # Parameters
+/// - `agents`: Starting cells in traversal order.
+/// - `rules`: Resolved population rules.
+/// - `fields`: Pre-exchange grid snapshot.
+/// - `bounds_um`: Cubic domain bounds in µm.
+/// - `states`: Staged fates, or an empty slice if sensing was skipped.
+///
+/// # Returns
+/// Optional effects by starting slot for capacity and commit.
+fn stage_active_effects(
+    agents: &Agents,
+    rules: &[Rules],
+    fields: &[Option<ScalarField>],
+    bounds_um: [f64; 2],
+    states: &[CellState],
+) -> Vec<Option<ActiveEffects>> {
+    // Stage active effects by original slot so deaths and arrest suppress division.
+    let max_volume = sphere_volume(bounds_um[1] - bounds_um[0]);
+    // Keep the starting slots until exchange and removal have committed.
+    agents
+        .cells
+        // Read each starting agent before removals shift storage.
+        .iter()
+        // Use the original slot to retrieve its staged fate.
+        .enumerate()
+        // Emit one optional proposal per original cell.
+        .map(|(index, cell)| {
+            // A skipped fate pass preserves any existing arrest flag.
+            let active = states
+                .get(index)
+                // Fall back to the existing arrest flag when no fate pass ran.
+                .map_or(!cell.arrested, |state| *state == CellState::Growing);
+            // Dead and arrested cells emit no active effects and consume no draws.
+            active.then(|| rules[cell.population.index()].active_effects(cell, fields, max_volume))
+        })
+        // Preserve slot alignment until the scheduler projects capacity.
+        .collect()
+}
+
+/// Commit the validated biological plan before mechanical work.
+///
+/// # Parameters
+/// - `agents`: Live storage and next stable ID.
+/// - `rules`: Resolved rules supplying exchanges.
+/// - `fields`: Grids receiving ordered exchanges.
+/// - `bounds_um`: Cubic limits in µm.
+/// - `rng`: Committed stream updated by the successful plan.
+/// - `plan`: Validated biological proposals and trial RNG.
+/// - `observe`: Reports completed phase timings.
+///
+/// # Returns
+/// Applies exchange, fates, motion, and births in place.
+fn commit_biology(
+    agents: &mut Agents,
+    rules: &[Rules],
+    fields: &mut [Option<ScalarField>],
+    bounds_um: [f64; 2],
+    rng: &mut SmallRng,
+    plan: StepPlan,
+    observe: &mut dyn FnMut(StepPhase, Duration),
+) {
     // Begin timing the lifecycle commit.
-    started = Instant::now();
+    let started = Instant::now();
     // Both fallible checks precede this commit. A rejected step needs no state rollback.
-    *rng = trial_rng;
+    *rng = plan.trial_rng;
     // Commit exchange and deaths while positions still match the observation phase.
-    apply_cell_states(agents, rules, states, fields);
+    apply_cell_states(agents, rules, plan.states, fields);
     // Attribute exchange and deaths to the same commit.
     observe(StepPhase::ExchangeAndRemoval, started.elapsed());
     // Time the active behaviors before mechanics.
-    started = Instant::now();
+    let started = Instant::now();
     // Update active survivors and append staged daughters before resolving geometry.
-    move_grow_and_divide(agents, effects.into_iter().flatten(), bounds_um, rng);
+    lifecycle::move_grow_and_divide(agents, plan.effects.into_iter().flatten(), bounds_um, rng);
     // Close the growth phase after all births are visible.
     observe(StepPhase::MovementGrowthDivision, started.elapsed());
+}
+
+/// Resolve walls and contact from the geometry after biological commits.
+///
+/// # Parameters
+/// - `cells`: Survivors and daughters in traversal order.
+/// - `bounds_um`: Cubic bounds in µm.
+/// - `mechanics`: Optional spherical force settings.
+/// - `rng`: Run stream for degenerate pairs.
+///
+/// # Returns
+/// Updates centers using the selected solver.
+fn apply_mechanics(
+    cells: &mut [crate::Cell],
+    bounds_um: [f64; 2],
+    mechanics: Option<SphericalMechanics>,
+    rng: &mut SmallRng,
+) {
     // Include wall handling in the mechanics measurement.
-    started = Instant::now();
     // Include arrested cells and newborns in the wall pass.
-    for cell in &mut agents.cells {
+    for cell in cells.iter_mut() {
         // Account for the latest radius, which growth or division can change.
         confine(cell, bounds_um);
     }
     // Use the confined, post-division geometry for contact.
     if let Some(settings) = mechanics {
         // Evaluate forces on one snapshot and apply the bounded displacement separately.
-        integrate_forces(&mut agents.cells, bounds_um, settings, rng);
+        integrate_forces(cells, bounds_um, settings, rng);
     } else {
         // Preserve the legacy positional trajectory for existing models.
-        relax_contacts(&mut agents.cells, bounds_um, rng);
+        relax_contacts(cells, bounds_um, rng);
     }
-    // Close mechanics before measuring the individual grids.
-    observe(StepPhase::Mechanics, started.elapsed());
+}
+
+/// Advance field supplies and transport after cell and mechanics commits.
+///
+/// # Parameters
+/// - `fields`: Mutable grids in declaration order.
+/// - `observe`: Reports wall time per active field.
+///
+/// # Returns
+/// Publishes concentrations visible on the next step.
+fn advance_fields(
+    fields: &mut [Option<ScalarField>],
+    observe: &mut dyn FnMut(StepPhase, Duration),
+) {
     // Preserve declaration indices when skipping inactive slots.
     for (slot, field) in fields.iter_mut().enumerate() {
         // Inactive fields perform no transport work.
@@ -179,8 +339,6 @@ pub(super) fn step(
             observe(StepPhase::FieldAdvance(slot), started.elapsed());
         }
     }
-    // Let the world publish a new step index only after every phase completes.
-    Ok(())
 }
 
 /// Check that the committed generation will fit before applying any staged effects.
@@ -205,18 +363,23 @@ fn check_capacity(
         // Both kinds of death free space before births.
         let deaths = states
             .iter()
+            // Both field and interaction deaths free their original slots.
             .filter(|state| matches!(state, CellState::Dead | CellState::Killed))
             .count();
         // Count the same proposals that will reserve IDs during commit.
         let births = effects
             .iter()
+            // Skip proposals suppressed by arrest or death.
             .flatten()
+            // Only a staged division adds a new slot.
             .filter(|effect| effect.divide)
             .count();
         // Reject before writing cells, fields, or the random stream.
         ensure!(
             existing - deaths + births <= MAX_CELLS,
-            "division would exceed the Rust backend limit of {MAX_CELLS} live cells"
+            DiagnosticCode::CellCapacity.error(format_args!(
+                "division would exceed the Rust backend limit of {MAX_CELLS} live cells"
+            ))
         );
     }
     // Permit the commit once the upper bound or exact count passes.
@@ -280,126 +443,4 @@ fn apply_cell_states(
             state != CellState::Dead
         });
     }
-}
-
-/// Advance active survivors using their resolved rules and allocate daughter IDs when growth
-/// reaches the configured threshold. Append daughters after traversing the parents so they can
-/// participate in contact this step and begin biological actions on the next one.
-///
-/// # Parameters
-/// - `agents`: Mutable survivor storage and next available agent ID.
-/// - `effects`: Staged proposals in the same order as active survivors.
-/// - `bounds_um`: Lower and upper cubic bounds in µm.
-/// - `rng`: Committed stream used for enabled movement and actual divisions.
-///
-/// # Returns
-/// Mutates active survivors and appends and indexes newborns after parent traversal.
-fn move_grow_and_divide(
-    agents: &mut Agents,
-    mut effects: impl Iterator<Item = ActiveEffects>,
-    bounds_um: [f64; 2],
-    rng: &mut SmallRng,
-) {
-    // Daughters enter contact this step and run their first biological actions next step.
-    let mut daughters = Vec::new();
-    // Visit survivors in stable order to preserve random draw assignment.
-    for cell in &mut agents.cells {
-        // Arrest blocks active movement, growth, and division.
-        if cell.arrested {
-            // Leave the cell available for confinement and contact.
-            continue;
-        }
-        // Stable compaction preserves the order of the corresponding proposals.
-        let effect = effects.next().expect("one proposal per active survivor");
-        // Consume a random movement sample only for enabled motion.
-        if effect.movement_um > 0.0 || effect.directed_um != [0.0; 3] {
-            // Use the same center bounds along all three axes.
-            let [min, max] = bounds_um;
-            // Scale the isotropic offset by the configured maximum distance.
-            let mut position = Vector3::from(cell.position_um);
-            // Preserve the random draw assignment and arithmetic of random-only motion.
-            if effect.movement_um > 0.0 {
-                // Random motion contributes at most its configured distance.
-                position += sample_ball(rng) * effect.movement_um;
-            }
-            // Add directed motion to the same displacement before clamping to the domain.
-            if effect.directed_um != [0.0; 3] {
-                // The sum is bounded by the sum of the configured distances.
-                position += Vector3::from(effect.directed_um);
-            }
-            // Clamp the center now and leave radius-aware confinement until size changes finish.
-            cell.position_um = position.map(|coordinate| coordinate.clamp(min, max)).into();
-        }
-        // Commit the volume that capacity projection used.
-        cell.volume_um3 = effect.volume_um3;
-        // Allocate a daughter only when the staged threshold decision requests it.
-        if effect.divide {
-            // Preserve the post-movement center as the reference point for both offsets.
-            let center = Vector3::from(cell.position_um);
-            // Explicit events use BioDynaMo's ratio-weighted placement.
-            let (position_um, daughter_volume) = if let Some(rule) = effect.division {
-                // Use the fixed axis when supplied, otherwise draw a seeded unit vector.
-                let direction = rule
-                    .axis
-                    .map_or_else(|| sample_direction(rng), Vector3::from);
-                // BioDynaMo uses the pre-division radius to scale the separation.
-                let separation = cell.diameter_um() / 8.0;
-                // Convert the ratio to separate volume shares without subtracting nearly equal values.
-                let parent_fraction = 1.0 / (1.0 + rule.daughter_to_parent_ratio);
-                // Use the product to preserve the smaller share for very small ratios.
-                let daughter_fraction = parent_fraction * rule.daughter_to_parent_ratio;
-                // Shift the retained parent by the daughter's share of the separation.
-                cell.position_um = (center - direction * (separation * daughter_fraction)).into();
-                // Preserve total volume by giving the larger share the residual.
-                let total = cell.volume_um3;
-                // Use the smaller share directly to avoid cancellation.
-                let daughter_volume = if parent_fraction < daughter_fraction {
-                    // Retain the smaller parent share before taking the residual.
-                    cell.volume_um3 = total * parent_fraction;
-                    // Give the daughter the remaining volume.
-                    total - cell.volume_um3
-                } else {
-                    // Compute the smaller daughter share directly.
-                    let daughter = total * daughter_fraction;
-                    // Give the parent the remaining volume.
-                    cell.volume_um3 = total - daughter;
-                    // Carry the daughter share to the birth commit.
-                    daughter
-                };
-                // Shift the daughter by the parent's share of the separation.
-                (
-                    (center + direction * (separation * parent_fraction)).into(),
-                    daughter_volume,
-                )
-            } else {
-                // Keep the existing seeded equal split and tangent placement for old models.
-                let direction = sample_direction(rng);
-                // Allocate equal volumes with the original arithmetic.
-                cell.volume_um3 *= 0.5;
-                // Preserve the original offset computation and roundoff.
-                let offset = (direction * cell.diameter_um()) / 2.0;
-                // Shift the parent opposite the sampled direction.
-                cell.position_um = (center - offset).into();
-                // Give the daughter the same volume at the opposite offset.
-                ((center + offset).into(), cell.volume_um3)
-            };
-            // Stage the newborn outside the current traversal.
-            daughters.push(Cell {
-                // Assign a fresh identity even if an earlier death freed a slot.
-                id: agents.next_id,
-                // Carry the proposed center into the wall and contact phases.
-                position_um,
-                // Inherit the same population and therefore its rules.
-                population: cell.population,
-                // Defer the daughter’s first fate observation until the following step.
-                arrested: false,
-                // Commit the volume assigned by the selected division policy.
-                volume_um3: daughter_volume,
-            });
-            // Reserve the next unique ID for any later birth.
-            agents.next_id += 1;
-        }
-    }
-    // Append and index births in parent order before the contact phase begins.
-    agents.append(daughters);
 }

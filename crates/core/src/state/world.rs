@@ -1,9 +1,19 @@
-//! Owns the colony, scalar fields, and the index of their last completed transition.
+//! Own the colony, field slots, and index of the last completed transition.
+//!
+//! The checked constructor validates resolved inputs before seeding and records the selected
+//! mechanics settings. During execution, the world delegates to the same scheduler as the
+//! colony and publishes the next index only after it succeeds.
+//!
+//! Keeping the time index with both sides of the cell-field coupling lets observers read
+//! positions, identities, and concentrations from one completed state. Validation and
+//! capacity errors preserve that boundary, so a caller can inspect the prior state and a
+//! retry begins with the same committed RNG.
 
 // Compose the same colony and fields used by the shared scheduler.
+use crate::diagnostic::DiagnosticCode;
 use crate::{Cell, Colony, Population, ScalarField, SphericalMechanics};
 // Report step-index overflow before advancing the state.
-use anyhow::{Context, Result, ensure};
+use anyhow::{Context, Result};
 
 /// Owns both sides of the cell–field exchange so the runtime reads matching
 /// cells, concentrations, and time from a single completed transition.
@@ -45,117 +55,12 @@ impl World {
         fields: Vec<Option<ScalarField>>,
         mechanics: Option<SphericalMechanics>,
     ) -> Result<Self> {
-        // Bound geometry before evaluating sphere volumes or seeding positions.
-        let [min, max] = bounds_um;
-        // Use the same coordinate envelope as the source validator.
-        ensure!(
-            min >= -1e6 && max <= 1e6 && min < max,
-            "invalid world bounds"
-        );
-        // All scaled rates and mechanics share the caller's positive physical interval.
-        ensure!(
-            time_step_min.is_finite() && time_step_min >= f64::MIN_POSITIVE,
-            "invalid world time step"
-        );
-        // Compare each grid against the same geometry used by cell positions.
-        for field in fields.iter().flatten() {
-            // Read exported spacing directly to avoid reconstructing bounds through rounding.
-            let (origin, spacing, resolution) = field.geometry();
-            // Use the same spacing expression as field initialization.
-            ensure!(
-                origin == min && spacing == (max - min) / (resolution - 1) as f64,
-                "field geometry differs from world bounds"
-            );
-        }
-        // Check the optional solver before any agent draws or allocation.
-        if let Some(settings) = mechanics {
-            // Match the source validator's limits on the force and integration terms.
-            ensure!(
-                settings.time_step_min == time_step_min
-                    && (0.0..=f64::MAX).contains(&settings.adherence)
-                    && (f64::MIN_POSITIVE..=f64::MAX).contains(&settings.max_displacement_um)
-                    && (0.0..=1e6).contains(&settings.interaction_margin_um)
-                    && (0.0..=1e12).contains(&settings.repulsion)
-                    && (0.0..=1e12).contains(&settings.attraction),
-                "invalid spherical mechanics settings"
-            );
-        }
-        // Check every declaration, including populations with no founders.
-        for (index, population) in populations.iter().enumerate() {
-            // Lengths must fit the cube and growth must be representable per step.
-            let width = max - min;
-            // Inclusive ranges reject nonfinite inputs as well as bad magnitudes.
-            ensure!(
-                (0.01..=width).contains(&population.diameter_um)
-                    && (0.0..=width).contains(&population.radius_um)
-                    && (0.0..=width).contains(&population.movement_um)
-                    && (0.0..=f64::MAX).contains(&population.growth_um3_per_step)
-                    && population
-                        .divide_at_um
-                        .is_none_or(|v| (population.diameter_um..=width).contains(&v))
-                    && population.center_um.iter().all(
-                        |&x| x - population.radius_um >= min && x + population.radius_um <= max
-                    ),
-                "invalid geometry or lifecycle settings for population {index}"
-            );
-            // Verify explicit division settings before any cell can stage a birth.
-            if let Some(rule) = population.division {
-                // The resolved axis is unit length and the ratio preserves positive volumes.
-                ensure!(
-                    population.divide_at_um.is_some()
-                        && (1e-6..=1e6).contains(&rule.daughter_to_parent_ratio)
-                        && rule.axis.is_none_or(|axis| {
-                            // Check normalization within floating-point rounding error.
-                            (axis.iter().map(|v| v * v).sum::<f64>() - 1.0).abs() <= 1e-12
-                        }),
-                    "invalid division settings for population {index}"
-                );
-            }
-            // Check the directed speed and the grid it will observe before exchange.
-            if let Some(rule) = population.chemotaxis {
-                // Inactive slots cannot satisfy a gradient dependency.
-                ensure!(
-                    (0.0..=width).contains(&rule.movement_um)
-                        && fields.get(rule.field_index).is_some_and(Option::is_some),
-                    "invalid chemotaxis settings for population {index}"
-                );
-            }
-            // Validate attack settings before the scheduler can query neighbors.
-            if let Some(rule) = &population.interaction {
-                // Target slots refer to this same declaration list.
-                ensure!(
-                    (0.01..=width).contains(&rule.radius_um)
-                        && (0.0..=1.0).contains(&rule.kill_probability)
-                        && rule
-                            .target_populations
-                            .iter()
-                            .all(|id| id.index() < populations.len()),
-                    "invalid interaction for population {index}"
-                );
-            }
-            // Validate dependencies and per-step scalar values before any state is seeded.
-            for rule in &population.field_rules {
-                // Inactive slots retain their ID but cannot fulfill a field dependency.
-                ensure!(
-                    fields.get(rule.field_index).is_some_and(Option::is_some),
-                    "population {index} references unavailable scalar field {}",
-                    rule.field_index
-                );
-                // Preserve optional thresholds and enforce nonnegative physical concentrations.
-                ensure!(
-                    [
-                        Some(rule.consume_um_per_step),
-                        Some(rule.secrete_um_per_step),
-                        rule.arrest_below_um,
-                        rule.die_below_um
-                    ]
-                    .into_iter()
-                    .flatten()
-                    .all(|value| (0.0..=f64::MAX).contains(&value)),
-                    "invalid scalar field rule for population {index}"
-                );
-            }
-        }
+        // Reject invalid domain and time settings before allocating founders.
+        super::world_validation::validate_geometry(bounds_um, time_step_min)?;
+        // Validate cross-references in the order they were authored.
+        super::world_validation::validate_fields(&fields, bounds_um)?;
+        super::world_validation::validate_mechanics(mechanics, time_step_min)?;
+        super::world_validation::validate_populations(populations, &fields, bounds_um)?;
         // Construct the world only after cross-input validation succeeds.
         let mut world = Self::new(bounds_um, seed, populations, fields)?;
         // The validated policy is fixed for this run.
@@ -164,7 +69,9 @@ impl World {
         Ok(world)
     }
 
-    /// Initialize step zero from validated populations and field grids. Supply field slots in
+    /// Initialize step zero from caller-validated populations and field grids.
+    /// Use [Self::from_resolved] for inputs from an external loader. This constructor
+    /// assumes valid bounds, population parameters, and compatible field geometry. Supply field slots in
     /// declaration order so cell rules and the runtime resolve the same grid indices.
     ///
     /// # Parameters
@@ -198,7 +105,8 @@ impl World {
         })
     }
 
-    /// Select the spherical force solver when building a world for a run.
+    /// Select the spherical force solver using caller-validated settings.
+    /// Use [Self::from_resolved] to validate external settings against the world time step.
     ///
     /// # Parameters
     /// - `self`: Initialized world.
@@ -309,7 +217,7 @@ impl World {
             // Detect overflow instead of wrapping the timeline to step zero.
             .checked_add(1)
             // Return a specific error while the world still holds the preceding state.
-            .context("step index overflow")?;
+            .context(DiagnosticCode::StepIndexOverflow.error("step index overflow"))?;
         // Publish neither a new index nor a snapshot if the transition is rejected.
         self.colony.step_with_mechanics(
             &mut self.fields,

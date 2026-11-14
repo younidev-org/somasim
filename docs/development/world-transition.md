@@ -96,7 +96,15 @@ The [isolated mechanics tests](../../crates/core/tests/unit/mechanics.rs) cover 
 
 Use `World::cell(id)` or `Colony::cell(id)` to read a live agent by its run-local ID. The lookup follows stable compaction at the removal commit and includes newborns after the birth commit. The public world exposes these changes after the step succeeds. Removed and unknown IDs return `None`. Observation and mechanics still traverse the ordered live slice, which preserves draw assignment. The [world transition tests](../../crates/core/tests/world_transition.rs) cover compaction, newborn visibility, and lookup after rejection.
 
+## Validation and diagnostics
+
+External loaders should construct worlds through `World::from_resolved`. Lower-level constructors and regional setup methods require callers to supply validated inputs. The source validator and checked engine construction use the same numerical limits and transport stability predicate. The validator adds authored field paths and the engine identifies resolved slots. [Shared limits](../../crates/core/src/limits.rs)
+
+Checked engine failures carry a typed code and render as `[ERROR] [CODE] message`. For example, invalid initial and fixed-face concentrations have separate identifiers. Recoverable diagnostics use the `[WARN] [CODE] message` convention when a caller can continue. Keep runtime context with the failure and let the caller render it. [Diagnostic codes](../../crates/core/src/diagnostic.rs)
+
 ## Source and test layout
+
+Use the [core directory guides](../../crates/core/README.md) to trace a change across neighboring files and find the relevant tests.
 
 `state/` owns data that persists across steps. `environment/` contains the spatial index and numerical operations on the shared domain. `behavior.rs` and `scheduler.rs` stay at the crate root because rules read both groups and the scheduler coordinates their updates. `lib.rs` re-exports the public types, so callers can keep using the same imports.
 
@@ -105,10 +113,14 @@ Use `World::cell(id)` or `Colony::cell(id)` to read a live agent by its run-loca
 | [Agent storage](../../crates/core/src/state/agent.rs) | Keep the ordered live cells and next ID together. Storage slots can shift when agents die. |
 | [Colony](../../crates/core/src/state/colony.rs) | Seed the agents and supply storage, RNG, bounds, and fixed rules to the scheduler. The public colony API and world use the same scheduler. |
 | [World](../../crates/core/src/state/world.rs) | Own the colony and field grids and publish the completed index. |
-| [Rules](../../crates/core/src/behavior.rs) | Compile per-population rules and evaluate interactions and field responses through read-only cell and field slices. |
+| [Rules](../../crates/core/src/behavior.rs) | Expose [population configuration](../../crates/core/src/behavior/config.rs), [resolved rules](../../crates/core/src/behavior/rules.rs), and [active effects](../../crates/core/src/behavior/active.rs). Local interactions and field fates observe the starting snapshot. |
+| [World validation](../../crates/core/src/state/world_validation.rs) | Check domains, solver settings, and resolved dependencies before the checked constructor seeds a world. |
+| [Lifecycle commit](../../crates/core/src/scheduler/lifecycle.rs) | Apply staged movement, growth, and division in survivor order. Publish daughters before mechanics. |
+| [Shared math](../../crates/core/src/math.rs) | Share spherical conversions, displacement vectors, and seeded sampling across mechanisms. |
 | [Scheduler](../../crates/core/src/scheduler.rs) | Order observation, validation, and mutation. Accept shared rules and mutable agent storage, fields, and RNG as explicit inputs. |
-| [Spatial index](../../crates/core/src/environment/spatial.rs) and [mechanics](../../crates/core/src/environment/mechanics.rs) | Separate candidate enumeration from overlap and wall handling so each can be checked independently. |
-| [Field](../../crates/core/src/environment/field.rs) | Own scalar storage, point lookup, sources, diffusion, and fixed boundary values. |
+| [Spatial index](../../crates/core/src/environment/spatial.rs) | Enumerate nearby candidates in stable order. Each caller applies its own eligibility and distance checks. |
+| [Mechanics](../../crates/core/src/environment/mechanics.rs) | Share full-sphere wall confinement with seeding and both solvers. [Spherical forces](../../crates/core/src/environment/mechanics/forces.rs) accumulate from fixed geometry. [Positional relaxation](../../crates/core/src/environment/mechanics/relaxation.rs) applies corrections in sweep order. |
+| [Field](../../crates/core/src/environment/field.rs) | Own scalar storage and share node lookup across sampling, gradients, and exchange. [Setup](../../crates/core/src/environment/field/setup.rs) initializes grids and regional supply. [Transport](../../crates/core/src/environment/field/transport.rs) applies sources, diffusion, and decay. |
 
 Field buffers use `ndarray::Array3<f64>` in contiguous `(z, y, x)` order. The stencil refers directly to each axis, and export still reads a flat slice with x varying fastest. Agent geometry uses `nalgebra::Vector3<f64>` for distances, movement, division, and contact corrections. Public cell coordinates remain `[x, y, z]` arrays. The kernels preserve the order of random draws and neighbor sums because small changes can affect threshold decisions or seeded replay.
 

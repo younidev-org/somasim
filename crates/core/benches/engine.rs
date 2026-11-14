@@ -1,7 +1,12 @@
-//! Isolated step benchmarks for the current single-threaded engine.
+//! Measure isolated contact and field-advance steps with Criterion.
 //!
-//! Each sample starts from the same state so colony relaxation and field
-//! smoothing cannot change the workload as Criterion repeats it.
+//! Start each sample from equivalent initial state so repeated samples do not progressively
+//! relax the colony or smooth the field. Vary cell count for contact and grid resolution for
+//! transport to isolate how each operation responds to its input size.
+//!
+//! Use these kernels to compare changes to numerical work. Whole-run acceptance measurements
+//! include setup, coupled behaviors, and export, which answer a different performance
+//! question.
 
 use criterion::{BatchSize, BenchmarkId, Criterion, criterion_group, criterion_main};
 use somasim_core::{Colony, Population, ScalarField};

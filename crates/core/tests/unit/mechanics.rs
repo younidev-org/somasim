@@ -1,4 +1,13 @@
-//! Isolated checks of the spherical force law and the mechanics phase.
+//! Check spherical force calculations and contact updates on controlled geometries.
+//!
+//! Use isolated pairs, brute-force comparisons, and larger cell arrangements to verify force
+//! magnitude, candidate coverage, integration limits, and wall confinement. Known
+//! configurations make it possible to distinguish a force-law error from an error in
+//! traversal or displacement.
+//!
+//! These tests check private numerical operations directly. Seeded world and release fixture
+//! checks separately exercise mechanics in the presence of lifecycle changes and field
+//! transport.
 
 use super::*;
 use rand::SeedableRng;
@@ -191,7 +200,7 @@ fn force_integration_applies_adherence_mass_timestep_and_wall_limits() {
             position_um: [x, 0.0, 0.0],
             population: PopulationId::from_index(0),
             arrested: true,
-            volume_um3: crate::state::agent::sphere_volume(8.0),
+            volume_um3: crate::math::sphere_volume(8.0),
         })
     };
     let mut rng = SmallRng::seed_from_u64(42);

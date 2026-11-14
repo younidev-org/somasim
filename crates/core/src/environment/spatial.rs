@@ -1,6 +1,13 @@
-//! Uniform buckets limit the candidate search to occupied nearby space.
-//! The caller chooses the maximum search range as the bucket width and
-//! applies the exact distance test for its rule.
+//! Index occupied space for deterministic neighborhood candidate searches.
+//!
+//! Bucket centers using a width selected by the caller from the largest relevant reach.
+//! Visit neighboring buckets in fixed offset order and visit entries in insertion order.
+//! This limits pair search and gives interactions and mechanics predictable traversal.
+//!
+//! A candidate can lie outside the actual cutoff. The caller owns distance, radius, and
+//! population eligibility because the spatial index is reused by distinct rules. An index
+//! describes the positions supplied at construction, so a solver that moves cells during a
+//! pass decides when to rebuild it.
 
 // Resolve occupied bucket keys directly while ordered vectors govern traversal.
 use std::collections::HashMap;

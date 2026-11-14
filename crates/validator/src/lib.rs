@@ -1,6 +1,12 @@
 //! Validation of model invariants and the biological simulator's capabilities.
 
 use anyhow::{Result, ensure};
+use somasim_core::diagnostic::DiagnosticCode;
+use somasim_core::limits::{
+    MAX_DIVISION_RATIO, MAX_DOMAIN_COORDINATE_UM, MAX_FORCE_COEFFICIENT, MAX_GRID_RESOLUTION,
+    MAX_INPUT_CONCENTRATION_UM, MAX_INTERACTION_MARGIN_UM, MIN_CELL_DIAMETER_UM,
+    MIN_DIVISION_RATIO, MIN_GRID_RESOLUTION, MIN_INTERACTION_RADIUS_UM, stable_transport,
+};
 use somasim_model::{FieldBoundaryPolicy, Model, SphericalCoefficients};
 use std::{collections::HashSet, ops::Deref};
 
@@ -123,8 +129,8 @@ pub fn validate(model: Model) -> Result<ValidatedModel> {
     }
     let [min, max] = environment.bounds_um;
     ensure!(
-        min < max && min >= -1_000_000 && max <= 1_000_000,
-        "environment.yaml.bounds_um: expected increasing bounds within ±1000000"
+        min < max && min >= -MAX_DOMAIN_COORDINATE_UM && max <= MAX_DOMAIN_COORDINATE_UM,
+        DiagnosticCode::InvalidDomain.error(format_args!("environment.yaml.bounds_um: expected increasing bounds within ±{MAX_DOMAIN_COORDINATE_UM}, got [{min}, {max}]"))
     );
     let bounds = [f64::from(min), f64::from(max)];
     let width = f64::from(max - min);
@@ -198,11 +204,11 @@ pub fn validate(model: Model) -> Result<ValidatedModel> {
             (
                 "interaction_margin_um",
                 coefficients.interaction_margin_um,
-                1e6,
+                MAX_INTERACTION_MARGIN_UM,
             ),
             // Bound coefficients so accumulated forces remain safely finite.
-            ("repulsion", coefficients.repulsion, 1e12),
-            ("attraction", coefficients.attraction, 1e12),
+            ("repulsion", coefficients.repulsion, MAX_FORCE_COEFFICIENT),
+            ("attraction", coefficients.attraction, MAX_FORCE_COEFFICIENT),
         ] {
             // Include the authored field path in validation errors.
             number(
@@ -233,8 +239,8 @@ pub fn validate(model: Model) -> Result<ValidatedModel> {
             "{path}.boundary_policy: zero_flux requires environment.fields"
         );
         ensure!(
-            (3..=256).contains(&field.resolution),
-            "{path}.resolution: expected 3 to 256"
+            (MIN_GRID_RESOLUTION..=MAX_GRID_RESOLUTION).contains(&field.resolution),
+            DiagnosticCode::InvalidGridGeometry.error(format_args!("{path}.resolution: expected {MIN_GRID_RESOLUTION} to {MAX_GRID_RESOLUTION}, got {}", field.resolution))
         );
         nodes += u64::from(field.resolution).pow(3);
         number(
@@ -252,12 +258,14 @@ pub fn validate(model: Model) -> Result<ValidatedModel> {
         let spacing = width / f64::from(field.resolution - 1);
         let diffusion_step = field.diffusion_um2_per_min * dt / spacing.powi(2);
         ensure!(
-            diffusion_step < 1.0 / 6.0 && 6.0 * diffusion_step + field.decay_per_min * dt <= 1.0,
-            "{path}.diffusion_um2_per_min: unstable diffusion/decay at this resolution and time_step_min"
+            stable_transport(diffusion_step, field.decay_per_min * dt),
+            DiagnosticCode::UnstableTransport.error(format_args!(
+                "{path}.diffusion_um2_per_min: unstable diffusion/decay at this resolution and time_step_min"
+            ))
         );
     }
     // shortcut: cap both grid buffers at the existing maximum single-grid allocation.
-    const MAX_FIELD_NODES: u64 = 256u64.pow(3);
+    const MAX_FIELD_NODES: u64 = (MAX_GRID_RESOLUTION as u64).pow(3);
     ensure!(
         nodes <= MAX_FIELD_NODES,
         "environment.yaml.fields: at most {MAX_FIELD_NODES} total grid nodes"
@@ -349,7 +357,7 @@ pub fn validate(model: Model) -> Result<ValidatedModel> {
                         let index = region_index(&entry.region).ok_or_else(|| anyhow::anyhow!("{path}: unknown region"))?;
                         ensure!(seen.insert(index), "{path}: duplicate region");
                         if let Some(value) = entry.initial_um {
-                            number(value, 0.0, 1e15, &format!("{path}.initial_um"))?;
+                            number(value, 0.0, MAX_INPUT_CONCENTRATION_UM, &format!("{path}.initial_um"))?;
                         }
                         number(entry.source_um_per_min, 0.0, f64::MAX, &format!("{path}.source_um_per_min"))?;
                         let source_um_per_step = entry.source_um_per_min * dt;
@@ -377,15 +385,17 @@ pub fn validate(model: Model) -> Result<ValidatedModel> {
             number(
                 initial,
                 0.0,
-                1e15,
+                MAX_INPUT_CONCENTRATION_UM,
                 &format!("{path}.{}.initial", field.name),
-            )?;
+            )
+            .map_err(|error| DiagnosticCode::InvalidInitialConcentration.error(error))?;
             number(
                 boundary,
                 0.0,
-                1e15,
+                MAX_INPUT_CONCENTRATION_UM,
                 &format!("{path}.{}.boundary", field.name),
-            )?;
+            )
+            .map_err(|error| DiagnosticCode::InvalidBoundaryConcentration.error(error))?;
         }
         field_supplies.push(supplies);
     }
@@ -396,7 +406,7 @@ pub fn validate(model: Model) -> Result<ValidatedModel> {
         unique(&mut types, &cell.id, "cells.yaml.types")?;
         let number_at =
             |value, min, max, key: &str| number(value, min, max, &format!("{path}.{key}"));
-        number_at(cell.diameter_um, 0.01, width, "diameter_um")?;
+        number_at(cell.diameter_um, MIN_CELL_DIAMETER_UM, width, "diameter_um")?;
         number_at(cell.movement_um, 0.0, width, "movement_um")?;
         number_at(cell.growth_um3_per_min, 0.0, f64::MAX, "growth_um3_per_min")?;
         ensure!(
@@ -423,8 +433,8 @@ pub fn validate(model: Model) -> Result<ValidatedModel> {
             // Bound extreme ratios so both shares retain representable positive volume.
             number_at(
                 rule.daughter_to_parent_ratio,
-                1e-6,
-                1e6,
+                MIN_DIVISION_RATIO,
+                MAX_DIVISION_RATIO,
                 "division.daughter_to_parent_ratio",
             )?;
             // A fixed direction must be finite and nonzero before runtime normalization.
@@ -517,14 +527,14 @@ pub fn validate(model: Model) -> Result<ValidatedModel> {
                         "{path}.{rule}: converted secretion must be at most {MAX_SECRETION_PER_STEP_UM} µM per step"
                     );
                     if let Some(threshold) = arrest {
-                        number_at(threshold, 0.0, 1e15, &format!("{rule}.arrest_below_um"))?;
+                        number_at(threshold, 0.0, MAX_INPUT_CONCENTRATION_UM, &format!("{rule}.arrest_below_um"))?;
                     }
                     if let Some(threshold) = die {
                         require("death", &path)?;
                         number_at(
                             threshold,
                             0.0,
-                            arrest.unwrap_or(1e15),
+                            arrest.unwrap_or(MAX_INPUT_CONCENTRATION_UM),
                             &format!("{rule}.die_below_um"),
                         )?;
                     }
@@ -541,7 +551,12 @@ pub fn validate(model: Model) -> Result<ValidatedModel> {
         if let Some(rule) = &cell.interaction {
             require("local_interactions", &path)?;
             require("death", &path)?;
-            number_at(rule.radius_um, 0.01, width, "interaction.radius_um")?;
+            number_at(
+                rule.radius_um,
+                MIN_INTERACTION_RADIUS_UM,
+                width,
+                "interaction.radius_um",
+            )?;
             number_at(
                 rule.kill_probability,
                 0.0,
@@ -614,7 +629,7 @@ pub fn validate(model: Model) -> Result<ValidatedModel> {
 fn number(value: f64, min: f64, max: f64, path: &str) -> Result<()> {
     ensure!(
         value.is_finite() && (min..=max).contains(&value),
-        "{path}: expected a finite value between {min} and {max}"
+        "{path}: expected a finite value between {min} and {max}, got {value}"
     );
     Ok(())
 }

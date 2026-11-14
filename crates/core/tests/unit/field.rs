@@ -1,4 +1,12 @@
-//! Isolated field checks with analytically predictable grids.
+//! Check scalar-grid operations against analytically predictable concentrations.
+//!
+//! Small grids make axis order, boundary handling, exchange limits, gradients, and transport
+//! updates directly inspectable. Uniform, linear, and localized inputs distinguish lookup or
+//! stencil errors from changes in biological behavior.
+//!
+//! The tests live beside the field's private interface so they can exercise the grid without
+//! constructing agents. Coupled tests separately check when those concentrations become
+//! visible to cell rules.
 
 use super::*;
 
@@ -185,5 +193,28 @@ fn linear_and_flat_gradients_match_at_faces_and_interior() {
     }
     for position in [[2.0; 3], [0.0; 3], [4.0; 3], [0.0, 2.0, 4.0]] {
         assert_eq!(field.gradient(position), [1.0, 2.0, 3.0]);
+    }
+}
+
+/// Check that invalid initial and fixed-face concentrations yield distinct
+/// machine-readable failures and include the offending value.
+#[test]
+fn field_concentration_errors_identify_the_input() {
+    use crate::diagnostic::{Diagnostic, DiagnosticCode};
+
+    for (initial, boundary, code) in [
+        (-1.0, 0.0, DiagnosticCode::InvalidInitialConcentration),
+        (0.0, -1.0, DiagnosticCode::InvalidBoundaryConcentration),
+    ] {
+        let error = ScalarField::new([0.0, 2.0], 3, [initial, boundary], 0.0, 0.0)
+            .err()
+            .expect("negative concentration must fail");
+        assert_eq!(error.downcast_ref::<Diagnostic>().unwrap().code, code);
+        assert!(
+            error
+                .to_string()
+                .starts_with(&format!("[ERROR] [{}]", code.as_str()))
+        );
+        assert!(error.to_string().contains("-1 µM"));
     }
 }

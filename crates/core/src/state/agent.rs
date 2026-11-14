@@ -1,23 +1,25 @@
-//! Ordered live-agent storage, stable identity, and spherical geometry.
+//! Store live cells and track stable identities across births and removals.
 //!
-//! Geometry operations use stack-allocated nalgebra vectors. Public cell
-//! coordinates remain arrays so the runtime can consume them directly.
+//! Use a contiguous cell vector for ordered traversal and a separate ID-to-slot map for
+//! lookup. Compaction changes slots while surviving IDs stay the same. Updating the map at
+//! lifecycle boundaries lets observers track agents independently of the storage position
+//! the scheduler uses.
+//!
+//! The cell stores volume as the authoritative size for growth and division. Contact and
+//! exporters derive diameter through the shared spherical conversion. Population identity
+//! links the live state to the rules it shares with other members and descendants.
 
 // Link each cell to the shared rule slot for its population.
 use crate::PopulationId;
-// Use fixed-size vectors for internal displacement and direction calculations.
-use nalgebra::Vector3;
-// Draw proposal coordinates from the run’s seeded stream.
-use rand::{RngExt, rngs::SmallRng};
+// Share spherical conversions with the lifecycle and mechanics phases.
+use crate::math::sphere_diameter;
 // Resolve stable IDs independently of the ordered vector used by the scheduler.
 use std::collections::HashMap;
-// Use the same spherical conversion constant for volume and diameter.
-use std::f64::consts::PI;
 
 /// Live agent state with an identity independent of its storage slot.
 ///
 /// A cell ID survives growth and identifies the retained parent after division.
-/// Volume is the state used for growth and equal division. Geometry and export
+/// Volume is the state used for growth and division. Geometry and export
 /// derive diameter from it so both use the same size.
 pub struct Cell {
     /// Run-local cell identity retained across movement, growth, and parent division.
@@ -44,21 +46,8 @@ impl Cell {
     /// The equivalent spherical diameter in µm.
     pub fn diameter_um(&self) -> f64 {
         // Invert the spherical volume formula so growth and geometry share one size.
-        (self.volume_um3 / (PI / 6.0)).cbrt()
+        sphere_diameter(self.volume_um3)
     }
-}
-
-/// Convert a diameter in micrometers into cubic micrometers. Share this formula between
-/// initialization and threshold resolution so growth and division compare the same quantity.
-///
-/// # Parameters
-/// - `diameter`: Nonnegative spherical diameter in µm.
-///
-/// # Returns
-/// The corresponding volume in µm³.
-pub(crate) fn sphere_volume(diameter: f64) -> f64 {
-    // Use diameter directly so thresholds and founder sizes take the same conversion path.
-    (PI / 6.0) * diameter.powi(3)
 }
 
 /// Keep cells contiguous for ordered sweeps and resolve stable IDs through a separate map.
@@ -156,73 +145,6 @@ impl Agents {
                     // Index the stable ID by its current slot.
                     .map(|(slot, cell)| (cell.id, slot)),
             );
-        }
-    }
-}
-
-/// Return the vector from the first center to the second in micrometers. Contact uses this
-/// orientation to move the pair in opposite directions, and interactions use its length to
-/// check range.
-///
-/// # Parameters
-/// - `from`: Cell whose center is the vector origin.
-/// - `to`: Cell whose center is the vector endpoint.
-///
-/// # Returns
-/// The vector from the first center to the second in µm.
-pub(crate) fn displacement(from: &Cell, to: &Cell) -> Vector3<f64> {
-    // Subtract in target-minus-source order so a positive correction points toward the target.
-    Vector3::from(to.position_um) - Vector3::from(from.position_um)
-}
-
-/// Draw a uniform point from the unit ball by rejecting cube samples outside it. Preserve x,
-/// y, z draw order so seeding and movement reproduce the same samples for the same random
-/// state.
-///
-/// # Parameters
-/// - `rng`: Mutable run stream consumed in x, y, z order for each proposal.
-///
-/// # Returns
-/// A dimensionless vector distributed uniformly in the unit ball.
-pub(crate) fn sample_ball(rng: &mut SmallRng) -> Vector3<f64> {
-    // Repeat until a sample belongs to the unit ball.
-    loop {
-        // Use a cube as the proposal distribution before rejecting its corners.
-        let vector = Vector3::new(
-            // Draw x first to keep the seeded stream reproducible.
-            rng.random_range(-1.0..1.0),
-            // Draw y independently so the proposal is uniform across the cube.
-            rng.random_range(-1.0..1.0),
-            // Draw z last before testing the whole point.
-            rng.random_range(-1.0..1.0),
-        );
-        // Accept the entire ball, including its surface.
-        if vector.norm() <= 1.0 {
-            // Keep the sampled radius because movement magnitude varies as well as direction.
-            return vector;
-        }
-    }
-}
-
-/// Return a unit direction for division or a degenerate contact. Reject near-zero samples
-/// before normalization so a coincident pair still gets a valid direction.
-///
-/// # Parameters
-/// - `rng`: Mutable run stream used to sample a nondegenerate vector.
-///
-/// # Returns
-/// A dimensionless unit vector with no preferred orientation.
-pub(crate) fn sample_direction(rng: &mut SmallRng) -> Vector3<f64> {
-    // Retry when the sampled vector is too small to normalize.
-    loop {
-        // Start from an isotropic distribution so the axis has no preferred direction.
-        let vector = sample_ball(rng);
-        // Use the same Euclidean length as the contact solver.
-        let length = vector.norm();
-        // Keep the divisor safely above zero.
-        if length > 1e-12 {
-            // Remove magnitude so the caller controls the physical displacement.
-            return vector / length;
         }
     }
 }

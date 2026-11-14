@@ -1,4 +1,12 @@
-//! Public world tests for visibility and rejection across phase boundaries.
+//! Verify the completed-state contract through the public world API.
+//!
+//! Run small worlds with controlled births, removals, field exchange, and gradient response.
+//! Check which identities and concentrations are visible at each completed boundary, along
+//! with the state retained on rejection.
+//!
+//! These tests use public construction and observation so they exercise the same contract
+//! available to runtime callers. Private numerical tests cover individual operations
+//! separately.
 
 use somasim_core::{FieldRule, Population, ScalarField, World};
 
