@@ -93,3 +93,43 @@ perf report -i /tmp/somasim-perf.data --stdio --no-children
 ```
 
 The report includes the whole process. The run's `timing.json` supplies the separate mechanics phase time. Profiling permissions and available events depend on the host.
+
+## Sequential engine completion
+
+The sequential engine supports spherical seeding, stable IDs, staged lifecycle and behavior effects, configurable division and chemotaxis, local killing, named scalar fields, regional supply, fixed concentration and zero flux, and positional or spherical force mechanics. The transition guide specifies the equations, effect precedence, visibility, and rejected-step behavior. The BioDynaMo guide records the intentional differences in scheduling, spherical mechanics, grid lookup, and default division placement. [World transition contract](world-transition.md) · [Pinned upstream comparison](../research/biodynamo.md)
+
+### Release performance baseline for multicore work
+
+Three release runs per case used seed 42 and one CPU thread on Fedora Linux 45 with an Intel Core i3-1115G4, 7.3 GiB RAM, and Rust 1.99.0. The sparse case used the coupled fixture with two founders, spherical forces, nine nodes per axis, eight steps at 0.5 min, and a sealed signal field with dimensionless diffusion coefficient 0.0125. The dense case used the bundled tumor spheroid under normal supply with 1,100 founders, positional relaxation, 18 nodes per axis, 30 steps at 1 min, and fixed 40 µM oxygen. Its dimensionless diffusion and decay coefficients were 0.1445 and 0.005. Each case reproduced resolved metadata, JSON/CSV results, and VTK files byte for byte across repeats.
+
+| Phase | Sparse median (ms) | Dense median (ms) |
+| --- | ---: | ---: |
+| Setup | 0.547 | 0.655 |
+| Scheduler validation | 0.00076 | 0.00814 |
+| Local interactions | 0.00080 | 196.248 |
+| Field sensing | 0.00311 | 8.181 |
+| Capacity and active-effect staging | 0.00233 | 5.016 |
+| Exchange and removals | 0.00235 | 12.628 |
+| Movement, growth, and division | 0.00157 | 25.962 |
+| Mechanics | 0.03239 | 5,412.214 |
+| Field transport | 0.05985 | 2.910 |
+| Snapshot and export | 0.942 | 68.379 |
+| Runtime total | 3.612 | 5,802.609 |
+| Maximum peak RSS (KiB) | 4,504 | 23,968 |
+
+These columns contain independent medians. The cases differ in geometry, density, and contact solver. The table describes two representative workloads. Use the founder-count sweeps above for scaling with a fixed fixture. The sparse run yielded only four CPU samples, so phase timers are the useful evidence there. In the dense user-space task-clock profile, contact relaxation accounted for about 41% of samples, iterator collection for 28%, and hashing for 13%. The sampled iterator collects spatial candidate buckets used by neighbor queries. The profile covers the whole process. Dense contact and candidate enumeration give v0.9 a baseline, while the sparse force and transport case provides a small correctness reference. A dense spherical-force fixture will also be needed when measuring parallel force scaling. [Spatial index](../../crates/core/src/environment/spatial.rs)
+
+### Run metadata and readback
+
+A run that enters simulation setup and constructs a world writes `resolved.json`. Its metadata schema version and output schema version are independent. It records engine version, execution mode, threads, seed, condition, step interval, units, domain and region definitions, resolved population rules, initialized field settings, and mechanics. Declaration slots refer to the arrays in the same document. The exact authored sources remain under `inputs/`. Older runs continue to reopen through the existing run record and result readers.
+
+The Linux release Studio smoke test ran the tumor normal condition, oxygen reduced condition, and an edited two-founder division model. Replaying each run's archived sources through the release CLI produced identical `resolved.json`, inputs, result JSON/CSV, and VTK files. Studio also reopened the results and exercised playback and cancellation. To repeat, start `tauri-driver` in a desktop session with WebKitWebDriver installed, then run:
+
+```sh
+pnpm --dir apps/desktop tauri build --no-bundle
+python3 tests/studio-smoke.py target/release/somasim-studio --full --compare-cli target/release/somasim
+```
+
+Direct VTK XML readback agreed with the reopened JSON for all nine sparse and seven dense snapshots, including collection times, stable IDs, population indices, positions, diameters, arrest flags, and field extrema. The runtime acceptance test also reopens the coupled run through `Run::open` and checks its metadata and indexed frames.
+
+The completion checks passed with 73 workspace Nextest tests, private-item Rustdoc, formatting, frozen release output manifests, the biological acceptance suite, and the coupled time-step and grid sweeps. The lung endpoint changes across the tested time steps, and the coupled receiver response depends on grid resolution. Tissue geometry, resource supply, and spherical agents remain illustrative approximations. Dense force scaling and multicore execution are tracked for v0.9. The locked VTK dependency chain still emits future compatibility warnings for `nom 3.2.1` and `quick-xml 0.22.0`. ParaView application readback remains a release check.

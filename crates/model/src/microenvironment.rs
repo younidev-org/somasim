@@ -1,9 +1,9 @@
 //! Geometry shared by input validation and the runtime's region membership queries.
 
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
 /// A named part of the domain. Region surfaces are included in membership.
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Deserialize, Serialize)]
 #[serde(tag = "shape", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Region {
     Box {

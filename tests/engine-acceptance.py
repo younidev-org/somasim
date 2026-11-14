@@ -38,7 +38,8 @@ def measure(cli, fixture, condition, time_step, scale, repeats, root):
         re.sub(r"\bcount: (\d+)", lambda match: f"count: {int(match[1]) * scale}", cells)
     )
 
-    wall_seconds, mechanics_seconds, rss_kib = [], [], []
+    wall_seconds, rss_kib = [], []
+    phases = {}
     reference = None
     for repeat in range(repeats):
         run = root / f"run-{repeat}"
@@ -58,9 +59,10 @@ def measure(cli, fixture, condition, time_step, scale, repeats, root):
             reference = outcome
         assert outcome == reference, (fixture.name, condition, outcome, reference)
         wall_seconds.append(report["wall_seconds"]["total"])
-        mechanics_seconds.append(report["phase_seconds"]["mechanics"])
+        for name, elapsed in {**report["phase_seconds"], "field_transport": report["field_transport_seconds"]}.items():
+            phases.setdefault(name, []).append(elapsed)
         rss_kib.append(int(memory.read_text()))
-    return (*reference, median(wall_seconds), median(mechanics_seconds), max(rss_kib))
+    return (*reference, median(wall_seconds), {name: round(median(values), 9) for name, values in phases.items()}, max(rss_kib))
 
 
 def main():
@@ -75,7 +77,7 @@ def main():
     writer = csv.writer(sys.stdout)
     writer.writerow([
         "fixture", "condition", "dt_min", "founder_scale", "initial_counts",
-        "final_counts", "final_arrested", "median_runtime_s", "median_mechanics_s",
+        "final_counts", "final_arrested", "median_runtime_s", "median_phase_seconds",
         "max_peak_rss_kib",
     ])
     cases = [
@@ -92,7 +94,7 @@ def main():
         for supply, dt, scale in conditions:
             with tempfile.TemporaryDirectory(prefix="somasim-acceptance-") as directory:
                 result = measure(cli, fixture, supply, dt, scale, args.repeats, Path(directory))
-            initial, final, arrested, wall, mechanics, rss = result
+            initial, final, arrested, wall, phases, rss = result
             if fixture.name == "mixed-interactions":
                 assert final == [4 * scale, 0, 4 * scale], final
             elif supply == "unsupplied":
@@ -102,7 +104,7 @@ def main():
                 if scale == 1:
                     assert sum(arrested) == 0, arrested
             writer.writerow([fixture.name, supply, dt, scale, initial, final, arrested,
-                             f"{wall:.6f}", f"{mechanics:.6f}", rss])
+                             f"{wall:.6f}", json.dumps(phases, sort_keys=True), rss])
 
 
 if __name__ == "__main__":

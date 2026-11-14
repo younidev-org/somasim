@@ -2,6 +2,7 @@
 import json
 from pathlib import Path
 import sys
+import subprocess
 import time
 from tempfile import mkdtemp
 from urllib.error import HTTPError
@@ -95,6 +96,21 @@ def check_rust_run(condition):
     assert record["engine"] == "rust"
     assert record["condition"] == condition
     assert (path / "vtk/cells.pvd").is_file()
+    if "--compare-cli" in sys.argv:
+        cli = Path(sys.argv[sys.argv.index("--compare-cli") + 1]).resolve()
+        replay = work / f"cli-{path.name}"
+        subprocess.run(
+            [cli, "run", path / "inputs", replay, "--condition", condition],
+            check=True,
+        )
+        for subdirectory in ("inputs", "results", "vtk"):
+            native = path / subdirectory
+            reproduced = replay / subdirectory
+            files = sorted(file.name for file in native.iterdir())
+            assert files == sorted(file.name for file in reproduced.iterdir())
+            for name in files:
+                assert (native / name).read_bytes() == (reproduced / name).read_bytes(), name
+        assert (path / "resolved.json").read_bytes() == (replay / "resolved.json").read_bytes()
     return str(path)
 
 

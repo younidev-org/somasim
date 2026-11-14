@@ -10,6 +10,9 @@ use std::{
     path::Path,
 };
 
+/// Version of the emitted JSON, CSV, and VTK result contract.
+pub(crate) const SCHEMA_VERSION: u32 = 1;
+
 /// A renderable cell in micrometers with a population index and arrest flag.
 #[derive(Debug, Deserialize, Serialize)]
 pub struct Cell {

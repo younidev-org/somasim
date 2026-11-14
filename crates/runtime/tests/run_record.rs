@@ -85,3 +85,50 @@ fn invalid_time_step_is_rejected_before_run_preparation() {
     assert!(result.is_err_and(|error| format!("{error:#}").contains("time_step_min")));
     assert!(!output.exists());
 }
+
+/// Reopen a completed coupled run and check metadata and matching result
+/// timestamps, field summaries, stable cell IDs, and population slots.
+#[test]
+fn completed_run_reopens_with_resolved_configuration() {
+    let fixture = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../tests/fixtures/engine/coupled-acceptance");
+    let sources = Sources::read(&fixture).unwrap();
+    let work = tempfile::tempdir().unwrap();
+    let path = work.path().join("run");
+    let run = Run::prepare(&path, &sources, None).unwrap();
+    run.execute(&std::sync::atomic::AtomicBool::new(false))
+        .unwrap();
+
+    let configuration: serde_json::Value =
+        serde_json::from_slice(&fs::read(path.join("resolved.json")).unwrap()).unwrap();
+    assert_eq!(configuration["output_schema_version"], 1);
+    assert_eq!(configuration["engine_version"], somasim_core::VERSION);
+    assert_eq!(configuration["execution_mode"], "sequential");
+    assert_eq!(configuration["seed"], 42);
+    assert_eq!(configuration["time_step_min"], 0.5);
+    assert_eq!(configuration["units"]["concentration"], "µM");
+    assert_eq!(
+        configuration["fields"][0]["boundary"]["policy"],
+        "zero_flux"
+    );
+    assert_eq!(configuration["fields"][0]["diffusion_step"], 0.0125);
+    let secretion = configuration["populations"][0]["field_rules"][0]["secrete_um_per_step"]
+        .as_f64()
+        .unwrap();
+    assert!((secretion - 5.0).abs() < 1e-12);
+    assert_eq!(configuration["populations"][1]["name"], "receivers");
+
+    let reopened = Run::open(&path).unwrap();
+    let index = reopened.results().unwrap();
+    assert_eq!(index.populations, ["senders", "receivers"]);
+    for entry in index.snapshots {
+        let frame = reopened.frame(entry.step).unwrap();
+        assert_eq!(frame.time_min, f64::from(entry.step) * 0.5);
+        assert_eq!(frame.field_ranges_um, entry.field_ranges_um);
+        assert_eq!(frame.cells.len(), entry.total);
+        for (slot, cell) in frame.cells.iter().enumerate() {
+            assert_eq!(cell.id, Some(slot as u64 + 1));
+            assert_eq!(cell.population, slot);
+        }
+    }
+}

@@ -20,6 +20,26 @@ use std::{
     time::{Duration, Instant},
 };
 
+/// Persist the effective runtime inputs next to the original authored sources.
+/// The separate versioned artifact keeps older run records and view data readable.
+///
+/// # Parameters
+/// - `root`: Prepared run directory.
+/// - `configuration`: Resolved metadata for the selected condition.
+///
+/// # Returns
+/// Success after the complete JSON artifact is published.
+///
+/// # Errors
+/// Returns an error if serialization or writing fails.
+fn write_configuration(root: &Path, configuration: &serde_json::Value) -> Result<()> {
+    let mut file = tempfile::NamedTempFile::new_in(root)?;
+    serde_json::to_writer_pretty(&mut file, configuration)?;
+    writeln!(file)?;
+    file.persist(root.join("resolved.json"))?;
+    Ok(())
+}
+
 /// Execute the validated model for the condition recorded by the supervisor. Build the engine
 /// from resolved rules and sample step zero, interval steps, and the final step so JSON, CSV,
 /// and VTK exports refer to the same world states. The caller supplies the cancellation check
@@ -195,6 +215,83 @@ pub(crate) fn run(
             &populations,
             fields,
             mechanics,
+        )?;
+        // Record the same ordered definitions used to construct the world.
+        let resolved_populations: Vec<_> = populations.iter().zip(&model.cells.populations)
+            .map(|(population, declaration)| serde_json::json!({
+                "name": declaration.id,
+                "cell_type": declaration.cell_type,
+                "seed_region": declaration.region,
+                "count": population.count,
+                "center_um": population.center_um,
+                "radius_um": population.radius_um,
+                "diameter_um": population.diameter_um,
+                "movement_um_per_step": population.movement_um,
+                "growth_um3_per_step": population.growth_um3_per_step,
+                "divide_at_um": population.divide_at_um,
+                "division": population.division.map(|rule| serde_json::json!({
+                    "daughter_to_parent_ratio": rule.daughter_to_parent_ratio, "axis": rule.axis,
+                })),
+                "chemotaxis": population.chemotaxis.map(|rule| serde_json::json!({
+                    "field_index": rule.field_index, "movement_um_per_step": rule.movement_um,
+                })),
+                "interaction": population.interaction.as_ref().map(|rule| serde_json::json!({
+                    "target_population_indices": rule.target_populations.iter().map(|id| id.index()).collect::<Vec<_>>(),
+                    "radius_um": rule.radius_um, "kill_probability_per_step": rule.kill_probability,
+                })),
+                "field_rules": population.field_rules.iter().map(|rule| serde_json::json!({
+                    "field_index": rule.field_index,
+                    "consume_um_per_step": rule.consume_um_per_step,
+                    "secrete_um_per_step": rule.secrete_um_per_step,
+                    "arrest_below_um": rule.arrest_below_um,
+                    "die_below_um": rule.die_below_um,
+                })).collect::<Vec<_>>(),
+            })).collect();
+        // Record transport coefficients in the units and discretization the solver uses.
+        let resolved_fields: Vec<_> = declarations.iter().zip(supplies).zip(world.fields())
+            .map(|((field, supply), grid)| {
+                let spacing = (bounds[1] - bounds[0]) / f64::from(field.resolution - 1);
+                serde_json::json!({
+                    "name": field.name, "active": grid.is_some(), "resolution": field.resolution,
+                    "spacing_um": spacing,
+                    "diffusion_step": field.diffusion_um2_per_min * dt / spacing.powi(2),
+                    "decay_step": field.decay_per_min * dt,
+                    "initial_um": supply.concentrations[0],
+                    "boundary": match field.boundary_policy {
+                        FieldBoundaryPolicy::FixedConcentration => serde_json::json!({
+                            "policy": "fixed_concentration", "concentration_um": supply.concentrations[1],
+                        }),
+                        FieldBoundaryPolicy::ZeroFlux => serde_json::json!({"policy": "zero_flux"}),
+                    },
+                    "regional_supply": supply.regions.iter().map(|entry| serde_json::json!({
+                        "region_index": entry.region_index, "initial_um": entry.initial_um,
+                        "source_um_per_step": entry.source_um_per_step,
+                    })).collect::<Vec<_>>(),
+                })
+            }).collect();
+        write_configuration(
+            root,
+            &serde_json::json!({
+                "schema_version": 1,
+                "output_schema_version": results::SCHEMA_VERSION,
+                "engine_version": somasim_core::VERSION,
+                "execution_mode": "sequential",
+                "threads": record.threads,
+                "condition": record.condition,
+                "seed": record.seed,
+                "steps": record.steps,
+                "time_step_min": dt,
+                "snapshot_interval": record.snapshot_interval,
+                "units": {"length": "µm", "time": "min", "volume": "µm³", "concentration": "µM"},
+                "bounds_um": bounds,
+                "mechanics": record.spherical_mechanics.as_ref().map_or_else(
+                    || serde_json::json!({"solver": "positional_relaxation"}),
+                    |settings| serde_json::json!(settings),
+                ),
+                "regions": model.environment.regions,
+                "populations": resolved_populations,
+                "fields": resolved_fields,
+            }),
         )?;
         let mut output =
             results::Writer::new(root, record, if legacy { &[] } else { declarations })?;
