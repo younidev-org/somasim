@@ -1,0 +1,18 @@
+# Both conditions use the same founders and attacks. Only oxygen supply changes.
+schema_version: 1
+seed: 42
+threads: 1
+time_step_min: 1
+steps: 8
+snapshot_interval: 1
+capabilities: [mechanics, diffusion, field_response, growth, division, local_interactions, death]
+conditions:
+  - id: supplied
+    fields:
+      oxygen:
+        initial_um: 0
+        regions:
+          - {region: supply_site, source_um_per_min: 2}
+  - id: unsupplied
+    fields:
+      oxygen: {initial_um: 0}

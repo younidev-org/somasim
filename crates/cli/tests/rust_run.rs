@@ -268,6 +268,46 @@ fn regional_supply_changes_cell_response_in_the_same_model() {
     }
 }
 
+/// Run the Studio preset and verify that local supply and local killing affect different cells.
+#[test]
+fn renal_tumor_example_combines_regional_supply_and_immune_killing() {
+    let tmp = tempfile::tempdir().unwrap();
+    let model = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../models/renal-tumor");
+    for (condition, near_arrested) in [("supplied", false), ("unsupplied", true)] {
+        let output = tmp.path().join(condition);
+        let result = Command::new(env!("CARGO_BIN_EXE_somasim"))
+            .args(["run", "--condition", condition])
+            .arg(&model)
+            .arg(&output)
+            .output()
+            .unwrap();
+        assert!(
+            result.status.success(),
+            "{}",
+            String::from_utf8_lossy(&result.stderr)
+        );
+        let frame = |step| -> Value {
+            serde_json::from_slice(&fs::read(output.join(format!("results/{step}.json"))).unwrap())
+                .unwrap()
+        };
+        assert_eq!(frame(0)["cells"].as_array().unwrap().len(), 4);
+        let early = frame(1);
+        let survivors = early["cells"].as_array().unwrap();
+        let ids: Vec<_> = survivors
+            .iter()
+            .map(|cell| cell["id"].as_u64().unwrap())
+            .collect();
+        assert_eq!(ids, [1, 2, 4]);
+        assert_eq!(survivors[0]["arrested"], true);
+        let later = frame(2);
+        assert_eq!(later["cells"][0]["arrested"], near_arrested);
+        assert_eq!(later["cells"][1]["arrested"], true);
+        let first_diameter = survivors[0]["diameter_um"].as_f64().unwrap();
+        let later_diameter = later["cells"][0]["diameter_um"].as_f64().unwrap();
+        assert_eq!(later_diameter > first_diameter, !near_arrested);
+    }
+}
+
 /// Run equivalent amount-based exchange on two grids. Convert the observed concentration
 /// changes back to amount to verify resolution scaling and available-uptake limits.
 #[test]

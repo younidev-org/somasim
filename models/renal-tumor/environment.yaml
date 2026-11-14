@@ -1,0 +1,7 @@
+# A small oxygen source represents nearby supply in the tissue patch.
+schema_version: 1
+bounds_um: [-20, 20]
+regions:
+  - {name: supply_site, shape: sphere, center_um: [0, 0, 0], radius_um: 3}
+fields:
+  - {name: oxygen, resolution: 5, diffusion_um2_per_min: 0, decay_per_min: 0, boundary_policy: zero_flux}

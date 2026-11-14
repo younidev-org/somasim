@@ -45,6 +45,11 @@ fn example(model: &str) -> Ipc<Sources> {
             include_str!("../../../../models/tumor-spheroid/cells.yaml"),
             include_str!("../../../../models/tumor-spheroid/experiment.yaml"),
         ),
+        "renal-tumor" => (
+            include_str!("../../../../models/renal-tumor/environment.yaml"),
+            include_str!("../../../../models/renal-tumor/cells.yaml"),
+            include_str!("../../../../models/renal-tumor/experiment.yaml"),
+        ),
         _ => return Err("Unknown bundled example".into()),
     };
     Ok(Sources {

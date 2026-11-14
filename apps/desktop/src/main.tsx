@@ -13,6 +13,7 @@ const examples = [
   { id: "cell-division", name: "Cell division", description: "Follow one cell as it grows and divides over 120 minutes." },
   { id: "oxygen-spheroid", name: "Oxygen-limited spheroid", description: "Compare growth and arrest in a small tumor colony." },
   { id: "tumor-spheroid", name: "Tumor spheroid", description: "Compare tumor growth and immune interactions under two oxygen supplies." },
+  { id: "renal-tumor", name: "Renal tumor microenvironment", description: "Test local immune killing and compare growth with and without a regional oxygen source." },
 ] as const;
 
 const finished = (status: Status) => ["succeeded", "failed", "cancelled"].includes(status);
