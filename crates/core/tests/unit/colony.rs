@@ -460,12 +460,21 @@ fn cell_limit_leaves_the_previous_generation_intact() {
     assert_eq!(colony.agents.next_id, (MAX_CELLS / 2 + 2) as u64);
 }
 
-/// Trigger an eligible attack during a step that later fails its capacity check. Compare the
-/// next RNG draw with an untouched copy to verify replay survives rejection.
+/// Trigger an eligible attack before capacity rejection. Retry the unchanged
+/// transition and compare the RNG, agent storage, ID lookup, and full field after
+/// each attempt to show that neither attempt reached the commit boundary.
 #[test]
 fn rejected_capacity_discards_staged_interaction_draws() {
+    let bounds = [-80.0, 80.0];
     let mut dividers = population((MAX_CELLS / 2 + 1) as u32);
     dividers.divide_at_um = Some(8.0);
+    dividers.field_rules.push(FieldRule {
+        field_index: 0,
+        consume_um_per_step: 0.0,
+        secrete_um_per_step: 1.0,
+        arrest_below_um: None,
+        die_below_um: None,
+    });
     let mut attacker = population(1);
     attacker.center_um = [30.0, 0.0, 0.0];
     attacker.interaction = Some(InteractionRule {
@@ -475,14 +484,48 @@ fn rejected_capacity_discards_staged_interaction_draws() {
     });
     let mut target = population(1);
     target.center_um = [32.0, 0.0, 0.0];
-    let mut colony = Colony::new([-80.0, 80.0], 42, &[dividers, attacker, target]).unwrap();
+    let mut colony = Colony::new(bounds, 42, &[dividers, attacker, target]).unwrap();
+    let mut field = ScalarField::new(bounds, 5, [1.0; 2], 0.1, 0.0).unwrap();
+    field.configure_region(|_| true, None, 2.0);
+    let starting_field = field.values().to_vec();
+    let mut fields = [Some(field)];
     let mut control = colony.rng.clone();
     let mut trial = colony.rng.clone();
     control.random::<f64>();
     killed_cells(colony.cells(), &colony.rules, &mut trial);
     assert_eq!(trial.random::<u64>(), control.random::<u64>());
 
-    let next = colony.rng.clone().random::<u64>();
-    assert!(colony.step(&mut []).is_err());
-    assert_eq!(colony.rng.random::<u64>(), next);
+    let next_id = colony.agents.next_id;
+    let expected_draw = colony.rng.clone().random::<u64>();
+    let starting_cells: Vec<_> = colony.cells().iter().map(cell_state).collect();
+    for _ in 0..2 {
+        let err = colony.step(&mut fields).unwrap_err();
+        assert!(err.to_string().contains("live cells"));
+        assert_eq!(colony.cells().len(), starting_cells.len());
+        for (cell, state) in colony.cells().iter().zip(&starting_cells) {
+            assert_eq!(cell_state(cell), *state);
+            assert!(std::ptr::eq(colony.cell(cell.id).unwrap(), cell));
+        }
+        assert_eq!(colony.agents.next_id, next_id);
+        assert!(colony.cell(next_id).is_none());
+        assert_eq!(fields[0].as_ref().unwrap().values(), starting_field);
+        assert_eq!(colony.rng.clone().random::<u64>(), expected_draw);
+    }
+}
+
+/// Capture all live-cell properties to verify rollback after an attempted step.
+///
+/// # Parameters
+/// - `cell`: Agent whose committed state is being compared.
+///
+/// # Returns
+/// The agent's identity, population, position, volume and arrest state.
+fn cell_state(cell: &Cell) -> (u64, PopulationId, [f64; 3], f64, bool) {
+    (
+        cell.id,
+        cell.population,
+        cell.position_um,
+        cell.volume_um3,
+        cell.arrested,
+    )
 }

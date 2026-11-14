@@ -9,12 +9,20 @@
 | Field-slot validation | Resolved field rules and field slots | Read-only. Reject a missing or inactive required field before drawing randomness. |
 | Local interaction | Starting cell positions, populations, and interaction rules | Record kill marks by starting cell slot and consume draws on a trial RNG. Every starting attacker can act. |
 | Field response | Starting cells, concentrations in µM, and kill marks | Record fates by starting cell slot. All responses use concentrations before any exchange. |
-| Capacity projection | Starting volumes, staged fates, and growth and division rules | Read-only. Reject an oversized step and discard the trial RNG. A successful projection allows the scheduler to install the trial RNG and start committing effects. |
+| Active effect staging and capacity projection | Starting volumes, staged fates, and growth and division rules | Stage motion, capped volume, and birth proposals for active survivors. Count the same birth proposals used at commit. Reject an oversized step and discard the trial RNG. |
 | Exchange and fate commit | Staged fates, starting centers, and exchange rules | Apply exchange in storage order, update arrest flags, and remove deaths while retaining survivor order. Refresh the live-ID map after compaction. Interaction victims skip exchange. Field deaths exchange before removal. |
-| Movement, growth, and division | Surviving cells and their population rules | Update active cells’ centers and volumes, draw movement and division randomness, and allocate daughter IDs. Append and index daughters after traversal, making them visible to contact this step and to biological observations next step. |
+| Movement, growth, and division | Active survivors and their staged effects | Update centers and volumes, draw movement and division randomness, and allocate daughter IDs. Append and index daughters after traversal, making them visible to contact this step and to biological observations next step. |
 | Confinement and contact | Post-division centers and radii, domain bounds, and the selected mechanics settings | Clamp full spheres. Positional relaxation updates centers within each sweep. The spherical force phase accumulates against a fixed snapshot before committing displacement. Both modes use seeded draws for degenerate pairs. |
 | Field advance | Post-exchange concentrations, regional sources, and transport coefficients | Update mutable nodes for the next step’s observations. Fixed faces stay prescribed, and sealed faces evolve with no exterior exchange. |
 | Completed step | Successful scheduler return | Publish the new index. The runtime can read cells and fields together and samples step zero, configured intervals, and the final step. |
+
+### Rejection and retry
+
+The world checks for step-index overflow before entering the scheduler. The scheduler checks field dependencies before making any trial draw. The capacity check runs after observations and before the first commit. These three errors preserve the completed index, ordered cells, live-ID lookup, next ID, full concentration grids, and committed RNG. Timing callbacks can report phases completed during a rejected attempt.
+
+Retrying with the same state, rules, and fields repeats the same observations, draws, and rejection. The next trial starts from the last committed RNG, so failed attempts consume no randomness from the run. The capacity regression checks two attempts against the same starting colony and field. The public world regression checks that field dependency rejection leaves the completed index and visible state intact.
+
+The pinned BioDynaMo scheduler provides the reference for staged additions and removals. SomaSim fixes a single phase order, exposes newborns to same-step mechanics after the birth commit, and limits step rejection to checks before mutation. [BioDynaMo scheduling and visibility](../research/biodynamo.md#2-scheduling-and-visibility)
 
 ## Mathematical specification
 

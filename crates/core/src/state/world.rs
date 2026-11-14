@@ -24,7 +24,7 @@ impl World {
     /// entry point when loading a run through an adapter such as the shared runtime.
     ///
     /// # Parameters
-    /// - `bounds_um`:Lower and upper cubic wall coordinates in µm.
+    /// - `bounds_um`: Lower and upper cubic wall coordinates in µm.
     /// - `seed`: Seed for founder placement and subsequent draws.
     /// - `time_step_min`: Physical interval of one transition in minutes.
     /// - `populations`: Resolved founder and rule settings in declaration order.

@@ -5,3 +5,7 @@ Follow the [extensive Rust documentation standard](docs/development/source-docum
 Whenever you edit `crates/core/src/`, update the affected Rustdoc and inline explanations in the same change. Check callers and neighboring modules for comments that describe the old contract. Update the [world transition guide](docs/development/world-transition.md) when the change affects phase order, visibility, numerical behavior, or replay.
 
 Format each Rustdoc parameter entry as ``/// - `name`: Description.``
+
+## BioDynaMo reference
+
+Use the pinned BioDynaMo CPU implementation as the reference for SomaSim engine design and changes, including cell definitions, behavior composition, and inheritance. Consult the relevant upstream subsystem through the [BioDynaMo porting guide](docs/research/biodynamo.md). Document which upstream semantics SomaSim adopts, where it differs and why, and how the implementation is verified. For mechanisms without an upstream equivalent, document the scientific model and how it fits the engine's observation, effect, and commit phases.
