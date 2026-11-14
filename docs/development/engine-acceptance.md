@@ -42,3 +42,17 @@ Open `timing.json` at the run root for elapsed wall time in seconds. It records 
 In Studio, click **Run model**, then expand **Run files → Timing report** after the run finishes. Studio displays the JSON saved in the run directory.
 
 The report records completed steps, simulated minutes, and successfully exported snapshots. A run that fails or is cancelled after entering the simulation runtime attempts to write a partial report. Setup is null if it did not finish. Phase totals include completed work from any interrupted or rejected step. Use release builds when comparing timings. Timing reports are outside the frozen scientific output directories because wall time varies across runs. See the [benchmark instructions](../verification.md).
+
+## Mechanics profiling
+
+A release CLI run of `models/tumor-spheroid` under the `normal` condition, with seed 42 and one thread, completed 30 steps. On the profiling host, mechanics took 2.86 seconds. Linux `perf` sampled user-space task-clock time across the entire run and attributed approximately 43% of samples to `relax_contacts`, 27% to an iterator collection, and 12% to hashing. These are sampled function costs across the run, with inlining and symbol attribution affecting the breakdown. They point to contact relaxation and spatial lookup as candidates for closer measurement. This is one run on one host, so repeat measurements before evaluating an optimization.
+
+To reproduce, build the release CLI and use a fresh output directory.
+
+```sh
+cargo build --locked --release -p somasim-cli
+perf record -o /tmp/somasim-perf.data -e task-clock:u -- target/release/somasim run models/tumor-spheroid /tmp/somasim-profile-run --condition normal
+perf report -i /tmp/somasim-perf.data --stdio --no-children
+```
+
+The report includes the whole process. The run's `timing.json` supplies the separate mechanics phase time. Profiling permissions and available events depend on the host.

@@ -15,7 +15,7 @@ use super::{
     // Carry the resolved force settings without parsing model data here.
     SphericalMechanics,
     // Stage biological decisions before exchange or removal.
-    behavior::{CellState, Rules, killed_cells, observe_fates},
+    behavior::{ActiveEffects, CellState, Rules, killed_cells, observe_fates},
     // Constrain full spheres and resolve overlap after lifecycle commits.
     environment::mechanics::{confine, integrate_forces, relax_contacts},
     // Reuse ordered agent storage and shared geometry for motion and birth.
@@ -90,7 +90,9 @@ pub(super) fn step(
             // Check every field dependency across the rule sets.
             .flat_map(|rule| &rule.field_rules)
             // Require the slot to exist and contain an active grid.
-            .all(|rule| fields.get(rule.field_index).is_some_and(Option::is_some)),
+            .all(|rule| fields
+                .get(rule.exchange.field.0)
+                .is_some_and(Option::is_some)),
         // Report the unresolved dependency before any state changes.
         "cell rule references an unavailable scalar field"
     );
@@ -110,10 +112,26 @@ pub(super) fn step(
     let states = observe_fates(&agents.cells, rules, fields, &killed);
     // Close the read-only field observation phase.
     observe(StepPhase::FieldSensing, started.elapsed());
-    // Time the capacity projection before any commit.
+    // Measure effect staging together with capacity projection.
     started = Instant::now();
-    // Reject an oversized projected generation before committing the trial draws.
-    check_capacity(&agents.cells, rules, &states)?;
+    // Stage active effects by original slot so deaths and arrest suppress division.
+    let max_volume = sphere_volume(bounds_um[1] - bounds_um[0]);
+    // Keep the starting slots until exchange and removal have committed.
+    let effects: Vec<_> = agents
+        .cells
+        .iter()
+        .enumerate()
+        .map(|(index, cell)| {
+            // A skipped fate pass preserves any existing arrest flag.
+            let active = states
+                .get(index)
+                .map_or(!cell.arrested, |state| *state == CellState::Growing);
+            // Dead and arrested cells emit no active effects and consume no draws.
+            active.then(|| rules[cell.population.index()].active_effects(cell, max_volume))
+        })
+        .collect();
+    // Count the same staged divisions that will be committed.
+    check_capacity(agents.cells.len(), &states, &effects)?;
     // Report capacity only when it passes.
     observe(StepPhase::CapacityCheck, started.elapsed());
     // Begin timing the lifecycle commit.
@@ -127,7 +145,7 @@ pub(super) fn step(
     // Time the active behaviors before mechanics.
     started = Instant::now();
     // Update active survivors and append staged daughters before resolving geometry.
-    move_grow_and_divide(agents, rules, bounds_um, rng);
+    move_grow_and_divide(agents, effects.into_iter().flatten(), bounds_um, rng);
     // Close the growth phase after all births are visible.
     observe(StepPhase::MovementGrowthDivision, started.elapsed());
     // Include wall handling in the mechanics measurement.
@@ -163,74 +181,43 @@ pub(super) fn step(
     Ok(())
 }
 
-/// Project survivors and daughters from the planned fates before assigning IDs or changing
-/// storage. Deaths free capacity in the same step, and populations at or below half the limit
-/// can skip projection because each existing cell can produce at most one daughter.
+/// Check that the committed generation will fit before applying any staged effects.
 ///
 /// # Parameters
-/// - `cells` — Starting live cells used to predict the next generation.
-/// - `rules` — Resolved per-population growth and division settings.
-/// - `states` — Fates in starting-slot order, or an empty slice to use existing arrest flags.
+/// - `existing` — Starting live count.
+/// - `states` — Starting-slot fates, empty when sensing can be skipped.
+/// - `effects` — Active proposals by starting slot, with at most one birth per cell.
 ///
 /// # Returns
-/// Success when predicted live count fits the engine capacity.
+/// Success when the projected live count fits the engine capacity.
 ///
 /// # Errors
-/// Returns an error if the step would exceed the live-cell limit.
-fn check_capacity(cells: &[Cell], rules: &[Rules], states: &[CellState]) -> Result<()> {
-    // Count the original generation before any fates are committed.
-    let existing = cells.len();
-    // Below this bound, even one daughter per existing cell fits.
+/// Returns an error when surviving cells and staged births would exceed capacity.
+fn check_capacity(
+    existing: usize,
+    states: &[CellState],
+    effects: &[Option<ActiveEffects>],
+) -> Result<()> {
+    // Below this bound even a birth from every starting cell fits.
     if existing > MAX_CELLS / 2 {
-        // Each existing cell can add at most one daughter, so only larger colonies need a projection.
-        // Compute the exact population size for the potentially oversized case.
-        let next_count = cells
-            // Read each agent without modifying its state.
+        // Both kinds of death free space before births.
+        let deaths = states
             .iter()
-            // Use the starting slot to recover its staged fate.
-            .enumerate()
-            // Predict how many live cells this agent contributes.
-            .map(|(i, cell)| {
-                // Use the same growth and division inputs as the commit phase.
-                let rule = &rules[cell.population.index()];
-                // Fall back to the current arrest flag when no fate pass ran.
-                let state = states.get(i).copied().unwrap_or(if cell.arrested {
-                    // An already arrested cell still occupies one slot.
-                    CellState::Arrested
-                // An unmarked active cell can reach its division threshold.
-                } else {
-                    // Use the active projection for that cell.
-                    CellState::Growing
-                });
-                // Count survivors and births according to the fate that will be committed.
-                match state {
-                    // Both kinds of death release one existing slot.
-                    CellState::Dead | CellState::Killed => 0,
-                    // Arrest preserves the cell and suppresses division.
-                    CellState::Arrested => 1,
-                    // Active cells survive and may add one daughter.
-                    CellState::Growing => {
-                        // Count the parent plus the threshold test converted to zero or one.
-                        1 + usize::from(
-                            // A missing division threshold cannot produce a daughter.
-                            rule.division_volume
-                                // Compare the same post-growth volume to the threshold as the commit phase.
-                                .is_some_and(|limit| cell.volume_um3 + rule.per_step >= limit),
-                        )
-                    }
-                }
-            })
-            // Total the predicted live cells across all original slots.
-            .sum::<usize>();
-        // Enforce the capacity before any ID or field mutation.
+            .filter(|state| matches!(state, CellState::Dead | CellState::Killed))
+            .count();
+        // Count the same proposals that will reserve IDs during commit.
+        let births = effects
+            .iter()
+            .flatten()
+            .filter(|effect| effect.divide)
+            .count();
+        // Reject before writing cells, fields, or the random stream.
         ensure!(
-            // Exact capacity is legal.
-            next_count <= MAX_CELLS,
-            // Report the configured ceiling so callers can revise the model.
+            existing - deaths + births <= MAX_CELLS,
             "division would exceed the Rust backend limit of {MAX_CELLS} live cells"
         );
     }
-    // Allow commit after the bound or exact projection passes.
+    // Permit the commit once the upper bound or exact count passes.
     Ok(())
 }
 
@@ -266,9 +253,11 @@ fn apply_cell_states(
                 return false;
             }
             // Apply only the exchange rules declared by the cell’s population.
-            for rule in &rules[cell.population.index()].field_rules {
+            for behavior in &rules[cell.population.index()].field_rules {
+                // Apply the resolved write in declaration order at the starting position.
+                let effect = behavior.exchange;
                 // Resolve the target grid through its declaration slot.
-                let field = fields[rule.field_index]
+                let field = fields[effect.field.0]
                     // Acquire mutable access only now that every observation is complete.
                     .as_mut()
                     // Rely on field-slot validation at step entry.
@@ -278,9 +267,9 @@ fn apply_cell_states(
                     // Use the same starting position that was used for sensing.
                     cell.position_um,
                     // Limit uptake by the concentration available at the node.
-                    rule.consume_um_per_step,
+                    effect.uptake,
                     // Deposit the resolved amount as a concentration increment.
-                    rule.secrete_um_per_step,
+                    effect.secretion,
                 );
             }
             // Update the persistent flag so a cell can recover if conditions improve.
@@ -297,7 +286,7 @@ fn apply_cell_states(
 ///
 /// # Parameters
 /// - `agents` — Mutable survivor storage and next available agent ID.
-/// - `rules` — Resolved movement, growth, and division parameters indexed by population ID.
+/// - `effects` — Staged proposals in the same order as active survivors.
 /// - `bounds_um` — Lower and upper cubic bounds in µm.
 /// - `rng` — Committed stream used for enabled movement and actual divisions.
 ///
@@ -305,12 +294,10 @@ fn apply_cell_states(
 /// Mutates active survivors and appends and indexes newborns after parent traversal.
 fn move_grow_and_divide(
     agents: &mut Agents,
-    rules: &[Rules],
+    mut effects: impl Iterator<Item = ActiveEffects>,
     bounds_um: [f64; 2],
     rng: &mut SmallRng,
 ) {
-    // Cap non-dividing growth at the largest sphere the cube can contain.
-    let max_volume = sphere_volume(bounds_um[1] - bounds_um[0]);
     // Daughters enter contact this step and run their first biological actions next step.
     let mut daughters = Vec::new();
     // Visit survivors in stable order to preserve random draw assignment.
@@ -320,28 +307,21 @@ fn move_grow_and_divide(
             // Leave the cell available for confinement and contact.
             continue;
         }
-        // Resolve the shared per-step settings by population.
-        let rule = &rules[cell.population.index()];
+        // Stable compaction preserves the order of the corresponding proposals.
+        let effect = effects.next().expect("one proposal per active survivor");
         // Consume a random movement sample only for enabled motion.
-        if rule.movement_um > 0.0 {
+        if effect.movement_um > 0.0 {
             // Use the same center bounds along all three axes.
             let [min, max] = bounds_um;
             // Scale the isotropic offset by the configured maximum distance.
-            let position = Vector3::from(cell.position_um) + sample_ball(rng) * rule.movement_um;
+            let position = Vector3::from(cell.position_um) + sample_ball(rng) * effect.movement_um;
             // Clamp the center now and leave radius-aware confinement until size changes finish.
             cell.position_um = position.map(|coordinate| coordinate.clamp(min, max)).into();
         }
-        // Use volume as the authoritative size so division can conserve it.
-        cell.volume_um3 =
-            // Stop growth at the division threshold or the domain volume cap.
-            (cell.volume_um3 + rule.per_step).min(rule.division_volume.unwrap_or(max_volume));
-        // Test whether this active cell reached its division threshold.
-        if rule
-            // Only configured populations can divide.
-            .division_volume
-            // Include exact equality, matching the capacity projection.
-            .is_some_and(|limit| cell.volume_um3 >= limit)
-        {
+        // Commit the volume that capacity projection used.
+        cell.volume_um3 = effect.volume_um3;
+        // Allocate a daughter only when the staged threshold decision requests it.
+        if effect.divide {
             // Draw the daughter axis only when division actually occurs.
             let direction = sample_direction(rng);
             // Give the retained parent half the capped pre-division volume.

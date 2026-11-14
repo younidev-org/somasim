@@ -134,3 +134,84 @@ fn rejected_step_keeps_the_world_at_its_last_completed_state() {
     assert_eq!(world.cells()[0].diameter_um(), 1.0);
     assert_eq!(world.fields()[0].as_ref().unwrap().range_um(), [0.0; 2]);
 }
+
+/// Compete for one node with a cell that would otherwise divide. Its final
+/// secretion can feed the next cell's uptake, but cannot change that cell's
+/// already observed arrest decision.
+#[test]
+fn field_death_blocks_division_and_exchanges_commit_in_cell_order() {
+    let bounds = [-20.0, 20.0];
+    let field = ScalarField::new(bounds, 5, [1.0; 2], 0.0, 0.0).unwrap();
+    let victim = Population {
+        count: 1,
+        center_um: [0.0; 3],
+        radius_um: 0.0,
+        diameter_um: 2.0,
+        movement_um: 0.0,
+        growth_um3_per_step: 0.0,
+        divide_at_um: Some(2.0),
+        field_rules: vec![FieldRule {
+            field_index: 0,
+            consume_um_per_step: 4.0,
+            secrete_um_per_step: 4.0,
+            arrest_below_um: None,
+            die_below_um: Some(2.0),
+        }],
+        interaction: None,
+    };
+    let receiver = Population {
+        interaction: None,
+        divide_at_um: None,
+        field_rules: vec![FieldRule {
+            field_index: 0,
+            consume_um_per_step: 3.0,
+            secrete_um_per_step: 1.0,
+            arrest_below_um: Some(2.0),
+            die_below_um: None,
+        }],
+        ..victim
+    };
+
+    let mut world = World::from_resolved(
+        bounds,
+        42,
+        1.0,
+        &[victim, receiver],
+        vec![Some(field)],
+        None,
+    )
+    .unwrap();
+    world.step().unwrap();
+
+    // Death beats division while preserving the final exchange: 1 → 4 → 2.
+    assert!(world.cell(1).is_none());
+    assert!(world.cell(3).is_none());
+    assert!(world.cell(2).unwrap().arrested);
+    assert_eq!(world.fields()[0].as_ref().unwrap().range_um(), [1.0, 2.0]);
+}
+
+/// Reject a missing grid dependency during checked construction, even when the
+/// population has no founders. A declaration still defines executable rules.
+#[test]
+fn checked_world_rejects_unavailable_field_before_stepping() {
+    let population = Population {
+        count: 0,
+        center_um: [0.0; 3],
+        radius_um: 0.0,
+        diameter_um: 1.0,
+        movement_um: 0.0,
+        growth_um3_per_step: 0.0,
+        divide_at_um: None,
+        field_rules: vec![FieldRule {
+            field_index: 0,
+            consume_um_per_step: 1.0,
+            secrete_um_per_step: 0.0,
+            arrest_below_um: None,
+            die_below_um: None,
+        }],
+        interaction: None,
+    };
+
+    let result = World::from_resolved([-20.0, 20.0], 42, 1.0, &[population], vec![None], None);
+    assert!(result.is_err_and(|error| error.to_string().contains("unavailable scalar field")));
+}

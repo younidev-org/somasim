@@ -163,6 +163,39 @@ impl FieldRule {
     }
 }
 
+/// Lifecycle effects selected from one starting cell before the scheduler commits.
+pub(super) struct ActiveEffects {
+    /// Maximum isotropic displacement in µm. The commit draws in survivor order.
+    pub(super) movement_um: f64,
+    /// Capped volume in µm³ before any daughter volume is allocated.
+    pub(super) volume_um3: f64,
+    /// Whether the post-growth volume triggers one birth.
+    pub(super) divide: bool,
+}
+
+/// Declaration-order address of a scalar grid in a resolved population.
+#[derive(Clone, Copy)]
+pub(super) struct FieldId(pub(super) usize);
+
+/// A field write requested at a cell’s starting center.
+#[derive(Clone, Copy)]
+pub(super) struct ExchangeEffect {
+    /// Stable target slot in the world’s field array.
+    pub(super) field: FieldId,
+    /// Requested removal in µM at the sampled node.
+    pub(super) uptake: f64,
+    /// Addition in µM after uptake.
+    pub(super) secretion: f64,
+}
+
+/// A resolved field behavior couples one observation with its exchange proposal.
+pub(super) struct FieldBehavior {
+    /// Ordered exchange emitted when the cell is eligible to write.
+    pub(super) exchange: ExchangeEffect,
+    /// Thresholds evaluated against the pre-exchange field.
+    response: FieldRule,
+}
+
 /// Owned parameters shared by all cells in a resolved population.
 pub(super) struct Rules {
     /// Maximum movement offset in µm for one active step.
@@ -172,13 +205,41 @@ pub(super) struct Rules {
     /// Optional division threshold in µm³, matching the unit used by growth.
     pub(super) division_volume: Option<f64>,
     /// Resolved field rules retained in declaration order for exchange.
-    pub(super) field_rules: Vec<FieldRule>,
+    pub(super) field_rules: Vec<FieldBehavior>,
     /// Active attack rule, if its probability and target set permit an effect.
     pub(super) interaction: Option<InteractionRule>,
 }
 
 // Resolve founder configuration into the representation used during stepping.
 impl Rules {
+    /// Evaluate movement, growth, and division in that order against the starting
+    /// volume. The scheduler calls this only for active survivors and uses the same
+    /// proposed birth for capacity projection and commit.
+    ///
+    /// # Parameters
+    /// - `self` — Ordered settings shared by a population.
+    /// - `cell` — Starting cell whose volume drives growth, in µm³.
+    /// - `max_volume` — Maximum nondividing sphere volume in µm³.
+    ///
+    /// # Returns
+    /// Proposed motion, volume, and birth, with randomness deferred until commit.
+    pub(super) fn active_effects(&self, cell: &Cell, max_volume: f64) -> ActiveEffects {
+        // Division compares the capped post-growth volume to the same threshold.
+        let volume_um3 =
+            (cell.volume_um3 + self.per_step).min(self.division_volume.unwrap_or(max_volume));
+        // Emit one proposal so the capacity check and commit agree at exact equality.
+        ActiveEffects {
+            // Preserve RNG order by carrying the movement distance until commit.
+            movement_um: self.movement_um,
+            // Use volume as the authoritative size for growth and division.
+            volume_um3,
+            // Only populations configured to divide can propose births.
+            divide: self
+                .division_volume
+                .is_some_and(|limit| volume_um3 >= limit),
+        }
+    }
+
     /// Resolve the settings reused by all cells in one population. Convert the diameter
     /// threshold into volume once and drop inactive attacks so the scheduler can avoid
     /// unnecessary neighbor work.
@@ -198,7 +259,23 @@ impl Rules {
             // Compare against the same volume used for growth and daughter allocation.
             division_volume: population.divide_at_um.map(sphere_volume),
             // Own the resolved field rules after the input declarations go out of scope.
-            field_rules: population.field_rules.clone(),
+            field_rules: population
+                .field_rules
+                .iter()
+                .map(|rule| FieldBehavior {
+                    // Cache the typed target and per-step exchange for every cell sharing this rule.
+                    exchange: ExchangeEffect {
+                        // Keep the declaration slot stable even when unrelated fields are inactive.
+                        field: FieldId(rule.field_index),
+                        // Defer the availability clamp until ordered commit.
+                        uptake: rule.consume_um_per_step,
+                        // Keep secretion separate because earlier writes can feed later uptake.
+                        secretion: rule.secrete_um_per_step,
+                    },
+                    // Copy the thresholds once during resolution.
+                    response: *rule,
+                })
+                .collect(),
             // Retain only interactions that can change the world.
             interaction: population
                 // An absent interaction means this population cannot attack.
@@ -320,13 +397,13 @@ pub(super) fn observe_fates(
                 // Read only the fields this population has configured.
                 for rule in &rules[cell.population.index()].field_rules {
                     // Resolve the declaration slot before sampling.
-                    let field = fields[rule.field_index]
+                    let field = fields[rule.exchange.field.0]
                         // Borrow the grid so later cells see the same pre-exchange values.
                         .as_ref()
                         // Rely on the scheduler’s field-slot check before observation.
                         .expect("available scalar field");
                     // Evaluate the concentration at the starting center.
-                    match rule.response(field.sample(cell.position_um)) {
+                    match rule.response.response(field.sample(cell.position_um)) {
                         // A lethal observation wins over any previous arrest.
                         CellState::Dead => return CellState::Dead,
                         // Retain arrest while checking other fields for death.

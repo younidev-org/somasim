@@ -144,19 +144,30 @@ pub(crate) fn run(
                     .transpose()
             })
             .collect::<Result<Vec<_>>>()?;
-        let mut world = World::new(bounds, model.experiment.seed, &populations, fields)?;
-        // Select the force phase only when the archived experiment requests it.
-        if let Some(settings) = &record.spherical_mechanics {
-            // Use the same physical time step as the rest of the resolved experiment.
-            world = world.with_spherical_mechanics(SphericalMechanics {
+        // The supervisor checks effective force settings against the validated source.
+        let mechanics = record
+            .spherical_mechanics
+            .as_ref()
+            .map(|settings| SphericalMechanics {
+                // Use the same interval as biological rates and field transport.
                 time_step_min: dt,
+                // Resolve the displacement gate and cap before entering the scheduler.
                 adherence: settings.adherence,
                 max_displacement_um: settings.max_displacement_um,
+                // Use the recorded validated force law for lookup and integration.
                 interaction_margin_um: settings.coefficients.interaction_margin_um,
                 repulsion: settings.coefficients.repulsion,
                 attraction: settings.coefficients.attraction,
             });
-        }
+        // Reject inconsistent engine inputs before seeding founders or opening result files.
+        let mut world = World::from_resolved(
+            bounds,
+            model.experiment.seed,
+            dt,
+            &populations,
+            fields,
+            mechanics,
+        )?;
         let mut output =
             results::Writer::new(root, record, if legacy { &[] } else { declarations })?;
         let directory = root.join("vtk");

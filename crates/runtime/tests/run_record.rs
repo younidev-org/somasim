@@ -62,3 +62,26 @@ fn opens_archived_results_without_an_engine_installation() {
     );
     assert!(!path.join(".lock").exists());
 }
+
+/// An invalid physical step interval must fail source validation before the
+/// supervisor creates a run directory or hands anything to the engine.
+#[test]
+fn invalid_time_step_is_rejected_before_run_preparation() {
+    let model = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../models/cell-division");
+    let mut sources = Sources::read(&model).unwrap();
+    let step_line = sources
+        .experiment
+        .lines()
+        .find(|line| line.starts_with("time_step_min:"))
+        .unwrap();
+    sources.experiment = sources
+        .experiment
+        .replacen(step_line, "time_step_min: 0", 1);
+    let work = tempfile::tempdir().unwrap();
+    let output = work.path().join("run");
+
+    let result = Run::prepare(&output, &sources, None);
+
+    assert!(result.is_err_and(|error| format!("{error:#}").contains("time_step_min")));
+    assert!(!output.exists());
+}
