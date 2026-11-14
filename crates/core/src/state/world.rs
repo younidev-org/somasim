@@ -98,6 +98,28 @@ impl World {
                     ),
                 "invalid geometry or lifecycle settings for population {index}"
             );
+            // Verify explicit division settings before any cell can stage a birth.
+            if let Some(rule) = population.division {
+                // The resolved axis is unit length and the ratio preserves positive volumes.
+                ensure!(
+                    population.divide_at_um.is_some()
+                        && (1e-6..=1e6).contains(&rule.daughter_to_parent_ratio)
+                        && rule.axis.is_none_or(|axis| {
+                            // Check normalization within floating-point rounding error.
+                            (axis.iter().map(|v| v * v).sum::<f64>() - 1.0).abs() <= 1e-12
+                        }),
+                    "invalid division settings for population {index}"
+                );
+            }
+            // Check the directed speed and the grid it will observe before exchange.
+            if let Some(rule) = population.chemotaxis {
+                // Inactive slots cannot satisfy a gradient dependency.
+                ensure!(
+                    (0.0..=width).contains(&rule.movement_um)
+                        && fields.get(rule.field_index).is_some_and(Option::is_some),
+                    "invalid chemotaxis settings for population {index}"
+                );
+            }
             // Validate attack settings before the scheduler can query neighbors.
             if let Some(rule) = &population.interaction {
                 // Target slots refer to this same declaration list.

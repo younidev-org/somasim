@@ -168,3 +168,22 @@ fn zero_flux_face_supports_exchange_sources_and_decay() {
     assert_eq!(field.sample([0.0; 3]), 2.0);
     assert_eq!(field.sample([4.0; 3]), 0.5);
 }
+
+/// Verify the physical axis order and stencil against a linear concentration
+/// function whose derivatives are the same at interior and face nodes.
+#[test]
+fn linear_and_flat_gradients_match_at_faces_and_interior() {
+    let mut field =
+        ScalarField::with_boundary([0.0, 4.0], 3, 0.0, FieldBoundary::ZeroFlux, 0.0, 0.0).unwrap();
+    assert_eq!(field.gradient([2.0; 3]), [0.0; 3]);
+    for x in [0.0, 2.0, 4.0] {
+        for y in [0.0, 2.0, 4.0] {
+            for z in [0.0, 2.0, 4.0] {
+                field.configure_region(|p| p == [x, y, z], Some(x + 2.0 * y + 3.0 * z), 0.0);
+            }
+        }
+    }
+    for position in [[2.0; 3], [0.0; 3], [4.0; 3], [0.0, 2.0, 4.0]] {
+        assert_eq!(field.gradient(position), [1.0, 2.0, 3.0]);
+    }
+}

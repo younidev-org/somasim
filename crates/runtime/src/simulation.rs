@@ -7,8 +7,8 @@ use crate::{
 };
 use anyhow::{Context, Result, ensure};
 use somasim_core::{
-    FieldBoundary, FieldRule, InteractionRule, Population, PopulationId, ScalarField,
-    SphericalMechanics, StepPhase, World,
+    ChemotaxisRule, DivisionRule, FieldBoundary, FieldRule, InteractionRule, Population,
+    PopulationId, ScalarField, SphericalMechanics, StepPhase, World,
 };
 use somasim_model::FieldBoundaryPolicy;
 use somasim_validator::ValidatedModel;
@@ -66,6 +66,33 @@ pub(crate) fn run(
                     diameter_um: cell.diameter_um,
                     growth_um3_per_step: cell.growth_um3_per_min * dt,
                     divide_at_um: cell.divide_at_um,
+                    // Normalize a supplied axis once, scaling first to avoid overflow.
+                    division: cell.division.as_ref().map(|rule| DivisionRule {
+                        // The event ratio is independent of time step and geometry.
+                        daughter_to_parent_ratio: rule.daughter_to_parent_ratio,
+                        // A missing axis retains the seeded direction at birth.
+                        axis: rule.axis.map(|axis| {
+                            // Validation guarantees a finite nonzero maximum component.
+                            let scale = axis.iter().copied().map(f64::abs).fold(0.0, f64::max);
+                            // At least one scaled component has absolute magnitude one.
+                            let scaled = axis.map(|v| v / scale);
+                            // Store one unit vector shared by all cells of this population.
+                            let norm = scaled.iter().map(|v| v * v).sum::<f64>().sqrt();
+                            // Preserve the authored direction in physical coordinates.
+                            scaled.map(|v| v / norm)
+                        }),
+                    }),
+                    // Resolve the named gradient field to its declaration slot.
+                    chemotaxis: cell.chemotaxis.as_ref().map(|rule| ChemotaxisRule {
+                        // Source validation ensures this field exists.
+                        field_index: model
+                            .fields()
+                            .iter()
+                            .position(|field| field.name == rule.field)
+                            .expect("validated chemotaxis field"),
+                        // The authored distance is already expressed per step.
+                        movement_um: rule.movement_um,
+                    }),
                     movement_um: cell.movement_um,
                     interaction: cell.interaction.as_ref().map(|rule| InteractionRule {
                         radius_um: rule.radius_um,
@@ -110,9 +137,10 @@ pub(crate) fn run(
                     || supply.concentrations[0] != supply.concentrations[1]
                     || field.diffusion_um2_per_min > 0.0
                     || field.decay_per_min > 0.0
-                    || populations
-                        .iter()
-                        .any(|p| p.field_rules.iter().any(|rule| rule.field_index == index));
+                    || populations.iter().any(|p| {
+                        p.field_rules.iter().any(|rule| rule.field_index == index)
+                            || p.chemotaxis.is_some_and(|rule| rule.field_index == index)
+                    });
                 active
                     .then(|| {
                         // Resolve the declaration policy with the selected condition's supply.

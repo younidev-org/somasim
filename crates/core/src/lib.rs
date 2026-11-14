@@ -14,7 +14,9 @@ mod scheduler;
 mod state;
 
 /// Expose the typed inputs needed to configure populations before constructing a world.
-pub use behavior::{FieldRule, InteractionRule, Population, PopulationId};
+pub use behavior::{
+    ChemotaxisRule, DivisionRule, FieldRule, InteractionRule, Population, PopulationId,
+};
 /// Expose concentration grids and the parameters for optional force integration.
 pub use environment::{FieldBoundary, ScalarField, SphericalMechanics};
 /// Expose the live cell view and the two owners used to advance simulations.

@@ -20,6 +20,8 @@ fn population(count: u32) -> Population {
         movement_um: 0.0,
         growth_um3_per_step: 0.0,
         divide_at_um: None,
+        division: None,
+        chemotaxis: None,
         field_rules: Vec::new(),
         interaction: None,
     }
@@ -528,4 +530,55 @@ fn cell_state(cell: &Cell) -> (u64, PopulationId, [f64; 3], f64, bool) {
         cell.volume_um3,
         cell.arrested,
     )
+}
+
+/// Observe the division placement without contact forces and verify that the
+/// newborn first exchanges on the second step.
+#[test]
+fn asymmetric_division_preserves_identity_volume_and_deferred_behavior() {
+    let bounds = [-80.0, 80.0];
+    let mut rules = population(1);
+    rules.divide_at_um = Some(8.0);
+    rules.division = Some(crate::DivisionRule {
+        daughter_to_parent_ratio: 3.0,
+        axis: Some([1.0, 0.0, 0.0]),
+    });
+    rules.field_rules.push(FieldRule {
+        field_index: 0,
+        consume_um_per_step: 0.0,
+        secrete_um_per_step: 1.0,
+        arrest_below_um: None,
+        die_below_um: None,
+    });
+    let mut fields = [Some(
+        ScalarField::new(bounds, 5, [0.0; 2], 0.0, 0.0).unwrap(),
+    )];
+    let no_force = SphericalMechanics {
+        interaction_margin_um: 0.0,
+        repulsion: 0.0,
+        attraction: 0.0,
+        time_step_min: 1.0,
+        adherence: 0.0,
+        max_displacement_um: 1.0,
+    };
+    let mut colony = Colony::new(bounds, 42, &[rules]).unwrap();
+    let starting_volume = colony.cell(1).unwrap().volume_um3;
+
+    colony
+        .step_with_mechanics(&mut fields, Some(no_force), &mut |_, _| {})
+        .unwrap();
+
+    let parent = colony.cell(1).unwrap();
+    let daughter = colony.cell(2).unwrap();
+    assert_eq!(parent.population, daughter.population);
+    assert_eq!(parent.volume_um3 + daughter.volume_um3, starting_volume);
+    assert_eq!(daughter.volume_um3, 3.0 * parent.volume_um3);
+    assert!((parent.position_um[0] + 0.75).abs() < 1e-12);
+    assert!((daughter.position_um[0] - 0.25).abs() < 1e-12);
+    assert_eq!(fields[0].as_ref().unwrap().sample([0.0; 3]), 1.0);
+
+    colony
+        .step_with_mechanics(&mut fields, Some(no_force), &mut |_, _| {})
+        .unwrap();
+    assert_eq!(fields[0].as_ref().unwrap().sample([0.0; 3]), 3.0);
 }

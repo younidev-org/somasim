@@ -413,6 +413,40 @@ pub fn validate(model: Model) -> Result<ValidatedModel> {
             require("division", &path)?;
             number_at(diameter, cell.diameter_um, width, "divide_at_um")?;
         }
+        // An explicit event requires an enabled division threshold.
+        if let Some(rule) = &cell.division {
+            // Reject unused settings so authored intent matches execution.
+            ensure!(
+                cell.divide_at_um.is_some(),
+                "{path}.division requires divide_at_um"
+            );
+            // Bound extreme ratios so both shares retain representable positive volume.
+            number_at(
+                rule.daughter_to_parent_ratio,
+                1e-6,
+                1e6,
+                "division.daughter_to_parent_ratio",
+            )?;
+            // A fixed direction must be finite and nonzero before runtime normalization.
+            ensure!(
+                rule.axis.is_none_or(
+                    |axis| axis.iter().all(|v| v.is_finite()) && axis.iter().any(|&v| v != 0.0)
+                ),
+                "{path}.division.axis: expected a finite nonzero vector"
+            );
+        }
+        // Directed motion uses the same movement capability as isotropic motion.
+        if let Some(rule) = &cell.chemotaxis {
+            // Reject unsupported experiments and bound displacement per transition.
+            require("movement", &path)?;
+            number_at(rule.movement_um, 0.0, width, "chemotaxis.movement_um")?;
+            // Resolve only to a declared scalar field.
+            ensure!(
+                fields.iter().any(|field| field.name == rule.field),
+                "{path}.chemotaxis.field: unknown field {}",
+                rule.field
+            );
+        }
         let mut rules = Vec::new();
         if let Some(rule) = &cell.oxygen {
             ensure!(

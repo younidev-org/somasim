@@ -87,12 +87,14 @@ pub(super) fn step(
         rules
             // Walk rule sets in their resolved declaration order.
             .iter()
-            // Check every field dependency across the rule sets.
-            .flat_map(|rule| &rule.field_rules)
-            // Require the slot to exist and contain an active grid.
-            .all(|rule| fields
-                .get(rule.exchange.field.0)
-                .is_some_and(Option::is_some)),
+            // Include both exchange and gradient observations in field dependency checks.
+            .all(|rule| rule
+                .field_rules
+                .iter()
+                .map(|rule| rule.exchange.field.0)
+                .chain(rule.chemotaxis.map(|rule| rule.field_index))
+                // Require each slot to exist and contain an active grid.
+                .all(|slot| fields.get(slot).is_some_and(Option::is_some))),
         // Report the unresolved dependency before any state changes.
         "cell rule references an unavailable scalar field"
     );
@@ -127,7 +129,7 @@ pub(super) fn step(
                 .get(index)
                 .map_or(!cell.arrested, |state| *state == CellState::Growing);
             // Dead and arrested cells emit no active effects and consume no draws.
-            active.then(|| rules[cell.population.index()].active_effects(cell, max_volume))
+            active.then(|| rules[cell.population.index()].active_effects(cell, fields, max_volume))
         })
         .collect();
     // Count the same staged divisions that will be committed.
@@ -310,11 +312,21 @@ fn move_grow_and_divide(
         // Stable compaction preserves the order of the corresponding proposals.
         let effect = effects.next().expect("one proposal per active survivor");
         // Consume a random movement sample only for enabled motion.
-        if effect.movement_um > 0.0 {
+        if effect.movement_um > 0.0 || effect.directed_um != [0.0; 3] {
             // Use the same center bounds along all three axes.
             let [min, max] = bounds_um;
             // Scale the isotropic offset by the configured maximum distance.
-            let position = Vector3::from(cell.position_um) + sample_ball(rng) * effect.movement_um;
+            let mut position = Vector3::from(cell.position_um);
+            // Preserve the random draw assignment and arithmetic of random-only motion.
+            if effect.movement_um > 0.0 {
+                // Random motion contributes at most its configured distance.
+                position += sample_ball(rng) * effect.movement_um;
+            }
+            // Add directed motion to the same displacement before clamping to the domain.
+            if effect.directed_um != [0.0; 3] {
+                // The sum is bounded by the sum of the configured distances.
+                position += Vector3::from(effect.directed_um);
+            }
             // Clamp the center now and leave radius-aware confinement until size changes finish.
             cell.position_um = position.map(|coordinate| coordinate.clamp(min, max)).into();
         }
@@ -322,18 +334,55 @@ fn move_grow_and_divide(
         cell.volume_um3 = effect.volume_um3;
         // Allocate a daughter only when the staged threshold decision requests it.
         if effect.divide {
-            // Draw the daughter axis only when division actually occurs.
-            let direction = sample_direction(rng);
-            // Give the retained parent half the capped pre-division volume.
-            cell.volume_um3 *= 0.5;
-            // Equal offsets by the new radius make the equal-volume daughters tangent before walls.
-            let offset = (direction * cell.diameter_um()) / 2.0;
-            // Preserve the original center as the midpoint of the pair.
+            // Preserve the post-movement center as the reference point for both offsets.
             let center = Vector3::from(cell.position_um);
-            // Place the new daughter on the positive side of the axis.
-            let position_um = (center + offset).into();
-            // Move the retained parent the same distance in the opposite direction.
-            cell.position_um = (center - offset).into();
+            // Explicit events use BioDynaMo's ratio-weighted placement.
+            let (position_um, daughter_volume) = if let Some(rule) = effect.division {
+                // Use the fixed axis when supplied, otherwise draw a seeded unit vector.
+                let direction = rule
+                    .axis
+                    .map_or_else(|| sample_direction(rng), Vector3::from);
+                // BioDynaMo uses the pre-division radius to scale the separation.
+                let separation = cell.diameter_um() / 8.0;
+                // Convert the ratio to separate volume shares without subtracting nearly equal values.
+                let parent_fraction = 1.0 / (1.0 + rule.daughter_to_parent_ratio);
+                // Use the product to preserve the smaller share for very small ratios.
+                let daughter_fraction = parent_fraction * rule.daughter_to_parent_ratio;
+                // Shift the retained parent by the daughter's share of the separation.
+                cell.position_um = (center - direction * (separation * daughter_fraction)).into();
+                // Preserve total volume by giving the larger share the residual.
+                let total = cell.volume_um3;
+                // Use the smaller share directly to avoid cancellation.
+                let daughter_volume = if parent_fraction < daughter_fraction {
+                    // Retain the smaller parent share before taking the residual.
+                    cell.volume_um3 = total * parent_fraction;
+                    // Give the daughter the remaining volume.
+                    total - cell.volume_um3
+                } else {
+                    // Compute the smaller daughter share directly.
+                    let daughter = total * daughter_fraction;
+                    // Give the parent the remaining volume.
+                    cell.volume_um3 = total - daughter;
+                    // Carry the daughter share to the birth commit.
+                    daughter
+                };
+                // Shift the daughter by the parent's share of the separation.
+                (
+                    (center + direction * (separation * parent_fraction)).into(),
+                    daughter_volume,
+                )
+            } else {
+                // Keep the existing seeded equal split and tangent placement for old models.
+                let direction = sample_direction(rng);
+                // Allocate equal volumes with the original arithmetic.
+                cell.volume_um3 *= 0.5;
+                // Preserve the original offset computation and roundoff.
+                let offset = (direction * cell.diameter_um()) / 2.0;
+                // Shift the parent opposite the sampled direction.
+                cell.position_um = (center - offset).into();
+                // Give the daughter the same volume at the opposite offset.
+                ((center + offset).into(), cell.volume_um3)
+            };
             // Stage the newborn outside the current traversal.
             daughters.push(Cell {
                 // Assign a fresh identity even if an earlier death freed a slot.
@@ -344,8 +393,8 @@ fn move_grow_and_divide(
                 population: cell.population,
                 // Defer the daughter’s first fate observation until the following step.
                 arrested: false,
-                // Give both descendants the same volume to preserve the total.
-                volume_um3: cell.volume_um3,
+                // Commit the volume assigned by the selected division policy.
+                volume_um3: daughter_volume,
             });
             // Reserve the next unique ID for any later birth.
             agents.next_id += 1;

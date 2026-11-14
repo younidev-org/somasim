@@ -636,3 +636,75 @@ fn coupled_force_and_transport_fixture_replays_exactly() {
         }
     }
 }
+
+/// Resolve an authored fixed division axis and a chemotaxis-only dependency on
+/// the legacy uniform field. The flat gradient gives zero motion, while the
+/// explicit division settings determine the exported parent and daughter.
+#[test]
+fn runs_authored_division_and_resolves_chemotaxis_field() {
+    let work = tempfile::tempdir().unwrap();
+    let model = work.path().join("model");
+    fs::create_dir(&model).unwrap();
+    let example = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../models/cell-division");
+    fs::copy(
+        example.join("environment.yaml"),
+        model.join("environment.yaml"),
+    )
+    .unwrap();
+    let cells = fs::read_to_string(example.join("cells.yaml")).unwrap().replace(
+        "    divide_at_um: 10",
+        "    divide_at_um: 8\n    division: {daughter_to_parent_ratio: 3, axis: [2, 0, 0]}\n    chemotaxis: {field: oxygen, movement_um: 1}",
+    );
+    fs::write(model.join("cells.yaml"), &cells).unwrap();
+    let experiment = fs::read_to_string(example.join("experiment.yaml"))
+        .unwrap()
+        .replace("steps: 120", "steps: 1")
+        .replace("snapshot_interval: 2", "snapshot_interval: 1")
+        .replace("[mechanics,", "[mechanics, movement,");
+    fs::write(
+        model.join("experiment.yaml"),
+        format!("{experiment}\nspherical_mechanics: {{interaction_margin_um: 0, repulsion: 0, attraction: 0, adherence: 0, max_displacement_um: 1}}\n"),
+    ).unwrap();
+
+    let cli = env!("CARGO_BIN_EXE_somasim");
+    let run = work.path().join("run");
+    let result = Command::new(cli)
+        .arg("run")
+        .arg(&model)
+        .arg(&run)
+        .output()
+        .unwrap();
+    assert!(
+        result.status.success(),
+        "{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+    let frame: Value =
+        serde_json::from_slice(&fs::read(run.join("results/1.json")).unwrap()).unwrap();
+    let parent = &frame["cells"][0];
+    let daughter = &frame["cells"][1];
+    assert_eq!(parent["id"], 1);
+    assert_eq!(daughter["id"], 2);
+    assert!((parent["position_um"][0].as_f64().unwrap() + 0.75).abs() < 1e-12);
+    assert!((daughter["position_um"][0].as_f64().unwrap() - 0.25).abs() < 1e-12);
+
+    for (invalid, diagnostic) in [
+        (
+            cells.replace("field: oxygen", "field: unknown"),
+            "chemotaxis.field",
+        ),
+        (
+            cells.replace("ratio: 3", "ratio: 0"),
+            "daughter_to_parent_ratio",
+        ),
+    ] {
+        fs::write(model.join("cells.yaml"), invalid).unwrap();
+        let result = Command::new(cli)
+            .arg("validate")
+            .arg(&model)
+            .output()
+            .unwrap();
+        assert!(!result.status.success());
+        assert!(String::from_utf8_lossy(&result.stderr).contains(diagnostic));
+    }
+}

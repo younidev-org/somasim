@@ -114,10 +114,34 @@ pub struct CellType {
     #[serde(default)]
     pub growth_um3_per_min: f64,
     pub divide_at_um: Option<f64>,
+    /// Optional BioDynaMo-style division event settings.
+    pub division: Option<Division>,
+    /// Optional movement toward higher concentration in a named field.
+    pub chemotaxis: Option<Chemotaxis>,
     pub oxygen: Option<OxygenResponse>,
     #[serde(default)]
     pub field_rules: Vec<FieldResponse>,
     pub interaction: Option<Interaction>,
+}
+
+/// Authored settings for asymmetric spherical division and initial placement.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Division {
+    /// Daughter volume divided by retained parent volume, dimensionless.
+    pub daughter_to_parent_ratio: f64,
+    /// Optional fixed axis in world coordinates. Omit it for a seeded isotropic axis.
+    pub axis: Option<[f64; 3]>,
+}
+
+/// Authored movement along a named scalar concentration gradient.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Chemotaxis {
+    /// Name of the field sensed before exchange.
+    pub field: String,
+    /// Directed movement distance in µm per step for a nonzero gradient.
+    pub movement_um: f64,
 }
 
 /// Oxygen concentrations are in micromolar. Death takes precedence over arrest.

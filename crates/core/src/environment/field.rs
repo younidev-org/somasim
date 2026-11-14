@@ -335,6 +335,34 @@ impl ScalarField {
         self.values[self.node(position_um)]
     }
 
+    /// Estimate a gradient at the nearest node using centered interior differences
+    /// and one-sided differences at faces. Read this before any exchange.
+    ///
+    /// # Parameters
+    /// - `self`: Grid at the desired observation boundary.
+    /// - `position_um`: Sample position in physical x, y, z order, in µm.
+    ///
+    /// # Returns
+    /// Concentration derivatives in x, y, z order, in µM/µm.
+    pub fn gradient(&self, position_um: [f64; 3]) -> [f64; 3] {
+        // Use the same nearest-node mapping as sensing and exchange.
+        let node = self.node(position_um);
+        // Return physical axis order even though the array stores z, y, x.
+        std::array::from_fn(|axis| {
+            // Map the derivative axis to the corresponding array axis.
+            let axis = 2 - axis;
+            // Keep both samples within the grid so faces use one-sided differences.
+            let mut lo = node;
+            let mut hi = node;
+            // Saturate the lower index at the first node.
+            lo[axis] = lo[axis].saturating_sub(1);
+            // Clamp the upper index to the final node.
+            hi[axis] = (hi[axis] + 1).min(self.resolution - 1);
+            // Divide by h at a face and 2h in the interior.
+            (self.values[hi] - self.values[lo]) / ((hi[axis] - lo[axis]) as f64 * self.spacing_um)
+        })
+    }
+
     /// Apply uptake and secretion to a sampled mutable node after observations finish. Uptake
     /// is limited by concentration left by earlier cells, and fixed faces retain the prescribed supply.
     ///

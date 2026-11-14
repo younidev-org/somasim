@@ -41,7 +41,9 @@ Source rates add concentration in µM per minute at each matching mutable node. 
 | `diameter_um` | Initial cell diameter |
 | `movement_um` | Maximum isotropic displacement per step |
 | `growth_um3_per_min` | Rate of volume gain |
-| `divide_at_um` | Diameter at which the cell divides into two equal-volume daughters |
+| `divide_at_um` | Diameter at which the cell divides |
+| `division` | Optional ratio and axis for BioDynaMo-style placement |
+| `chemotaxis` | Optional named field and directed movement distance per step |
 | `oxygen.consume_um_per_min` | Micromolar decrease per minute per cell in its interior voxel |
 | `oxygen.arrest_below_um` | Micromolar threshold for pausing movement, growth, and division |
 | `oxygen.die_below_um` | Optional lower threshold for death |
@@ -52,6 +54,22 @@ Source rates add concentration in µM per minute at each matching mutable node. 
 Suffix `_um` denotes micrometers on geometry keys and micromolar on concentration keys. The contact solver displaces both active and arrested cells to reduce overlap. Arrested cells still consume oxygen. The death threshold takes precedence over arrest. Daughter cells inherit their parent's type and population. If growth reaches a division threshold, the engine divides the cell during that step.
 
 The Rust engine evaluates local interactions from the start-of-step positions. A source cell can remove a neighbor of its configured target type within the interaction radius. Removals are simultaneous. Remaining cells sample oxygen before any uptake, then apply arrest or death. Arrested cells and cells dying from oxygen shortage contribute uptake for the current step. Growing cells can move and divide. Contacts resolve next using a spatial grid rebuilt at the start of each of up to 12 sweeps. Crowded colonies can retain overlap. The field diffuses after uptake. Daughter cells first run their biological rules on the next step.
+
+These optional keys belong inside a cell type in `cells.yaml`:
+
+```yaml
+divide_at_um: 10
+division:
+  daughter_to_parent_ratio: 2
+  axis: [1, 0, 0]
+chemotaxis:
+  field: oxygen
+  movement_um: 0.5
+```
+
+Omit `division` for the existing seeded equal split and tangent placement. With an explicit event, the daughter-to-parent volume ratio must be between 10⁻⁶ and 10⁶ inclusive. The optional axis is a finite nonzero vector in world coordinates pointing toward the new daughter. The runtime normalizes it. Omitting the axis samples a seeded isotropic direction. Explicit events use the BioDynaMo offset equations before wall and contact correction.
+
+Chemotaxis requires the `movement` capability and a declared scalar field. Its distance is in µm per step and ranges from zero to the domain width. The sum of the random and directed distances bounds active movement before walls and contact. [Transition equations](development/world-transition.md#resolved-inputs-and-behavior-effects)
 
 ## Experiment
 

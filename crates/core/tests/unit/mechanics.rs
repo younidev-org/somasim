@@ -130,6 +130,8 @@ fn indexed_forces_match_all_pairs_for_mixed_radii() {
             movement_um: 0.0,
             growth_um3_per_step: 0.0,
             divide_at_um: None,
+            division: None,
+            chemotaxis: None,
             field_rules: Vec::new(),
             interaction: None,
         })
@@ -235,6 +237,8 @@ fn force_worlds_remain_bounded_and_replay_across_layouts() {
             movement_um: 0.0,
             growth_um3_per_step: 0.0,
             divide_at_um: None,
+            division: None,
+            chemotaxis: None,
             field_rules: Vec::new(),
             interaction: None,
         });

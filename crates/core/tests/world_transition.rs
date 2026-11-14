@@ -18,6 +18,8 @@ fn live_id_lookup_tracks_compaction_and_births() {
         movement_um: 0.0,
         growth_um3_per_step: 0.0,
         divide_at_um: None,
+        division: None,
+        chemotaxis: None,
         field_rules: vec![FieldRule {
             field_index: 0,
             consume_um_per_step: 0.0,
@@ -31,6 +33,8 @@ fn live_id_lookup_tracks_compaction_and_births() {
     let parent = Population {
         center_um: [10.0, 0.0, 0.0],
         divide_at_um: Some(2.0),
+        division: None,
+        chemotaxis: None,
         field_rules: Vec::new(),
         interaction: None,
         ..victim
@@ -69,6 +73,8 @@ fn completed_step_exposes_cell_and_field_changes_together() {
         movement_um: 0.0,
         growth_um3_per_step: 1.0,
         divide_at_um: None,
+        division: None,
+        chemotaxis: None,
         field_rules: vec![FieldRule {
             field_index: 0,
             consume_um_per_step: 0.0,
@@ -111,6 +117,8 @@ fn rejected_step_keeps_the_world_at_its_last_completed_state() {
         movement_um: 0.0,
         growth_um3_per_step: 1.0,
         divide_at_um: None,
+        division: None,
+        chemotaxis: None,
         field_rules: vec![FieldRule {
             field_index: 1,
             consume_um_per_step: 0.0,
@@ -150,6 +158,8 @@ fn field_death_blocks_division_and_exchanges_commit_in_cell_order() {
         movement_um: 0.0,
         growth_um3_per_step: 0.0,
         divide_at_um: Some(2.0),
+        division: None,
+        chemotaxis: None,
         field_rules: vec![FieldRule {
             field_index: 0,
             consume_um_per_step: 4.0,
@@ -162,6 +172,8 @@ fn field_death_blocks_division_and_exchanges_commit_in_cell_order() {
     let receiver = Population {
         interaction: None,
         divide_at_um: None,
+        division: None,
+        chemotaxis: None,
         field_rules: vec![FieldRule {
             field_index: 0,
             consume_um_per_step: 3.0,
@@ -202,6 +214,8 @@ fn checked_world_rejects_unavailable_field_before_stepping() {
         movement_um: 0.0,
         growth_um3_per_step: 0.0,
         divide_at_um: None,
+        division: None,
+        chemotaxis: None,
         field_rules: vec![FieldRule {
             field_index: 0,
             consume_um_per_step: 1.0,
@@ -214,4 +228,36 @@ fn checked_world_rejects_unavailable_field_before_stepping() {
 
     let result = World::from_resolved([-20.0, 20.0], 42, 1.0, &[population], vec![None], None);
     assert!(result.is_err_and(|error| error.to_string().contains("unavailable scalar field")));
+}
+
+/// Introduce a regional source after the first observation. The cell stays
+/// still for a flat starting grid and follows the new slope on the next step.
+#[test]
+fn chemotaxis_observes_regional_source_on_the_next_transition() {
+    let bounds = [-20.0, 20.0];
+    let mut field = ScalarField::new(bounds, 5, [0.0; 2], 0.0, 0.0).unwrap();
+    field.configure_region(|p| p == [10.0, 0.0, 0.0], None, 2.0);
+    let population = Population {
+        count: 1,
+        center_um: [0.0; 3],
+        radius_um: 0.0,
+        diameter_um: 2.0,
+        movement_um: 0.0,
+        growth_um3_per_step: 0.0,
+        divide_at_um: None,
+        division: None,
+        chemotaxis: Some(somasim_core::ChemotaxisRule {
+            field_index: 0,
+            movement_um: 2.0,
+        }),
+        field_rules: Vec::new(),
+        interaction: None,
+    };
+    let mut world =
+        World::from_resolved(bounds, 42, 1.0, &[population], vec![Some(field)], None).unwrap();
+
+    world.step().unwrap();
+    assert_eq!(world.cell(1).unwrap().position_um, [0.0; 3]);
+    world.step().unwrap();
+    assert_eq!(world.cell(1).unwrap().position_um, [2.0, 0.0, 0.0]);
 }

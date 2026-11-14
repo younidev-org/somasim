@@ -21,6 +21,8 @@ fn engine(c: &mut Criterion) {
             movement_um: 0.0,
             growth_um3_per_step: 0.0,
             divide_at_um: None,
+            division: None,
+            chemotaxis: None,
             field_rules: Vec::new(),
             interaction: None,
         };

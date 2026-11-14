@@ -74,10 +74,32 @@ pub struct Population {
     pub growth_um3_per_step: f64,
     /// Optional diameter threshold in µm. The engine resolves it to a volume.
     pub divide_at_um: Option<f64>,
+    /// Optional asymmetric division settings. Absence selects legacy equal division.
+    pub division: Option<DivisionRule>,
+    /// Optional directed movement against a resolved field slot.
+    pub chemotaxis: Option<ChemotaxisRule>,
     /// Ordered exchange and response rules shared by cells of this population.
     pub field_rules: Vec<FieldRule>,
     /// Optional local attack rule for cells of this population.
     pub interaction: Option<InteractionRule>,
+}
+
+/// Immutable population settings for a spherical division event.
+#[derive(Clone, Copy)]
+pub struct DivisionRule {
+    /// Daughter to parent volume ratio, dimensionless and strictly positive.
+    pub daughter_to_parent_ratio: f64,
+    /// Optional unit axis in physical x, y, z order, pointing toward the daughter.
+    pub axis: Option<[f64; 3]>,
+}
+
+/// Immutable population settings for directed movement.
+#[derive(Clone, Copy)]
+pub struct ChemotaxisRule {
+    /// Declaration-order slot of the field observed before exchange.
+    pub field_index: usize,
+    /// Directed movement distance in µm per step.
+    pub movement_um: f64,
 }
 
 /// Per-step chance to kill each neighboring cell from the resolved target populations.
@@ -171,6 +193,10 @@ pub(super) struct ActiveEffects {
     pub(super) volume_um3: f64,
     /// Whether the post-growth volume triggers one birth.
     pub(super) divide: bool,
+    /// Optional division event settings carried to birth commit.
+    pub(super) division: Option<DivisionRule>,
+    /// Observed gradient converted to a physical displacement in µm.
+    pub(super) directed_um: [f64; 3],
 }
 
 /// Declaration-order address of a scalar grid in a resolved population.
@@ -204,6 +230,10 @@ pub(super) struct Rules {
     pub(super) per_step: f64,
     /// Optional division threshold in µm³, matching the unit used by growth.
     pub(super) division_volume: Option<f64>,
+    /// Optional division event settings shared by ancestors and descendants.
+    pub(super) division: Option<DivisionRule>,
+    /// Optional directed movement shared across the population.
+    pub(super) chemotaxis: Option<ChemotaxisRule>,
     /// Resolved field rules retained in declaration order for exchange.
     pub(super) field_rules: Vec<FieldBehavior>,
     /// Active attack rule, if its probability and target set permit an effect.
@@ -219,11 +249,36 @@ impl Rules {
     /// # Parameters
     /// - `self`: Ordered settings shared by a population.
     /// - `cell`: Starting cell whose volume drives growth, in µm³.
+    /// - `fields`: Starting grids with all referenced slots active.
     /// - `max_volume`: Maximum nondividing sphere volume in µm³.
     ///
     /// # Returns
     /// Proposed motion, volume, and birth, with randomness deferred until commit.
-    pub(super) fn active_effects(&self, cell: &Cell, max_volume: f64) -> ActiveEffects {
+    pub(super) fn active_effects(
+        &self,
+        cell: &Cell,
+        fields: &[Option<ScalarField>],
+        max_volume: f64,
+    ) -> ActiveEffects {
+        // Observe the gradient before any cell can exchange or move.
+        let directed_um = self.chemotaxis.map_or([0.0; 3], |rule| {
+            // Read the active grid checked before the scheduler started.
+            let field = fields[rule.field_index]
+                .as_ref()
+                .expect("available scalar field");
+            // Use the gradient direction and avoid squaring potentially large slopes.
+            let gradient = field.gradient(cell.position_um);
+            // Scale before normalization to handle small and large finite gradients.
+            let scale = gradient.iter().copied().map(f64::abs).fold(0.0, f64::max);
+            // A flat or unrepresentable gradient contributes no displacement.
+            if scale == 0.0 || !scale.is_finite() {
+                return [0.0; 3];
+            }
+            // Normalize a vector with components bounded by one.
+            let direction = nalgebra::Vector3::from(gradient.map(|component| component / scale));
+            // Apply the configured distance independently of the slope magnitude.
+            (direction.normalize() * rule.movement_um).into()
+        });
         // Division compares the capped post-growth volume to the same threshold.
         let volume_um3 =
             (cell.volume_um3 + self.per_step).min(self.division_volume.unwrap_or(max_volume));
@@ -233,6 +288,10 @@ impl Rules {
             movement_um: self.movement_um,
             // Use volume as the authoritative size for growth and division.
             volume_um3,
+            // Use the gradient observed at the starting position.
+            directed_um,
+            // Resolve birth placement from the shared population configuration.
+            division: self.division,
             // Only populations configured to divide can propose births.
             divide: self
                 .division_volume
@@ -258,6 +317,10 @@ impl Rules {
             per_step: population.growth_um3_per_step,
             // Compare against the same volume used for growth and daughter allocation.
             division_volume: population.divide_at_um.map(sphere_volume),
+            // Preserve the configured event policy across generations.
+            division: population.division,
+            // Resolve the gradient rule once for all live cells of this population.
+            chemotaxis: population.chemotaxis,
             // Own the resolved field rules after the input declarations go out of scope.
             field_rules: population
                 .field_rules
