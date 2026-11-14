@@ -22,9 +22,9 @@ impl SpatialGrid {
     /// or an adjacent bucket.
     ///
     /// # Parameters
-    /// - `positions` — Physical centers in [x, y, z] order, yielded in stable cell traversal
+    /// - `positions`: Physical centers in [x, y, z] order, yielded in stable cell traversal
     ///   order.
-    /// - `width` — Finite positive bucket width in the same units as positions, at least as
+    /// - `width`: Finite positive bucket width in the same units as positions, at least as
     ///   large as the maximum query radius.
     ///
     /// # Returns
@@ -106,8 +106,8 @@ impl SpatialGrid {
     /// the query cell and other possible false positives.
     ///
     /// # Parameters
-    /// - `self` — Index built from the positions at the start of this pass.
-    /// - `index` — Valid slot of the query cell in the indexed sequence.
+    /// - `self`: Index built from the positions at the start of this pass.
+    /// - `index`: Valid slot of the query cell in the indexed sequence.
     ///
     /// # Returns
     /// A borrowed iterator over candidate slots. Apply exact distance and self-exclusion

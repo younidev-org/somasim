@@ -50,9 +50,9 @@ impl Colony {
     /// when it has no founders.
     ///
     /// # Parameters
-    /// - `bounds_um` — Inclusive lower and upper cubic wall coordinates in µm.
-    /// - `seed` — Run seed controlling founder placement and subsequent random draws.
-    /// - `populations` — Validated declarations in the order used for population IDs and rule
+    /// - `bounds_um`: Inclusive lower and upper cubic wall coordinates in µm.
+    /// - `seed`: Run seed controlling founder placement and subsequent random draws.
+    /// - `populations`: Validated declarations in the order used for population IDs and rule
     ///   lookup.
     ///
     /// # Returns
@@ -119,7 +119,7 @@ impl Colony {
     /// across steps because removal can shift positions in this slice.
     ///
     /// # Parameters
-    /// - `self` — Colony to observe after initialization or a completed step.
+    /// - `self`: Colony to observe after initialization or a completed step.
     ///
     /// # Returns
     /// A borrowed slice in traversal order. Use cell IDs for tracking across steps.
@@ -132,8 +132,8 @@ impl Colony {
     /// to follow an individual across storage compaction.
     ///
     /// # Parameters
-    /// - `self` — Colony at an observable boundary.
-    /// - `id` — Run-local stable cell ID.
+    /// - `self`: Colony at an observable boundary.
+    /// - `id`: Run-local stable cell ID.
     ///
     /// # Returns
     /// The live cell, or `None` if the ID is absent.
@@ -147,8 +147,8 @@ impl Colony {
     /// the completed step index need a single owner.
     ///
     /// # Parameters
-    /// - `self` — Colony whose agents and random stream advance together.
-    /// - `fields` — Caller-owned field slots in declaration order, including inactive slots.
+    /// - `self`: Colony whose agents and random stream advance together.
+    /// - `fields`: Caller-owned field slots in declaration order, including inactive slots.
     ///
     /// # Returns
     /// Success once the shared scheduler completes all phases.
@@ -164,10 +164,10 @@ impl Colony {
     /// Advance a colony with the contact policy selected by its world.
     ///
     /// # Parameters
-    /// - `self` — Colony supplying ordered storage, rules, bounds, and RNG.
-    /// - `fields` — Mutable grid slots in declaration order.
-    /// - `mechanics` — Validated force settings, or positional contact when absent.
-    /// - `observe` — Callback receiving completed phase durations.
+    /// - `self`: Colony supplying ordered storage, rules, bounds, and RNG.
+    /// - `fields`: Mutable grid slots in declaration order.
+    /// - `mechanics`: Validated force settings, or positional contact when absent.
+    /// - `observe`: Callback receiving completed phase durations.
     ///
     /// # Returns
     /// Success after the scheduler commits the complete step.

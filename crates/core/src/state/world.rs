@@ -24,12 +24,12 @@ impl World {
     /// entry point when loading a run through an adapter such as the shared runtime.
     ///
     /// # Parameters
-    /// - `bounds_um` — Lower and upper cubic wall coordinates in µm.
-    /// - `seed` — Seed for founder placement and subsequent draws.
-    /// - `time_step_min` - Physical interval of one transition in minutes.
-    /// - `populations` — Resolved founder and rule settings in declaration order.
-    /// - `fields` — Owned, initialized field slots in declaration order.
-    /// - `mechanics` — Optional spherical force settings for the same interval.
+    /// - `bounds_um`:Lower and upper cubic wall coordinates in µm.
+    /// - `seed`: Seed for founder placement and subsequent draws.
+    /// - `time_step_min`: Physical interval of one transition in minutes.
+    /// - `populations`: Resolved founder and rule settings in declaration order.
+    /// - `fields`: Owned, initialized field slots in declaration order.
+    /// - `mechanics`: Optional spherical force settings for the same interval.
     ///
     /// # Returns
     /// A world at step zero with all rule dependencies available.
@@ -146,10 +146,10 @@ impl World {
     /// declaration order so cell rules and the runtime resolve the same grid indices.
     ///
     /// # Parameters
-    /// - `bounds_um` — Inclusive lower and upper cubic wall coordinates in µm.
-    /// - `seed` — Seed for founder placement and the run’s random stream.
-    /// - `populations` — Validated population declarations in population ID order.
-    /// - `fields` — Owned field slots in declaration order. Preserve empty slots for inactive
+    /// - `bounds_um`: Inclusive lower and upper cubic wall coordinates in µm.
+    /// - `seed`: Seed for founder placement and the run’s random stream.
+    /// - `populations`: Validated population declarations in population ID order.
+    /// - `fields`: Owned field slots in declaration order. Preserve empty slots for inactive
     ///   fields.
     ///
     /// # Returns
@@ -179,8 +179,8 @@ impl World {
     /// Select the spherical force solver when building a world for a run.
     ///
     /// # Parameters
-    /// - `self` — Initialized world.
-    /// - `settings` — Validated force integration settings for the experiment.
+    /// - `self`: Initialized world.
+    /// - `settings`: Validated force integration settings for the experiment.
     ///
     /// # Returns
     /// The world configured to use snapshot-based force integration.
@@ -195,7 +195,7 @@ impl World {
     /// timestamp snapshots, including the initialized world at step zero.
     ///
     /// # Parameters
-    /// - `self` — World whose completed state is being observed.
+    /// - `self`: World whose completed state is being observed.
     ///
     /// # Returns
     /// The completed transition count. Zero represents initialization.
@@ -208,7 +208,7 @@ impl World {
     /// index from the same world before advancing it to build a consistent snapshot.
     ///
     /// # Parameters
-    /// - `self` — World to observe at the current completed boundary.
+    /// - `self`: World to observe at the current completed boundary.
     ///
     /// # Returns
     /// A borrowed slice of live cells in traversal order.
@@ -221,8 +221,8 @@ impl World {
     /// after their birth step succeeds, and removed IDs cease to resolve.
     ///
     /// # Parameters
-    /// - `self` — World at its current completed boundary.
-    /// - `id` — Run-local stable cell ID.
+    /// - `self`: World at its current completed boundary.
+    /// - `id`: Run-local stable cell ID.
     ///
     /// # Returns
     /// The live cell in the same state as `cells()`, or `None` if the ID is absent.
@@ -235,7 +235,7 @@ impl World {
     /// indices so inactive fields cannot shift the targets of rules or exports.
     ///
     /// # Parameters
-    /// - `self` — World to observe at the current completed boundary.
+    /// - `self`: World to observe at the current completed boundary.
     ///
     /// # Returns
     /// A borrowed slice of field slots, including inactive entries.
@@ -249,7 +249,7 @@ impl World {
     /// available for inspection.
     ///
     /// # Parameters
-    /// - `self` — World whose colony, fields, random stream, and completed index advance
+    /// - `self`: World whose colony, fields, random stream, and completed index advance
     ///   together.
     ///
     /// # Returns
@@ -267,8 +267,8 @@ impl World {
     /// Use this to accumulate performance data outside the scientific snapshots.
     ///
     /// # Parameters
-    /// - `self` — World to advance from its last completed state.
-    /// - `observe` — Callback receiving completed phases and their elapsed durations.
+    /// - `self`: World to advance from its last completed state.
+    /// - `observe`: Callback receiving completed phases and their elapsed durations.
     ///
     /// # Returns
     /// Success once the next world index is published.

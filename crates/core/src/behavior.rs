@@ -32,7 +32,7 @@ impl PopulationId {
     /// namespaces but carries no bounds information.
     ///
     /// # Parameters
-    /// - `index` — Zero-based slot in the population declaration list for this run.
+    /// - `index`: Zero-based slot in the population declaration list for this run.
     ///
     /// # Returns
     /// A typed population ID containing the original slot.
@@ -45,7 +45,7 @@ impl PopulationId {
     /// order because the slot represents a population for the life of the run.
     ///
     /// # Parameters
-    /// - `self` — Population ID tied to the run’s declaration order.
+    /// - `self`: Population ID tied to the run’s declaration order.
     ///
     /// # Returns
     /// The zero-based slot for indexing rules or exporting the population.
@@ -132,8 +132,8 @@ impl FieldRule {
     /// observation.
     ///
     /// # Parameters
-    /// - `self` — Resolved rule containing the optional thresholds for one field.
-    /// - `concentration` — Pre-exchange concentration at the cell’s center in µM.
+    /// - `self`: Resolved rule containing the optional thresholds for one field.
+    /// - `concentration`: Pre-exchange concentration at the cell’s center in µM.
     ///
     /// # Returns
     /// The staged fate for this observation. A lethal result takes priority over arrest.
@@ -217,9 +217,9 @@ impl Rules {
     /// proposed birth for capacity projection and commit.
     ///
     /// # Parameters
-    /// - `self` — Ordered settings shared by a population.
-    /// - `cell` — Starting cell whose volume drives growth, in µm³.
-    /// - `max_volume` — Maximum nondividing sphere volume in µm³.
+    /// - `self`: Ordered settings shared by a population.
+    /// - `cell`: Starting cell whose volume drives growth, in µm³.
+    /// - `max_volume`: Maximum nondividing sphere volume in µm³.
     ///
     /// # Returns
     /// Proposed motion, volume, and birth, with randomness deferred until commit.
@@ -245,7 +245,7 @@ impl Rules {
     /// unnecessary neighbor work.
     ///
     /// # Parameters
-    /// - `population` — Validated founder settings and per-step rules for one declaration.
+    /// - `population`: Validated founder settings and per-step rules for one declaration.
     ///
     /// # Returns
     /// Owned rules with the division threshold converted to µm³ and inactive attacks removed.
@@ -295,9 +295,9 @@ impl Rules {
 /// removals change the array.
 ///
 /// # Parameters
-/// - `cells` — Live cells in their starting traversal order.
-/// - `rules` — Resolved rules indexed by population ID.
-/// - `rng` — Trial random stream advanced only for eligible attacks.
+/// - `cells`: Live cells in their starting traversal order.
+/// - `rules`: Resolved rules indexed by population ID.
+/// - `rng`: Trial random stream advanced only for eligible attacks.
 ///
 /// # Returns
 /// A kill mask indexed by original cell slot, or an empty vector when no live attacker has
@@ -361,11 +361,11 @@ pub(super) fn killed_cells(cells: &[Cell], rules: &[Rules], rng: &mut SmallRng) 
 /// marks are absent so the scheduler can skip the pass.
 ///
 /// # Parameters
-/// - `cells` — Live cells before exchange, movement, or removal.
-/// - `rules` — Resolved population rules indexed by population ID.
-/// - `fields` — Starting concentrations in declaration order with every referenced slot
+/// - `cells`: Live cells before exchange, movement, or removal.
+/// - `rules`: Resolved population rules indexed by population ID.
+/// - `fields`: Starting concentrations in declaration order with every referenced slot
 ///   present and active.
-/// - `killed` — Marks indexed by starting cell slot, or an empty slice when there were no
+/// - `killed`: Marks indexed by starting cell slot, or an empty slice when there were no
 ///   attacks.
 ///
 /// # Returns

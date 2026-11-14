@@ -110,7 +110,7 @@ impl RecordedSphericalMechanics {
     /// Capture the effective settings and numerical policy of a validated experiment.
     ///
     /// # Parameters
-    /// - `model` — Validated experiment with resolved preset and overrides.
+    /// - `model`: Validated experiment with resolved preset and overrides.
     ///
     /// # Returns
     /// Metadata for spherical mechanics, or `None` for positional relaxation.
@@ -261,7 +261,7 @@ impl Run {
     /// Read the timing artifact after execution. Older runs may lack it.
     ///
     /// # Parameters
-    /// - `self` — Open run to inspect.
+    /// - `self`: Open run to inspect.
     ///
     /// # Returns
     /// The original JSON text, or `None` if no report was written.

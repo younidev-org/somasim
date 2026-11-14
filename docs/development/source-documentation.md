@@ -23,6 +23,8 @@ For routine changes, apply the standard to the declarations and bodies you add o
 
 ## Rustdoc spacing
 
+Write each parameter entry as ``/// - `name`: Description.``
+
 Use one blank `///` line between the opening paragraph and the first heading, and between sections. Start section content on the line immediately after its heading. Indent wrapped parameter descriptions by two spaces after `///`.
 
 ```rust,ignore
@@ -30,7 +32,7 @@ Use one blank `///` line between the opening paragraph and the first heading, an
 /// succeeds so callers can read the cells and fields at the same time boundary.
 ///
 /// # Parameters
-/// - `self` — Mutable world containing the colony, fields, and random stream.
+/// - `self`: Mutable world containing the colony, fields, and random stream.
 ///
 /// # Returns
 /// Success once the new state and step index are visible together.

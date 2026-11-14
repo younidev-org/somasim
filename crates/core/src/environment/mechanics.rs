@@ -52,11 +52,11 @@ impl SphericalMechanics {
 /// define contact and wall geometry. The inflated radii define the range of this law.
 ///
 /// # Parameters
-/// - `delta` — Reference center minus neighbor center, in µm.
-/// - `radius_a` — Physical radius of the reference sphere, in µm.
-/// - `radius_b` — Physical radius of the neighbor sphere, in µm.
-/// - `settings` — Validated interaction range and force coefficients.
-/// - `rng` — Seeded stream used only for nearly coincident centers.
+/// - `delta`: Reference center minus neighbor center, in µm.
+/// - `radius_a`: Physical radius of the reference sphere, in µm.
+/// - `radius_b`: Physical radius of the neighbor sphere, in µm.
+/// - `settings`: Validated interaction range and force coefficients.
+/// - `rng`: Seeded stream used only for nearly coincident centers.
 ///
 /// # Returns
 /// Force on the reference sphere in model force units. Positive signed magnitude repels.
@@ -103,9 +103,9 @@ fn pair_force(
 /// Use the largest inflated diameter so even the longest interaction fits the index.
 ///
 /// # Parameters
-/// - `cells` — Confined post-lifecycle cells in stable traversal order.
-/// - `settings` — Resolved settings shared by the index and pair kernel.
-/// - `rng` — Seeded stream for one fallback draw per nearly coincident pair.
+/// - `cells`: Confined post-lifecycle cells in stable traversal order.
+/// - `settings`: Resolved settings shared by the index and pair kernel.
+/// - `rng`: Seeded stream for one fallback draw per nearly coincident pair.
 ///
 /// # Returns
 /// Net force vectors in cell-slot order, in model force units.
@@ -153,10 +153,10 @@ fn net_forces(
 /// move mechanically even when arrested. Apply the cap before wall confinement.
 ///
 /// # Parameters
-/// - `cells` — Mutable cells at the post-lifecycle phase boundary.
-/// - `bounds_um` — Inclusive cubic bounds in µm.
-/// - `settings` — Validated timestep, adherence, and displacement cap.
-/// - `rng` — Run random stream for nearly coincident pairs.
+/// - `cells`: Mutable cells at the post-lifecycle phase boundary.
+/// - `bounds_um`: Inclusive cubic bounds in µm.
+/// - `settings`: Validated timestep, adherence, and displacement cap.
+/// - `rng`: Run random stream for nearly coincident pairs.
 ///
 /// # Returns
 /// Updates positions in place without changing volume, identity, or traversal order.
@@ -195,9 +195,9 @@ pub(crate) fn integrate_forces(
 /// overlap can remain.
 ///
 /// # Parameters
-/// - `cells` — Mutable post-division cells in traversal order.
-/// - `bounds_um` — Lower and upper cubic wall coordinates in µm.
-/// - `rng` — Run stream used to select a direction when centers are nearly coincident.
+/// - `cells`: Mutable post-division cells in traversal order.
+/// - `bounds_um`: Lower and upper cubic wall coordinates in µm.
+/// - `rng`: Run stream used to select a direction when centers are nearly coincident.
 ///
 /// # Returns
 /// Adjusts centers in place. The bounded sweep count can leave residual overlap in crowded
@@ -288,8 +288,8 @@ pub(crate) fn relax_contacts(cells: &mut [Cell], bounds_um: [f64; 2], rng: &mut 
 /// extending through a wall.
 ///
 /// # Parameters
-/// - `cell` — Cell whose current radius determines wall clearance.
-/// - `bounds` — Lower and upper coordinates of the cube, in µm.
+/// - `cell`: Cell whose current radius determines wall clearance.
+/// - `bounds`: Lower and upper coordinates of the cube, in µm.
 ///
 /// # Returns
 /// Updates the cell center in place.
@@ -304,9 +304,9 @@ pub(crate) fn confine(cell: &mut Cell, bounds: [f64; 2]) {
 /// domain width so a cell that spans the domain has a valid centered placement.
 ///
 /// # Parameters
-/// - `position` — Mutable center in [x, y, z] order, in µm.
-/// - `radius` — Nonnegative sphere radius in µm.
-/// - `[min, max]` — Ordered lower and upper coordinates shared by all three axes, in µm.
+/// - `position`: Mutable center in [x, y, z] order, in µm.
+/// - `radius`: Nonnegative sphere radius in µm.
+/// - `[min, max]`: Ordered lower and upper coordinates shared by all three axes, in µm.
 ///
 /// # Returns
 /// Clamps the center in place using the effective radius margin.

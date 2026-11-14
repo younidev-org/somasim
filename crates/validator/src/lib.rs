@@ -41,7 +41,7 @@ impl ValidatedModel {
     /// Read the force coefficients after applying and validating all overrides.
     ///
     /// # Parameters
-    /// - `self` — Validated model that owns the resolved settings.
+    /// - `self`: Validated model that owns the resolved settings.
     ///
     /// # Returns
     /// The preset ID and effective coefficients, or `None` for positional contact.

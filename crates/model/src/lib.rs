@@ -234,7 +234,7 @@ impl SphericalCoefficients {
     /// builds reproducible and lets experiments override its values at runtime.
     ///
     /// # Parameters
-    /// - `preset` — Versioned preset ID, or `None` for the original preset.
+    /// - `preset`: Versioned preset ID, or `None` for the original preset.
     ///
     /// # Returns
     /// Canonical preset ID and its coefficients before experiment overrides.

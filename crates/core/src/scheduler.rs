@@ -56,13 +56,13 @@ pub enum StepPhase {
 /// last completed state on rejection.
 ///
 /// # Parameters
-/// - `agents` — Mutable live-cell storage and next agent ID.
-/// - `rules` — Fixed rules indexed by population ID.
-/// - `fields` — Mutable field slots in declaration order, including inactive slots.
-/// - `bounds_um` — Inclusive lower and upper coordinates shared by the three axes, in µm.
-/// - `mechanics` — Resolved force settings, or positional relaxation when absent.
-/// - `rng` — Committed random stream for this run.
-/// - `observe` — Receives each completed phase and its elapsed wall time.
+/// - `agents`: Mutable live-cell storage and next agent ID.
+/// - `rules`: Fixed rules indexed by population ID.
+/// - `fields`: Mutable field slots in declaration order, including inactive slots.
+/// - `bounds_um`: Inclusive lower and upper coordinates shared by the three axes, in µm.
+/// - `mechanics`: Resolved force settings, or positional relaxation when absent.
+/// - `rng`: Committed random stream for this run.
+/// - `observe`: Receives each completed phase and its elapsed wall time.
 ///
 /// # Returns
 /// Success after all phases have committed. Units and ordering come from the resolved inputs.
@@ -184,9 +184,9 @@ pub(super) fn step(
 /// Check that the committed generation will fit before applying any staged effects.
 ///
 /// # Parameters
-/// - `existing` — Starting live count.
-/// - `states` — Starting-slot fates, empty when sensing can be skipped.
-/// - `effects` — Active proposals by starting slot, with at most one birth per cell.
+/// - `existing`: Starting live count.
+/// - `states`: Starting-slot fates, empty when sensing can be skipped.
+/// - `effects`: Active proposals by starting slot, with at most one birth per cell.
 ///
 /// # Returns
 /// Success when the projected live count fits the engine capacity.
@@ -226,10 +226,10 @@ fn check_capacity(
 /// while interaction victims leave before exchange.
 ///
 /// # Parameters
-/// - `agents` — Mutable starting storage whose live-ID lookup follows compaction.
-/// - `rules` — Resolved field exchange rules indexed by population ID.
-/// - `states` — One staged fate per starting cell, or an empty vector to skip this pass.
-/// - `fields` — Mutable field slots with every referenced grid present and active.
+/// - `agents`: Mutable starting storage whose live-ID lookup follows compaction.
+/// - `rules`: Resolved field exchange rules indexed by population ID.
+/// - `states`: One staged fate per starting cell, or an empty vector to skip this pass.
+/// - `fields`: Mutable field slots with every referenced grid present and active.
 ///
 /// # Returns
 /// Updates the fields and surviving cells in place, including their live-ID lookup.
@@ -285,10 +285,10 @@ fn apply_cell_states(
 /// participate in contact this step and begin biological actions on the next one.
 ///
 /// # Parameters
-/// - `agents` — Mutable survivor storage and next available agent ID.
-/// - `effects` — Staged proposals in the same order as active survivors.
-/// - `bounds_um` — Lower and upper cubic bounds in µm.
-/// - `rng` — Committed stream used for enabled movement and actual divisions.
+/// - `agents`: Mutable survivor storage and next available agent ID.
+/// - `effects`: Staged proposals in the same order as active survivors.
+/// - `bounds_um`: Lower and upper cubic bounds in µm.
+/// - `rng`: Committed stream used for enabled movement and actual divisions.
 ///
 /// # Returns
 /// Mutates active survivors and appends and indexes newborns after parent traversal.

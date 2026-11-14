@@ -38,7 +38,7 @@ impl Cell {
     /// for contact or export so growth and division have a single authoritative size.
     ///
     /// # Parameters
-    /// - `self` — Cell whose stored volume is measured in µm³.
+    /// - `self`: Cell whose stored volume is measured in µm³.
     ///
     /// # Returns
     /// The equivalent spherical diameter in µm.
@@ -52,7 +52,7 @@ impl Cell {
 /// initialization and threshold resolution so growth and division compare the same quantity.
 ///
 /// # Parameters
-/// - `diameter` — Nonnegative spherical diameter in µm.
+/// - `diameter`: Nonnegative spherical diameter in µm.
 ///
 /// # Returns
 /// The corresponding volume in µm³.
@@ -95,8 +95,8 @@ impl Agents {
     /// Resolve an ID against committed storage. Use this for identity-based observation.
     ///
     /// # Parameters
-    /// - `self` — Storage with its lookup maintained by lifecycle commits.
-    /// - `id` — Run-local stable cell ID.
+    /// - `self`: Storage with its lookup maintained by lifecycle commits.
+    /// - `id`: Run-local stable cell ID.
     ///
     /// # Returns
     /// The live cell, or `None` for an unknown or removed ID.
@@ -111,8 +111,8 @@ impl Agents {
     /// after assigning each cell a fresh ID.
     ///
     /// # Parameters
-    /// - `self` — Live storage receiving the batch.
-    /// - `cells` — Cells with unique, newly allocated IDs in commit order.
+    /// - `self`: Live storage receiving the batch.
+    /// - `cells`: Cells with unique, newly allocated IDs in commit order.
     ///
     /// # Returns
     /// Updates storage and makes the appended IDs available for lookup.
@@ -130,8 +130,8 @@ impl Agents {
     /// cells were removed, because stable compaction can shift the surviving slots.
     ///
     /// # Parameters
-    /// - `self` — Starting live storage.
-    /// - `keep` — Commit callback that can update a cell and returns whether it survives.
+    /// - `self`: Starting live storage.
+    /// - `keep`: Commit callback that can update a cell and returns whether it survives.
     ///   The callback must preserve the cell ID.
     ///
     /// # Returns
@@ -165,8 +165,8 @@ impl Agents {
 /// check range.
 ///
 /// # Parameters
-/// - `from` — Cell whose center is the vector origin.
-/// - `to` — Cell whose center is the vector endpoint.
+/// - `from`: Cell whose center is the vector origin.
+/// - `to`: Cell whose center is the vector endpoint.
 ///
 /// # Returns
 /// The vector from the first center to the second in µm.
@@ -180,7 +180,7 @@ pub(crate) fn displacement(from: &Cell, to: &Cell) -> Vector3<f64> {
 /// state.
 ///
 /// # Parameters
-/// - `rng` — Mutable run stream consumed in x, y, z order for each proposal.
+/// - `rng`: Mutable run stream consumed in x, y, z order for each proposal.
 ///
 /// # Returns
 /// A dimensionless vector distributed uniformly in the unit ball.
@@ -208,7 +208,7 @@ pub(crate) fn sample_ball(rng: &mut SmallRng) -> Vector3<f64> {
 /// before normalization so a coincident pair still gets a valid direction.
 ///
 /// # Parameters
-/// - `rng` — Mutable run stream used to sample a nondegenerate vector.
+/// - `rng`: Mutable run stream used to sample a nondegenerate vector.
 ///
 /// # Returns
 /// A dimensionless unit vector with no preferred orientation.

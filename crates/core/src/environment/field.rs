@@ -49,12 +49,12 @@ impl ScalarField {
     /// the constructor rejects values that violate the explicit update’s stability bound.
     ///
     /// # Parameters
-    /// - `[min, max]` — Lower and upper node coordinates on all three axes, in µm.
-    /// - `resolution` — Number of nodes per axis, including both boundary nodes.
-    /// - `[initial, boundary]` — Interior and fixed face concentrations, respectively, in µM.
-    /// - `diffusion_step` — Dimensionless diffusion coefficient DΔt/h², with h the node
+    /// - `[min, max]`: Lower and upper node coordinates on all three axes, in µm.
+    /// - `resolution`: Number of nodes per axis, including both boundary nodes.
+    /// - `[initial, boundary]`: Interior and fixed face concentrations, respectively, in µM.
+    /// - `diffusion_step`: Dimensionless diffusion coefficient DΔt/h², with h the node
     ///   spacing.
-    /// - `decay_step` — Dimensionless decay coefficient λΔt.
+    /// - `decay_step`: Dimensionless decay coefficient λΔt.
     ///
     /// # Returns
     /// An initialized grid with matching fixed faces in both time buffers.
@@ -90,12 +90,12 @@ impl ScalarField {
     /// the initial concentration everywhere because it has no exterior reservoir.
     ///
     /// # Parameters
-    /// - `[min, max]` — Lower and upper node coordinates on all three axes, in µm.
-    /// - `resolution` — Node count per axis, including both faces.
-    /// - `initial` — Initial concentration of mutable nodes, in µM.
-    /// - `boundary` — Fixed face concentration or zero normal flux.
-    /// - `diffusion_step` — Dimensionless diffusion coefficient DΔt/h².
-    /// - `decay_step` — Dimensionless first-order decay coefficient λΔt.
+    /// - `[min, max]`: Lower and upper node coordinates on all three axes, in µm.
+    /// - `resolution`: Node count per axis, including both faces.
+    /// - `initial`: Initial concentration of mutable nodes, in µM.
+    /// - `boundary`: Fixed face concentration or zero normal flux.
+    /// - `diffusion_step`: Dimensionless diffusion coefficient DΔt/h².
+    /// - `decay_step`: Dimensionless first-order decay coefficient λΔt.
     ///
     /// # Returns
     /// Initialized concentration and scratch buffers for the selected policy.
@@ -186,10 +186,10 @@ impl ScalarField {
     /// supply the same node.
     ///
     /// # Parameters
-    /// - `self` — Grid whose interior initialization and sources are being configured.
-    /// - `contains` — Membership predicate called with physical [x, y, z] coordinates in µm.
-    /// - `initial_um` — Optional initial concentration override in µM.
-    /// - `source_um_per_step` — Positive concentration increment in µM per step for each
+    /// - `self`: Grid whose interior initialization and sources are being configured.
+    /// - `contains`: Membership predicate called with physical [x, y, z] coordinates in µm.
+    /// - `initial_um`: Optional initial concentration override in µM.
+    /// - `source_um_per_step`: Positive concentration increment in µM per step for each
     ///   matching mutable node. Zero leaves source values alone.
     ///
     /// # Returns
@@ -244,7 +244,7 @@ impl ScalarField {
     /// grid.
     ///
     /// # Parameters
-    /// - `self` — Field whose cubic grid geometry is needed.
+    /// - `self`: Field whose cubic grid geometry is needed.
     ///
     /// # Returns
     /// A tuple containing the common axis origin in µm, spacing in µm, and node count per
@@ -258,7 +258,7 @@ impl ScalarField {
     /// in VTK node order without transposing the internally indexed z, y, x array.
     ///
     /// # Parameters
-    /// - `self` — Field at the current completed grid state.
+    /// - `self`: Field at the current completed grid state.
     ///
     /// # Returns
     /// A borrowed slice of concentrations in µM, with x varying fastest.
@@ -275,7 +275,7 @@ impl ScalarField {
     /// Use this for per-frame summaries so the displayed range matches the exported dataset.
     ///
     /// # Parameters
-    /// - `self` — Field whose current concentrations are being summarized.
+    /// - `self`: Field whose current concentrations are being summarized.
     ///
     /// # Returns
     /// The inclusive minimum and maximum in µM, including fixed face nodes.
@@ -298,8 +298,8 @@ impl ScalarField {
     /// refer to the same node.
     ///
     /// # Parameters
-    /// - `self` — Grid that defines the origin, spacing, and resolution.
-    /// - `position_um` — Physical query point in [x, y, z] order, in µm.
+    /// - `self`: Grid that defines the origin, spacing, and resolution.
+    /// - `position_um`: Physical query point in [x, y, z] order, in µm.
     ///
     /// # Returns
     /// Nearest node index in array order [z, y, x], clamped to the grid.
@@ -325,8 +325,8 @@ impl ScalarField {
     /// phase, before any exchange, so cell decisions see the same starting concentrations.
     ///
     /// # Parameters
-    /// - `self` — Grid before exchanges for the current observation phase.
-    /// - `position_um` — Cell center in [x, y, z] order, in µm.
+    /// - `self`: Grid before exchanges for the current observation phase.
+    /// - `position_um`: Cell center in [x, y, z] order, in µm.
     ///
     /// # Returns
     /// The nearest node’s concentration in µM, including the prescribed or evolving face value.
@@ -339,10 +339,10 @@ impl ScalarField {
     /// is limited by concentration left by earlier cells, and fixed faces retain the prescribed supply.
     ///
     /// # Parameters
-    /// - `self` — Grid being mutated during exchange commit.
-    /// - `position_um` — Starting cell center in [x, y, z] order, in µm.
-    /// - `consume` — Requested uptake in µM per step, limited by available concentration.
-    /// - `secrete` — Concentration increment in µM per step, applied after uptake.
+    /// - `self`: Grid being mutated during exchange commit.
+    /// - `position_um`: Starting cell center in [x, y, z] order, in µm.
+    /// - `consume`: Requested uptake in µM per step, limited by available concentration.
+    /// - `secrete`: Concentration increment in µM per step, applied after uptake.
     ///
     /// # Returns
     /// Updates the selected node in place unless it lies on a fixed face.
@@ -366,7 +366,7 @@ impl ScalarField {
     /// traversal order cannot change the stencil inputs.
     ///
     /// # Parameters
-    /// - `self` — Mutable grid after all cell exchanges for the step.
+    /// - `self`: Mutable grid after all cell exchanges for the step.
     ///
     /// # Returns
     /// Commits regional sources and transport to the field in place.
