@@ -3526,6 +3526,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "somasim-language"
+version = "0.5.0"
+
+[[package]]
 name = "somasim-model"
 version = "0.5.0"
 dependencies = [

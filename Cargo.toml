@@ -2,6 +2,7 @@
 members = [
     "crates/cli",
     "crates/core",
+    "crates/language",
     "crates/model",
     "crates/runtime",
     "crates/validator",
@@ -10,6 +11,7 @@ members = [
 default-members = [
     "crates/cli",
     "crates/core",
+    "crates/language",
     "crates/model",
     "crates/runtime",
     "crates/validator",

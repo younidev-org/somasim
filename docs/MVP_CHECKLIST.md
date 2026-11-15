@@ -96,7 +96,7 @@ Implement and verify the items in order where they depend on earlier contracts. 
 
 Implementation specification and first vertical slice are described in the [.soma language guide](development/soma-language.md).
 
-- [ ] **Language contract.** In `crates/language`, define grammar and language-version handling for units, populations, typed behaviors, fields, named regions, boundary policies, mechanics settings, and experiments. Use small valid examples that cover the supported v0.3 and v0.4 mechanisms. Reject unknown language versions with an actionable diagnostic.
+- [x] **Language contract.** Define the [v1 grammar, version diagnostics, and examples](../crates/language/README.md) for the supported v0.3 and v0.4 mechanisms.
 - [ ] **Parsing and diagnostics.** Build the lexer, source spans, AST, and parser. Test valid, invalid, ambiguous, and incomplete input, including Unicode and errors across multiple files. Keep structured spans for Monaco and render CLI diagnostics with Miette.
 - [ ] **Shared semantics.** Lower declarations into the shared model and use the validator for references, dimensions, capability combinations, and numerical stability. Test equivalent YAML and `.soma` fixtures against the same resolved settings, seeded results, and export values. Exercise at least one coupled field and behavior fixture in addition to founder division.
 - [ ] **Language acceptance.** Author a model with two named fields and two populations, rename a declaration and update its references, and verify equivalent results. Break one reference or unit and verify the diagnostic identifies the declaration or use site before execution.

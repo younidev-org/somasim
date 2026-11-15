@@ -1,0 +1,76 @@
+(* Soma source language v1. See ../README.md for lexical and model constraints. *)
+document       = header, { declaration } ;
+header         = "language", version, ";" ;
+declaration    = environment | cell | population | experiment | condition ;
+
+environment    = "environment", "{", { ("bounds", "=", pair, length, ";") | field | region }, "}" ;
+field          = "field", name, "{", { field_item }, "}" ;
+field_item     = "resolution", "=", unsigned, ";"
+               | "diffusion", "=", number, diffusivity, ";"
+               | "decay", "=", number, "1/min", ";"
+               | "boundary", "=", ("fixed_concentration" | "zero_flux"), ";" ;
+region         = "region", name, ("box", "{", { box_item }, "}"
+                                | "sphere", "{", { sphere_item }, "}") ;
+box_item       = ("min" | "max"), "=", vector, length, ";" ;
+sphere_item    = "center", "=", vector, length, ";" | "radius", "=", number, length, ";" ;
+
+cell           = "cell", name, "{", { cell_item }, "}" ;
+cell_item      = ("diameter" | "movement" | "divide_at"), "=", number, length, ";"
+               | "growth", "=", number, volume_rate, ";"
+               | division | chemotaxis | interaction | field_rule ;
+division       = "division", "{", { division_item }, "}" ;
+division_item  = "daughter_to_parent_ratio", "=", number, ";" | "axis", "=", vector, ";" ;
+chemotaxis     = "chemotaxis", "{", { chemotaxis_item }, "}" ;
+chemotaxis_item = "field", "=", name, ";" | "movement", "=", number, length, ";" ;
+interaction    = "interaction", "{", { interaction_item }, "}" ;
+interaction_item = "target_type", "=", name, ";"
+                 | "radius", "=", number, length, ";"
+                 | "kill_probability", "=", number, ";" ;
+field_rule     = "field_rule", name, "{", { response_item }, "}" ;
+response_item  = ("consume" | "secrete"), "=", number, exchange_rate, ";"
+               | ("arrest_below" | "die_below"), "=", number, concentration, ";" ;
+
+population     = "population", name, "{", { population_item }, "}" ;
+population_item = ("cell_type" | "region"), "=", name, ";"
+                | "count", "=", unsigned, ";"
+                | sphere_item ;
+
+experiment     = "experiment", "{", { experiment_item }, "}" ;
+experiment_item = ("seed" | "threads" | "steps" | "snapshot_interval"), "=", unsigned, ";"
+                | "time_step", "=", number, "min", ";"
+                | "capabilities", "=", "[", [ name, { ",", name } ], "]", ";"
+                | mechanics ;
+mechanics      = "spherical_mechanics", "{", { mechanics_item }, "}" ;
+mechanics_item = "preset", "=", name, ";"
+               | ("interaction_margin" | "max_displacement"), "=", number, length, ";"
+               | ("repulsion" | "attraction"), "=", number, force_per_length, ";"
+               | "adherence", "=", number, "force", ";" ;
+
+condition      = "condition", name, "{", { field_supply }, "}" ;
+field_supply   = "field", name, "{", { supply_item }, "}" ;
+supply_item    = ("initial" | "boundary"), "=", number, concentration, ";" | regional_supply ;
+regional_supply = "region", name, "{", { regional_item }, "}" ;
+regional_item  = "initial", "=", number, concentration, ";"
+               | "source", "=", number, concentration_rate, ";" ;
+
+pair           = "[", number, ",", number, "]" ;
+vector         = "[", number, ",", number, ",", number, "]" ;
+
+(* Lexical productions. Whitespace is significant inside these tokens. *)
+name           = id_char, { id_char } ;
+id_char        = letter | digit | "_" | "-" ;
+version        = "0" | nonzero, { digit } ;
+unsigned       = digit, { digit } ;
+number         = [ sign ], (unsigned, [ ".", unsigned ] | ".", unsigned),
+                 [ ("e" | "E"), [ sign ], unsigned ] ;
+sign           = "+" | "-" ;
+digit          = "0" | nonzero ;
+nonzero        = "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9" ;
+letter         = ? ASCII letter A-Z or a-z ? ;
+length         = "um" | "µm" ;
+concentration  = "uM" | "µM" ;
+diffusivity    = "um^2/min" | "µm^2/min" ;
+volume_rate    = "um^3/min" | "µm^3/min" ;
+concentration_rate = "uM/min" | "µM/min" ;
+exchange_rate  = concentration_rate | "fmol/min" ;
+force_per_length = "force/um" | "force/µm" ;

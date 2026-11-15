@@ -14,66 +14,17 @@ A `.soma` document describes a biological experiment. It defines the cell types,
 
 Use the [model guide](../model.md) for the accepted parameters and units. Use the [world transition guide](world-transition.md) for behavior and effect semantics, and the [pinned BioDynaMo comparison](../research/biodynamo.md) for the upstream reference. New cell and field names are model data. A named macrophage can combine supported behaviors now. A mechanism such as engulfment requires its own observation, state, effects, and verification before the language exposes it.
 
-## Proposed version 1 syntax
+## Version 1 source contract
 
-Use explicit braces and property terminators so the parser can recover at recognizable boundaries. A single runnable input has one version header, one environment, one experiment, and at least one condition. Cell types, populations, fields, regions, and conditions have names in separate namespaces. Allow forward references and check them after collecting declarations. Preserve source order when lowering ordered declarations and rules because changing that order can change seeded results.
-
-The following example illustrates the founder division slice. The syntax is proposed for implementation.
-
-```soma
-language 1;
-
-environment {
-  bounds = [-80, 80] um;
-  field oxygen {
-    resolution = 5;
-    diffusion = 0 um^2/min;
-    decay = 0 1/min;
-    boundary = fixed_concentration;
-  }
-}
-
-cell founder {
-  diameter = 8 um;
-  growth = 16 um^3/min;
-  divide_at = 10 um;
-}
-
-population colony {
-  cell_type = founder;
-  count = 1;
-  center = [0, 0, 0] um;
-  radius = 0 um;
-}
-
-experiment {
-  seed = 42;
-  threads = 1;
-  time_step = 1 min;
-  steps = 120;
-  snapshot_interval = 2;
-  capabilities = [mechanics, growth, division, diffusion];
-}
-
-condition standard {
-  field oxygen {
-    initial = 40 uM;
-    boundary = 40 uM;
-  }
-}
-```
-
-Use `#` for line comments. Use the current model ID rules for names and UTF-8 for the source, including comments and unit aliases such as `µm` and `µM`. Recognize negative coordinates and decimal and scientific notation. Parse a numeric literal and its optional unit separately. Resolve units against the property's expected dimension during lowering. For example, length in `um`, volume rate in `um^3/min`, and concentration in `uM` remain distinct even when their numeric values match. Require explicit units for physical quantities and keep counts, flags, and ratios dimensionless. Keep per-step displacement distinct from rates per minute. Reject unsupported units and conversions that yield nonfinite values.
-
-Use `grammar.ebnf` for the syntax contract and a property table for allowed keys, multiplicity, required values, and dimensions. Report duplicate properties, unknown keys, duplicate names, and missing required declarations at their source locations. Reject an unsupported language version before interpreting its declaration bodies. Version the language independently of the application, project manifest, and saved results.
+The [language contract](../../crates/language/README.md) defines v1 declarations, required properties, and unit spellings. The [grammar](../../crates/language/src/grammar.ebnf) is accompanied by a [founder division example](../../crates/language/examples/founder.soma) and a [coupled fields and behaviors example](../../crates/language/examples/coupled.soma). The header reader rejects an unsupported version before a parser interprets the body.
 
 ## Build order and ownership
 
-1. **Define the grammar and first fixture.** Write the exact productions for the version header, declarations, nested blocks, and typed values. Write the founder fixture and a small malformed example alongside the grammar. Map the explicit field supply to the shared model. Where the YAML fixture uses legacy oxygen storage, verify whether the equivalent fixture needs a compatibility mapping to preserve the legacy artifact layout.
+1. **Define the grammar and examples.** The language crate defines the version header, nested declarations and typed values. Its header tests cover missing, malformed and unsupported versions. The lowering milestone will map explicit field supply into the shared model and verify scientific equivalence with the legacy oxygen fixture.
 2. **Implement the lexer and AST.** In `lexer.rs`, tokenize UTF-8 source and attach a source ID and half-open byte range to every token. In `ast.rs`, retain the spans of names, references, values, and units so errors can point to the relevant part of a declaration. Keep the parser independent of the filesystem and engine.
 3. **Implement the parser and diagnostics.** In `parser.rs`, use recursive descent for blocks and values. Recover at statement terminators, closing braces, and top-level declarations. Always consume input or stop on error. Return recoverable syntax diagnostics for incomplete editor input and require a clean result for execution. Store severity, stable code, message, primary span, optional related spans, and a recovery hint in `diagnostics.rs`. Render terminal diagnostics through Miette at the CLI boundary. Convert byte spans to the editor’s line and UTF-16 column coordinates at the Studio boundary. Keep source IDs and spans intact when the later project loader supplies multiple files.
 4. **Lower to the shared model.** In `lowering.rs`, check declaration shape and units, then build `somasim_model::Model` directly. Keep a map from model properties back to source spans, including reference use sites and their declarations. Share the existing validator for references, geometry, capability combinations, limits, and solver stability. Give semantic diagnostics a structured property path where necessary for span mapping. The validator and engine remain independent of `.soma` syntax.
-5. **Connect the runtime and broaden coverage.** Activate the `language` crate in the workspace when it has a buildable slice. The current runtime preparation and execution paths read archived YAML. Add a format-aware input path that archives the original `.soma` source and language version, loads it for execution, and shares typed-model validation, live-cell budget checks, and simulation with YAML. Keep existing saved YAML runs readable. After founder division passes, cover two-field signaling, multiple populations, regions, mechanics, and the remaining supported behaviors.
+5. **Connect the runtime and broaden coverage.** The current runtime preparation and execution paths read archived YAML. Add a format-aware input path that archives the original `.soma` source and language version, loads it for execution, and shares typed-model validation, live-cell budget checks, and simulation with YAML. Keep existing saved YAML runs readable. After founder division passes, cover two-field signaling, multiple populations, regions, mechanics, and the remaining supported behaviors.
 
 The interface between layers is **source → tokens → spanned AST → shared Model → validated model → runtime → engine and saved results**. Keep biological rule lowering and editor diagnostics outside `crates/core`. Follow the [source documentation standard](source-documentation.md) for the public and private Rust interfaces.
 

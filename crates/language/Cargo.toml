@@ -1,0 +1,5 @@
+[package]
+name = "somasim-language"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
