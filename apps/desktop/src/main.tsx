@@ -12,6 +12,7 @@ const files = ["environment", "cells", "experiment"] as const;
 const examples = [
   { id: "cell-division", name: "Cell division", description: "Follow one cell as it grows and divides over 120 minutes." },
   { id: "oxygen-spheroid", name: "Oxygen-limited spheroid", description: "Compare growth and arrest in a small tumor colony." },
+  { id: "assignment-1", name: "Assignment 1 simulation", description: "Compare normal oxygen, reduced oxygen, and disabled immune killing." },
   { id: "tumor-spheroid", name: "Tumor spheroid", description: "Compare tumor growth and immune interactions under two oxygen supplies." },
   { id: "renal-tumor", name: "Renal tumor microenvironment", description: "Test local immune killing and compare growth with and without a regional oxygen source." },
 ] as const;

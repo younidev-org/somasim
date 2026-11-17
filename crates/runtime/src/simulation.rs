@@ -66,6 +66,8 @@ pub(crate) fn run(
             .iter()
             .position(|condition| condition.id == record.condition)
             .context("saved model does not contain the recorded condition")?;
+        // Resolve the selected condition once for population overrides and field supplies.
+        let condition = &model.experiment.conditions[condition_index];
         let dt = model.experiment.time_step_min;
         let populations = model
             .cells
@@ -116,7 +118,12 @@ pub(crate) fn run(
                     movement_um: cell.movement_um,
                     interaction: cell.interaction.as_ref().map(|rule| InteractionRule {
                         radius_um: rule.radius_um,
-                        kill_probability: rule.kill_probability,
+                        // Apply the validated condition override to the same local rule.
+                        kill_probability: condition
+                            .kill_probability_overrides
+                            .get(&cell.id)
+                            .copied()
+                            .unwrap_or(rule.kill_probability),
                         target_populations: model
                             .cells
                             .populations

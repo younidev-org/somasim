@@ -1,0 +1,30 @@
+# Population IDs label the exported cells. Cell types are reusable definitions.
+schema_version: 1
+types:
+  - id: tumor
+    diameter_um: 8
+    movement_um: 0.1
+    growth_um3_per_min: 50
+    divide_at_um: 10
+    oxygen:
+      consume_um_per_min: 0.04
+      arrest_below_um: 15
+      die_below_um: 2
+  - id: immune
+    diameter_um: 7
+    movement_um: 0.5
+    interaction:
+      target_type: tumor
+      radius_um: 10
+      kill_probability: 0.001
+populations:
+  - id: tumor
+    cell_type: tumor
+    count: 1000
+    center_um: [0, 0, 0]
+    radius_um: 48
+  - id: immune
+    cell_type: immune
+    count: 100
+    center_um: [0, 0, 0]
+    radius_um: 68

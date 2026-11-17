@@ -315,6 +315,18 @@ pub fn validate(model: Model) -> Result<ValidatedModel> {
     for condition in &experiment.conditions {
         let path = format!("experiment.yaml.conditions[{}]", condition.id);
         unique(&mut ids, &condition.id, &path)?;
+        // Keep overrides tied to existing rules so a condition changes only the probability.
+        for (cell_type, &probability) in &condition.kill_probability_overrides {
+            let key = format!("{path}.kill_probability_overrides.{cell_type}");
+            ensure!(
+                cells
+                    .types
+                    .iter()
+                    .any(|cell| cell.id == *cell_type && cell.interaction.is_some()),
+                "{key}: expected an existing cell type with an interaction"
+            );
+            number(probability, 0.0, 1.0, &key)?;
+        }
         let supplies = if legacy {
             ensure!(
                 condition.fields.is_none(),

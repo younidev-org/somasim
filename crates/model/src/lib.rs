@@ -286,7 +286,7 @@ impl SphericalCoefficients {
     }
 }
 
-/// Starting interior concentration and constant edge concentration, in micromolar.
+/// Named experimental settings applied to a shared set of populations.
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Condition {
@@ -294,4 +294,8 @@ pub struct Condition {
     pub initial_oxygen_um: Option<f64>,
     pub boundary_oxygen_um: Option<f64>,
     pub fields: Option<BTreeMap<String, FieldSupply>>,
+    /// Per-attempt killing probability overrides keyed by attacking cell type.
+    /// Omitted types retain their probability from the shared cell definition.
+    #[serde(default)]
+    pub kill_probability_overrides: BTreeMap<String, f64>,
 }
