@@ -20,6 +20,29 @@ The Rust tests cover cell division and mechanics, oxygen diffusion and response,
 
 Use release builds for all performance benchmarks. For the CLI, use `target/release/somasim` from the build above. For Studio, use a release package or launch it with `pnpm --dir apps/desktop tauri dev --release`. When comparing CLI and Studio timings, use the same host, engine revision, model inputs, condition, seed, and thread count. Repeat each run and compare median timings.
 
+### Profile a model
+
+On Linux, put `cargo-nextest`, `hyperfine`, `flamegraph`, and `perf` on your PATH. With permission to record user-space perf events, run the opt-in release profiling test from the repository root.
+
+```sh
+cargo profile-model
+SOMASIM_PROFILE_MODEL=models/tumor-spheroid SOMASIM_PROFILE_CONDITION=normal cargo profile-model
+```
+
+The default model is `models/cell-division`. Set `SOMASIM_PROFILE_MODEL` to a path relative to the repository root or an absolute path. Omit `SOMASIM_PROFILE_CONDITION` to use the model's first condition. The existing `cargo profile-division` alias still works.
+
+The command probes user-space perf recording before benchmarking. Hyperfine then runs one warmup and ten measurements with fresh temporary outputs. Its timings include creating a temporary directory and exporting results. Flamegraph profiles one separate simulation. The command prints its report directory under `runs/`, containing `hyperfine.json`, `flamegraph.svg`, and the profiled `run/`. Open the SVG in a browser.
+
+If the probe reports a permission error, try the same recording from a regular terminal on the Linux host.
+
+```sh
+probe_dir=$(mktemp -d)
+perf record -e task-clock:u -F 997 --call-graph dwarf --user-callchains \
+  -o "$probe_dir/perf.data" -- true
+```
+
+Linux normally allows per-process user-space events at `perf_event_paranoid=2`. The `:u` event modifier restricts samples to user space. The `--user-callchains` flag also excludes kernel callchains. If the recording still fails on the host, check the host's performance-monitoring policy before repeating the benchmark. [Linux perf access controls](https://www.kernel.org/doc/html/latest/admin-guide/perf-security.html#unprivileged-users)
+
 A release run of the bundled 30-minute tumor and immune model produced these endpoints with seed 42.
 
 | Supply | Initial cells | Final cells | Arrested at minute 30 |

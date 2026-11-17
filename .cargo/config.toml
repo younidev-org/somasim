@@ -1,0 +1,3 @@
+[alias]
+profile-model = "nextest run --locked --release -p somasim-cli --test profile_model --run-ignored only --no-capture"
+profile-division = "profile-model"
