@@ -1,47 +1,48 @@
 #Aflat4b's proposal of an example of the soma language. Based this losely on the two other examples available at the time of writing (coupled.soma, founder.soma)
 language = 1
 
-environment:
-    bounds = 80 um # Single value: means the axis passing on the center of the cube is 80um long (not zero centered, starts at the bottom face)
-    region tissue box:
-        min = [-1, -1, -1] um
-        max = [1, 1, 1] um
-    region source_site sphere:
-        center = [0, 0, 0] um
-        radius = 2 um
-    field oxygen:
-        resolution = 2 # Adimentional, no units
-        diffusion = um2.min-1 #Written without the exponentiation operator (^), not all keyboard
-        decay = 0 min-1
-        boundary = fixed_concentration
-    field cue:
-        resolution = 8
-        diffusion = 0.2 um2.min-1
-        decay = 0.02 min-1
-        boundary = zero_flux
+ENVIRONMENT:
+    Bounds = 80 um # Single value: means the axis passing on the center of the cube is 80um long (not zero centered, starts at the bottom face)
+    Region tissue Box:
+        Min = [-1, -1, -1] um
+        Max = [1, 1, 1] um
+    Region source_site Sphere:
+        Center = [0, 0, 0] um
+        Radius = 2 um
+    Field oxygen:
+        Resolution = 2 # Adimentional, no units
+        # Written without the Exponentiation operator (^), it is not immediately accessible to all keyboard layouts
+        Diffusion = um2.min-1 
+        Decay = 0 min-1
+        Boundary = FIXED_CONCENTRATION
+    Field cue:
+        Resolution = 8
+        Diffusion = 0.2 um2.min-1
+        Decay = 0.02 min-1
+        Boundary = ZERO_FLUX
 
-cell tumor:
-    diameter = 8 um
-    growth = 16 um3.min-1
-    divide_at = 10 um
-    region = source_site
+CELL tumor:
+    Diameter = 8 um
+    Growth = 16 um3.min-1
+    DvideAt = 10 um
+    Region = source_site
 
-cell machrophage:
-    diameter = 10 um
-    growth = 20 um3.min-1
-    divide_at = 16 um
-    region = *tissue
+CELL machrophage:
+    Diameter = 10 um
+    Growth = 20 um3.min-1
+    DvideAt = 16 um
+    Region = tissue
 
-population tumors:
-    cell_type = tumor
-
-
-population machrophages:
-    cell_type = machrophage
+Population tumors:
+    CellType = tumor
 
 
-experiment
+Population machrophages:
+    CellType = machrophage
 
-condition noway:
+
+Experiment
+
+Condition noway:
 
 
