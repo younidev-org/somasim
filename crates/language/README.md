@@ -1,61 +1,141 @@
-# Soma source language v1
+# Soma syntax contract
 
-Every source document begins with `language 1;`. This is the source language version, independent of the application, project, and results versions. `read_version` checks the header before the declaration body and returns the first body byte. An unsupported version reports its spelling and byte range and directs the author to a compatible build or a converter. Version numbers are unsigned decimal integers without leading zeroes.
+The [EBNF](src/grammar.ebnf) defines the agreed source syntax for implementation.
+The examples use this contract. The parser, lowering, and general agent rule
+engine still need implementation. The existing Rust header reader accepts the
+earlier `language 1;` form. The agreed source syntax begins with declarations,
+and its version will need to be recorded by the project and runtime.
 
-- [Grammar](src/grammar.ebnf)
-- [Founder division example](examples/founder.soma)
-- [Coupled fields and behaviors example](examples/coupled.soma)
+- [General biology](examples/general-biology-design.soma)
+- [HIV agents](examples/hiv-infection-design.soma)
+- [Lung cancer treatment](examples/lung-cancer-treatment.soma)
+- [Andrea example](examples/andrea.soma)
+- [Tumor microenvironment](examples/tumor-microenvironment.soma)
+- [Mechanism semantics and engine work](../../docs/development/soma-language.md)
 
-## Source map
+## Layout and names
 
-| When changing | Start here |
-| --- | --- |
-| Version recognition or where a body parser should start | [Header reader](src/lib.rs) |
-| Header error categories, source spans, or recovery messages | [Diagnostics](src/diagnostics.rs) |
-| The declared v1 syntax | [Grammar](src/grammar.ebnf) |
-| Public checks for header acceptance, rejection, and source locations | [Integration tests](tests/parse.rs) |
+Source is UTF-8. Blocks use a colon, newline, and indented body. Use spaces
+consistently. Blank lines and `#` comments do not affect indentation. Bracketed
+lists may span lines with commas between elements and no trailing comma.
+A final newline may be implicit at EOF.
 
-The [lexer](src/lexer.rs), [parser](src/parser.rs), [syntax tree](src/ast.rs), and [lowering](src/lowering.rs) files describe their planned boundaries. Follow the [source documentation standard](../../docs/development/source-documentation.md) when adding language code. For this crate, cover accepted inputs, byte spans, units, and compatibility.
+Top-level keywords are uppercase. Properties, rule constructs, and native
+queries use PascalCase. User-defined names start with a lowercase ASCII letter
+and contain up to 64 lowercase letters, digits, underscores, or hyphens.
+Names are case-sensitive. Hyphens inside names are part of the identifier,
+so subtraction between names must be spaced. Forward references are allowed.
+Duplicate declarations in the same namespace and ambiguous references fail
+validation.
 
-## Source and declarations
+`AGENT` is the common agent declaration. `CELL` adds native cell mechanisms.
+Each declaration can use one `EXTENDS parent`. A parent must be a compatible
+agent type, and inheritance cycles are invalid. Further native biological
+categories need their own defined properties before being exposed.
 
-Source is UTF-8. ASCII whitespace and `#` comments ending at a line break or end of file may appear between tokens. Separate a quantity from its unit with whitespace or a comment. A vector or pair has a single unit after the closing bracket when its property is dimensional. A number may include a sign, decimal fraction, and scientific exponent. Bounds must resolve to integer micrometers. Counts and step settings are unsigned integers. Numeric values must be finite and fit the type and range of the shared model.
+`POPULATION particles OF virus:` identifies the type instantiated by a named
+population. The same type can have several populations. `Region` on a
+population constrains initial placement. Full founder spheres must fit in that
+region. Regions do not constrain later movement.
 
-Names contain 1–64 ASCII letters, digits, underscores, or hyphens. Interpret bare tokens in their grammatical context, so `123` can be a name in a name position. Names are case-sensitive and scoped by declaration kind. Forward references are allowed. Keywords are recognized in their grammatical positions. For example, `field oxygen` declares a field inside `environment` and configures a declared field inside `condition`.
+## Values and observations
 
-Use one environment, one experiment, and at least one named field, cell type, population, and condition. Conditions supply each declared field exactly once. Preserve declaration order for populations, fields and ordered rules, including field responses and regional supplies. A property or singleton block may appear at most once in its owning block. Named declarations must have unique names in their namespace. Blocks and properties can otherwise appear in any order.
+Numbers may use decimals and scientific exponents. Types and units are inferred
+from parameter and state initializers, then checked at every use. Parameters
+are fixed for a run. Each agent has its own declared `State`.
 
-## Required and optional settings
+`Field(oxygen)` samples the local concentration. `State(infected)` reads the
+acting agent's state. `Observe` optionally binds rule-local observations.
+`Nearest(type, distance)` returns an optional target, with stable-ID tie
+breaking. A list of types may replace one type. `FirstContained(type)`
+selects a direct contained agent by stable ID. Existence must be checked before
+using a potentially absent target.
 
-| Block | Required entries | Optional or repeated entries |
-| --- | --- | --- |
-| `environment` | `bounds`, one or more `field` declarations | Named `region` declarations |
-| Field declaration | `resolution`, `diffusion`, `decay` | `boundary` defaults to `fixed_concentration`. The other policy is `zero_flux`. |
-| Box / sphere region | Box uses `min` and `max`. Sphere uses `center` and `radius`. | |
-| `cell` | `diameter` | `movement` and `growth` default to zero. `divide_at` enables division. Optional typed blocks are listed below. |
-| `population` | `cell_type`, `count`, `center`, `radius` | `region` constrains founder placement. |
-| `experiment` | `seed`, `threads`, `time_step`, `steps`, `snapshot_interval`, `capabilities` | `spherical_mechanics`. Omission selects positional relaxation. |
-| `spherical_mechanics` | `adherence`, `max_displacement` | `preset` defaults to `biodynamo-sphere-v1`. `interaction_margin`, `repulsion`, and `attraction` override its coefficients. |
-| Condition field supply | `initial`, plus `boundary` for a fixed-concentration field | Named `region` supplies. Omit `boundary` for zero flux. |
-| Regional supply | | `initial` overrides the starting value, and `source` adds concentration over time. Each region may be supplied at most once per field in a condition. The last applicable initial override wins and source rates add where regions overlap. |
+Built-in values carry `@`, including `@FixedConcentration` and `@ZeroFlux`.
+Shape constructors use `Region tissue = Box:` or `Region site = Sphere:`.
+`FieldRule oxygen:` configures a cell's exchange and thresholds.
+`For oxygen:` configures a declared field in a condition, and `In tissue:`
+references an existing region for a local initial value or source.
 
-### Typed cell behaviors
+Logical words are `Not`, `And`, and `Or`. Parentheses group expressions.
+Arithmetic binds before comparisons, followed by `Not`, `And`, and `Or`.
+Logical evaluation short-circuits left to right. `Min(a, b)` requires
+compatible numeric dimensions.
 
-| Cell entry | Contract |
-| --- | --- |
-| `movement` | Isotropic displacement limit in length per step. |
-| `growth` | Volume gained per minute before the configured size cap. |
-| `divide_at`, `division` | `divide_at` sets the diameter threshold. The optional `division` block requires it and supplies a `daughter_to_parent_ratio` and an optional dimensionless `axis`. The default is the seeded equal split. |
-| `chemotaxis` | Requires a `field` reference and a directed `movement` distance per step. |
-| `interaction` | Requires a `target_type` cell reference, a `radius`, and a dimensionless per-neighbor, per-step `kill_probability`. |
-| `field_rule` | One optional block per referenced field. `consume` and `secrete` each take a concentration rate or an amount rate. Optional `arrest_below` and `die_below` take concentrations. |
+## Rules and actions
 
-Physical values use canonical engine units in the grammar, including `um` for length, `uM` for concentration, `fmol/min` for amount exchange, and `force` for the spherical solver's model force unit. The supported `µm` and `µM` spellings are aliases. Movement and displacement caps are per step. Growth, diffusion, decay, and exchange are specified per minute or with the corresponding rate units. Counts, IDs, ratios, probabilities, and axis components carry no units.
+Rules observe the start-of-step snapshot and stage actions. Rules are evaluated
+in stable agent and declaration order. Each eligible rule produces an atomic
+action group. A `Chance probability:` block gates actions with one seeded
+draw. A `Rate r:` block uses probability `1 - exp(-r × TimeStep)`, with
+`r` in inverse time. Multiple stochastic blocks in one rule require defined
+draw ordering and group success semantics before execution is supported.
 
-Capabilities use the existing engine names. All experiments declare `mechanics` and `diffusion`. Include `movement`, `growth`, `division`, `field_response`, `local_interactions`, and `death` as required by the enabled rules. References, limits, stability, and behavior timing follow the [shared model guide](../../docs/model.md) and [world transition contract](../../docs/development/world-transition.md).
+`Set State(name) = value` changes the acting agent's state.
+`Take amount From field` consumes a local amount. An optional
+`Into State(store)` tracks the amount actually consumed.
+`Release amount Of field` adds a local field amount.
+`Capture target` transfers an agent into the actor's contents.
+`Release target` returns a contained agent to its surroundings.
+`Create type In Contents` creates a new contained agent.
+`Remove` deletes the actor and its nested contents, and
+`Remove target` applies the same action to a selected agent.
+`Rupture` releases direct contents and removes the actor atomically.
 
-## Extending the language
+Action acceptance, release placement, containment observation, and state
+inheritance are engine contracts. The syntax does not make those mechanisms
+executable by itself. Conflicting writes require defined precedence or
+aggregation before a model can run.
 
-The version header is the dispatch point for future grammars. Within v1, existing declarations retain their meaning and order. A new mechanism can add a typed block with its own properties and units. Lower it into the shared model and validate it there before the engine runs it. That keeps source syntax out of the numerical kernels and allows future project imports, libraries, and execution modes to share the same model boundary.
+## Growth and division
 
-This slice implements the header reader. Body parsing, property validation, lowering, and CLI and Studio integration are tracked in the [v0.5 milestones](../../docs/MVP_CHECKLIST.md#v050--versioned-language-and-model-lowering).
+`Growth` is a volume rate. `DivideAt` is the diameter threshold that enables
+automatic division after growth. Each cell can divide at most once per step.
+`Division` optionally specifies `DaughterToParentRatio` and `Axis`.
+Omission selects equal splitting and a seeded direction. A specified ratio is
+new daughter volume divided by retained parent volume. An axis is a nonzero
+dimensionless vector normalized during lowering.
+
+`DivisionTransition` requires `DivideAt`, `DaughterType`, and
+`Probability`. At a successful division it makes one trial for changing the
+new daughter's type. The retained parent keeps its type and ID. Population
+assignment must be resolved unambiguously before execution. The lung example
+supplies one population of the resistant target type.
+
+Division conserves the predivision volume. Daughters start executing biological
+rules on the following step. User-defined state splitting and native age
+inheritance still need an engine policy and acceptance cases.
+
+## Units and experiments
+
+Use `um`, `uM`, `min`, `fmol`, and `nN`, with `µm` and `µM`
+aliases. Rates use denominator notation, including `um3/min`, `1/min`,
+`1/uM`, and `1/(uM*min)`. The star denotes multiplication in a denominator.
+The slash also denotes arithmetic division between expressions, such as
+`total / count`. The lexer recognizes the listed unit spellings after a
+number. Semantic validation checks dimensional consistency.
+
+nN mechanics requires a physical mobility or drag law. The current core's
+model-force coefficients cannot be relabeled as nN. The implementation must
+resolve physical scaling and record its settings before these inputs can run.
+
+Experiments define seed, timestep, step count, snapshot cadence, and execution
+settings. Required engine capabilities and the mechanics preset are resolved
+internally. Conditions provide field supplies, treatment schedule applications,
+seed overrides, and disabled recruitment. Schedules, delivery, and recruitment
+follow the semantics in the language development guide.
+
+Measurements use `Count type In Environment`,
+`Count type In Contents(container_type)`, or `Mean field In region`.
+`Where expression` filters counted agents using their own state. Type counts
+include descendants. A population name can select its members, including their
+offspring. A measurement must resolve its subject unambiguously and distinguish
+contained from environmental agents.
+
+## Implementation boundaries
+
+`lexer.rs`, `parser.rs`, `ast.rs`, and `lowering.rs` define the planned
+source-to-model layers. `lib.rs` and `diagnostics.rs` currently implement
+the earlier header contract. Follow the repository's
+[source documentation standard](../../docs/development/source-documentation.md)
+and keep parsing, filesystem access, and export formats outside the core.

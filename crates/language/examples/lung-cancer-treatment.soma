@@ -1,0 +1,276 @@
+# Proposed lung tumor experiment based on Group 5 Assignment 2.
+# Numerical values, treatment responses, and geometry are illustrative.
+# This design uses planned language and engine mechanisms and is not executable yet.
+
+# Rules observe start-of-step state and propose atomic action groups.
+# Chance draws follow stable agent and rule order. Rate r uses 1 - exp(-r × TimeStep).
+# Remove deletes its target and all nested contents. Rupture releases direct contents
+# and removes the acting container. Targeted actions still need grammar and engine support.
+
+PARAMETERS:
+    sensitive_drug_sensitivity = 0.001 1/(uM*min)
+    resistant_drug_sensitivity = 0.0001 1/(uM*min)
+    baseline_kill_probability = 0.001
+    immune_response_gain = 0.1 1/uM
+    maximum_immune_multiplier = 3
+    resistance_probability = 0.0001
+    signal_release = 0.0001 fmol
+
+ENVIRONMENT:
+    Bounds = [-100, 100] um
+
+    Region tissue = Box:
+        Min = [-90, -90, -90] um
+        Max = [90, 90, 90] um
+
+    Region vessel_a = Sphere:
+        Center = [-60, 0, 0] um
+        Radius = 15 um
+    Region vessel_b = Sphere:
+        Center = [60, 0, 0] um
+        Radius = 15 um
+
+    Field oxygen:
+        Resolution = 21
+        Diffusion = 10 um2/min
+        Decay = 0 1/min
+        # Hold faces at the condition's prescribed concentration.
+        Boundary = @FixedConcentration
+
+    Field nutrient:
+        Resolution = 21
+        Diffusion = 5 um2/min
+        Decay = 0 1/min
+        # Hold faces at the condition's prescribed concentration.
+        Boundary = @FixedConcentration
+
+    Field chemotherapy:
+        Resolution = 21
+        Diffusion = 2 um2/min
+        Decay = 0.002 1/min
+        # Keep drug inside the domain while it diffuses and decays.
+        Boundary = @ZeroFlux
+
+    Field immunotherapy:
+        Resolution = 21
+        Diffusion = 2 um2/min
+        Decay = 0.002 1/min
+        # Keep treatment inside the domain while it diffuses and decays.
+        Boundary = @ZeroFlux
+
+    Field chemoattractant:
+        Resolution = 21
+        Diffusion = 2 um2/min
+        Decay = 0.001 1/min
+        # Keep the signal inside the domain while it diffuses and decays.
+        Boundary = @ZeroFlux
+
+CELL tumor_sensitive:
+    Diameter = 12 um
+    Growth = 0.5 um3/min
+    DivideAt = 15 um
+    Division:
+        DaughterToParentRatio = 1
+    # Omitted Axis selects a seeded direction for each division.
+    FieldRule oxygen:
+        Consume = 0.01 uM/min
+        ArrestBelow = 5 uM
+        DieBelow = 1 uM
+    FieldRule nutrient:
+        Consume = 0.005 uM/min
+        ArrestBelow = 2 uM
+    # Release an amount per rule evaluation, using the shared one-minute step.
+    Rule release_signal:
+        Release signal_release Of chemoattractant
+    # At division, this chance changes only the new daughter’s type.
+    DivisionTransition:
+        DaughterType = tumor_resistant
+        Probability = resistance_probability
+    Rule treatment_response:
+        Rate sensitive_drug_sensitivity * Field(chemotherapy):
+            Remove
+
+CELL tumor_resistant:
+    Diameter = 12 um
+    Growth = 0.5 um3/min
+    DivideAt = 15 um
+    Division:
+        DaughterToParentRatio = 1
+    # Omitted Axis selects a seeded direction for each division.
+    FieldRule oxygen:
+        Consume = 0.01 uM/min
+        ArrestBelow = 5 uM
+        DieBelow = 1 uM
+    FieldRule nutrient:
+        Consume = 0.005 uM/min
+        ArrestBelow = 2 uM
+    # Release an amount per rule evaluation, using the shared one-minute step.
+    Rule release_signal:
+        Release signal_release Of chemoattractant
+    Rule treatment_response:
+        Rate resistant_drug_sensitivity * Field(chemotherapy):
+            Remove
+
+CELL immune:
+    Diameter = 10 um
+    MovementPerStep = 0.2 um
+    Chemotaxis:
+        Field = chemoattractant
+        MovementPerStep = 0.3 um
+    Rule eliminate_target:
+        Observe:
+            # Query both types once. Equal-distance ties use the lowest stable ID.
+            target = Nearest([tumor_sensitive, tumor_resistant], 12 um)
+            # Min is a proposed pure numeric operation with dimensionless arguments.
+            multiplier = Min(maximum_immune_multiplier, 1 + immune_response_gain * Field(immunotherapy))
+
+        When target exists:
+            Chance Min(1, baseline_kill_probability * multiplier):
+                # Remove the selected agent and all of its nested contents atomically.
+                Remove target
+
+POPULATION sensitive_cells OF tumor_sensitive:
+    Count = 80
+    Center = [0, 0, 0] um
+    Radius = 40 um
+    Region = tissue
+
+POPULATION resistant_cells OF tumor_resistant:
+    Count = 20
+    Center = [0, 0, 0] um
+    Radius = 40 um
+    Region = tissue
+
+POPULATION immune_cells OF immune:
+    Count = 20
+    Center = [-60, 0, 0] um
+    Radius = 8 um
+    Region = vessel_a
+
+EXPERIMENT:
+    Seed = 42
+    Threads = 1
+    TimeStep = 1 min
+    Steps = 4320
+    SnapshotInterval = 60
+
+    # Values are normalized fractions of the total rate over mutable grid nodes.
+    Delivery vessel_delivery:
+        In vessel_a:
+            Weight = 0.5
+        In vessel_b:
+            Weight = 0.5
+
+    Delivery uniform_delivery:
+        In tissue:
+            Weight = 1
+
+    Recruitment immune_recruitment:
+        Population = immune_cells
+        In = vessel_a
+        Start = 0 min
+        End = 4320 min
+        Interval = 120 min
+        Count = 1
+
+    Schedule chemotherapy_cycles:
+        Field = chemotherapy
+        Start = 720 min
+        Duration = 120 min
+        RepeatEvery = 1440 min
+        Repetitions = 3
+        TotalRate = 10 uM/min
+
+    Schedule immunotherapy_cycles:
+        Field = immunotherapy
+        Start = 360 min
+        Duration = 120 min
+        RepeatEvery = 1440 min
+        Repetitions = 3
+        TotalRate = 1 uM/min
+
+# Equal chemotherapy rate and timing isolate its spatial distribution.
+CONDITION heterogeneous_drug:
+    For oxygen:
+        Initial = 20 uM
+        Boundary = 20 uM
+        In tissue:
+            Initial = 10 uM
+        In vessel_a:
+            Source = 0.1 uM/min
+        In vessel_b:
+            Source = 0.1 uM/min
+    For nutrient:
+        Initial = 10 uM
+        Boundary = 10 uM
+    For chemotherapy:
+        Initial = 0 uM
+    For immunotherapy:
+        Initial = 0 uM
+    For chemoattractant:
+        Initial = 0 uM
+    Apply chemotherapy_cycles:
+        Delivery = vessel_delivery
+    Apply immunotherapy_cycles:
+        Delivery = vessel_delivery
+
+CONDITION uniform_drug:
+    For oxygen:
+        Initial = 20 uM
+        Boundary = 20 uM
+        In tissue:
+            Initial = 10 uM
+        In vessel_a:
+            Source = 0.1 uM/min
+        In vessel_b:
+            Source = 0.1 uM/min
+    For nutrient:
+        Initial = 10 uM
+        Boundary = 10 uM
+    For chemotherapy:
+        Initial = 0 uM
+    For immunotherapy:
+        Initial = 0 uM
+    For chemoattractant:
+        Initial = 0 uM
+    Apply chemotherapy_cycles:
+        Delivery = uniform_delivery
+    Apply immunotherapy_cycles:
+        Delivery = vessel_delivery
+
+# Change resistant-cell placement while keeping count and treatment settings fixed.
+CONDITION clustered_resistance:
+    For oxygen:
+        Initial = 20 uM
+        Boundary = 20 uM
+        In tissue:
+            Initial = 10 uM
+        In vessel_a:
+            Source = 0.1 uM/min
+        In vessel_b:
+            Source = 0.1 uM/min
+    For nutrient:
+        Initial = 10 uM
+        Boundary = 10 uM
+    For chemotherapy:
+        Initial = 0 uM
+    For immunotherapy:
+        Initial = 0 uM
+    For chemoattractant:
+        Initial = 0 uM
+    SeedPopulation resistant_cells:
+        Center = [20, 0, 0] um
+        Radius = 10 um
+    Apply chemotherapy_cycles:
+        Delivery = vessel_delivery
+    Apply immunotherapy_cycles:
+        Delivery = vessel_delivery
+
+# Type counts include descendants and agents created during the run.
+MEASUREMENTS:
+    Count tumor_sensitive In Environment
+    Count tumor_resistant In Environment
+    Count immune In Environment
+    Mean chemotherapy In tissue
+    Mean chemotherapy In vessel_a
+    Mean chemotherapy In vessel_b

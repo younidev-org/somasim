@@ -1,0 +1,119 @@
+# Illustrative mammary tumor microenvironment with tumor cells and macrophages.
+# The mechanisms are inspired by tumor CSF-1 and macrophage recruitment.
+# All numerical values are illustrative and require calibration.
+# The nN mechanics settings require a physical mobility law that is not yet implemented.
+# Reference: https://pubmed.ncbi.nlm.nih.gov/15466195/
+
+ENVIRONMENT:
+    Bounds = [-100, 100] um
+
+    Region tissue = Box:
+        Min = [-90, -90, -90] um
+        Max = [90, 90, 90] um
+
+    # A localized supply approximates oxygen delivered by nearby vasculature.
+    Region vessel_supply = Sphere:
+        Center = [-50, 0, 0] um
+        Radius = 20 um
+
+    Field oxygen:
+        Resolution = 21
+        Diffusion = 10 um2/min
+        Decay = 0 1/min
+        # Built-in policy that holds the domain faces at the condition’s boundary value.
+        Boundary = @FixedConcentration
+
+    Field csf1:
+        Resolution = 21
+        Diffusion = 2 um2/min
+        Decay = 0.001 1/min
+        # Built-in policy that prevents transport across the domain faces.
+        Boundary = @ZeroFlux
+
+CELL tumor:
+    Diameter = 12 um
+    MovementPerStep = 0.05 um
+    Growth = 0.5 um3/min
+    DivideAt = 15 um
+
+    # The optional axis and ratio exercise configurable daughter placement.
+    Division:
+        DaughterToParentRatio = 1.2
+        Axis = [1, 0, 0]
+
+    FieldRule oxygen:
+        Consume = 0.01 uM/min
+        ArrestBelow = 5 uM
+        DieBelow = 1 uM
+
+    FieldRule csf1:
+        Secrete = 0.0001 fmol/min
+
+CELL macrophage:
+    Diameter = 10 um
+    MovementPerStep = 0.2 um
+
+    # This represents directed migration up the sampled CSF-1 gradient.
+    Chemotaxis:
+        Field = csf1
+        MovementPerStep = 0.3 um
+
+    # A simplified local removal rule represents cytotoxic activity.
+    Interaction:
+        TargetType = tumor
+        Radius = 12 um
+        KillProbability = 0.001
+
+    FieldRule oxygen:
+        Consume = 0.002 uM/min
+        ArrestBelow = 2 uM
+
+    FieldRule csf1:
+        Consume = 0.00001 fmol/min
+
+POPULATION tumor_colony OF tumor:
+    Count = 40
+    Center = [0, 0, 0] um
+    Radius = 25 um
+    Region = tissue
+
+POPULATION recruited_macrophages OF macrophage:
+    Count = 10
+    Center = [-50, 0, 0] um
+    Radius = 10 um
+    Region = vessel_supply
+
+EXPERIMENT:
+    Seed = 42
+    Threads = 1
+    TimeStep = 1 min
+    Steps = 720
+    SnapshotInterval = 10
+
+    SphericalMechanics:
+        InteractionMargin = 1.5 um
+        Repulsion = 2 nN/um
+        Attraction = 1 nN/um
+        Adherence = 0 nN
+        MaxDisplacement = 0.25 um
+
+# Both conditions use the same cells and field policies.
+CONDITION supplied:
+    For oxygen:
+        Initial = 20 uM
+        Boundary = 20 uM
+        In tissue:
+            Initial = 10 uM
+        In vessel_supply:
+            Source = 0.1 uM/min
+    For csf1:
+        Initial = 0 uM
+
+CONDITION reduced_supply:
+    For oxygen:
+        Initial = 5 uM
+        Boundary = 5 uM
+        In tissue:
+            Initial = 3 uM
+    For csf1:
+        Initial = 0 uM

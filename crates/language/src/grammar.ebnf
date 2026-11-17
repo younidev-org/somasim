@@ -1,76 +1,171 @@
-(* Soma source language v1. See ../README.md for lexical and model constraints. *)
-document       = header, { declaration } ;
-header         = "language", version, ";" ;
-declaration    = environment | cell | population | experiment | condition ;
+(* Soma syntax contract for implementation. See ../README.md for semantic constraints.
+   Newlines and indentation inside bracketed values are ignored, including before the closing
+   bracket. Commas separate list entries, and a final comma is not permitted.
+   NEWLINE, INDENT and DEDENT are structural tokens produced by the future lexer.
+   Each block begins on a new logical line and contains one or more indented items.
+   EBNF describes spelling and nesting. Semantic validation requires one ENVIRONMENT
+   and EXPERIMENT, resolves declarations, checks units, and enforces required properties.
+   This contract includes mechanisms awaiting engine implementation. *)
+document       = { declaration } ;
+declaration    = parameters | environment | agent | cell | population | experiment | condition | measurements ;
+parameters     = "PARAMETERS", ":", NEWLINE, INDENT, { binding }, DEDENT ;
+binding        = name, "=", expression, NEWLINE ;
+agent          = "AGENT", name, [ "EXTENDS", name ], ":", NEWLINE, INDENT, { cell_item }, DEDENT ;
 
-environment    = "environment", "{", { ("bounds", "=", pair, length, ";") | field | region }, "}" ;
-field          = "field", name, "{", { field_item }, "}" ;
-field_item     = "resolution", "=", unsigned, ";"
-               | "diffusion", "=", number, diffusivity, ";"
-               | "decay", "=", number, "1/min", ";"
-               | "boundary", "=", ("fixed_concentration" | "zero_flux"), ";" ;
-region         = "region", name, ("box", "{", { box_item }, "}"
-                                | "sphere", "{", { sphere_item }, "}") ;
-box_item       = ("min" | "max"), "=", vector, length, ";" ;
-sphere_item    = "center", "=", vector, length, ";" | "radius", "=", number, length, ";" ;
+environment    = "ENVIRONMENT", ":", NEWLINE, INDENT, { bounds | field | region }, DEDENT ;
+bounds         = "Bounds", "=", pair, length, NEWLINE ;
+field          = "Field", name, ":", NEWLINE, INDENT, { field_item }, DEDENT ;
+field_item     = "Resolution", "=", expression, NEWLINE
+               | "Diffusion", "=", expression, NEWLINE
+               | "Decay", "=", expression, NEWLINE
+               | "Boundary", "=", boundary_policy, NEWLINE ;
+boundary_policy = "@FixedConcentration" | "@ZeroFlux" ;
+region         = "Region", name, "=", (box | sphere) ;
+box            = "Box", ":", NEWLINE, INDENT, { box_item }, DEDENT ;
+sphere         = "Sphere", ":", NEWLINE, INDENT, { sphere_item }, DEDENT ;
+box_item       = ("Min" | "Max"), "=", vector, length, NEWLINE ;
+sphere_item    = "Center", "=", vector, length, NEWLINE
+               | "Radius", "=", expression, NEWLINE ;
 
-cell           = "cell", name, "{", { cell_item }, "}" ;
-cell_item      = ("diameter" | "movement" | "divide_at"), "=", number, length, ";"
-               | "growth", "=", number, volume_rate, ";"
-               | division | chemotaxis | interaction | field_rule ;
-division       = "division", "{", { division_item }, "}" ;
-division_item  = "daughter_to_parent_ratio", "=", number, ";" | "axis", "=", vector, ";" ;
-chemotaxis     = "chemotaxis", "{", { chemotaxis_item }, "}" ;
-chemotaxis_item = "field", "=", name, ";" | "movement", "=", number, length, ";" ;
-interaction    = "interaction", "{", { interaction_item }, "}" ;
-interaction_item = "target_type", "=", name, ";"
-                 | "radius", "=", number, length, ";"
-                 | "kill_probability", "=", number, ";" ;
-field_rule     = "field_rule", name, "{", { response_item }, "}" ;
-response_item  = ("consume" | "secrete"), "=", number, exchange_rate, ";"
-               | ("arrest_below" | "die_below"), "=", number, concentration, ";" ;
+cell           = "CELL", name, [ "EXTENDS", name ], ":", NEWLINE, INDENT, { cell_item }, DEDENT ;
+cell_item      = ("Diameter" | "MovementPerStep" | "DivideAt"), "=", expression, NEWLINE
+               | "Growth", "=", expression, NEWLINE
+               | division | chemotaxis | interaction | field_rule
+               | field_hazard | division_transition | state | rule
+               | "Abstract", "=", boolean, NEWLINE ;
+state          = "State", ":", NEWLINE, INDENT, { binding }, DEDENT ;
+rule           = "Rule", name, ":", NEWLINE, INDENT, [ observe ], statements, DEDENT ;
+observe        = "Observe", ":", NEWLINE, INDENT, { binding }, DEDENT ;
+statements     = statement, { statement } ;
+statement      = action, NEWLINE
+               | "When", expression, ":", NEWLINE, INDENT, statements, DEDENT
+               | ("Chance" | "Rate"), expression, ":", NEWLINE, INDENT, statements, DEDENT ;
+action         = "Set", state_access, "=", expression
+               | "Take", expression, "From", name, [ "Into", state_access ]
+               | "Release", expression, [ "Of", name ]
+               | "Capture", name
+               | "Create", name, "In", "Contents"
+               | "Remove", [ name ]
+               | "Rupture" ;
+division       = "Division", ":", NEWLINE, INDENT, { division_item }, DEDENT ;
+division_item  = "DaughterToParentRatio", "=", expression, NEWLINE
+               | "Axis", "=", vector, NEWLINE ;
+chemotaxis     = "Chemotaxis", ":", NEWLINE, INDENT, { chemotaxis_item }, DEDENT ;
+chemotaxis_item = "Field", "=", name, NEWLINE | "MovementPerStep", "=", expression, NEWLINE ;
+interaction    = "Interaction", ":", NEWLINE, INDENT, { interaction_item }, DEDENT ;
+interaction_item = "TargetType", "=", name, NEWLINE
+                 | "TargetTypes", "=", "[", name, { ",", name }, "]", NEWLINE
+                 | "Radius", "=", expression, NEWLINE
+                 | "KillProbability", "=", expression, NEWLINE
+                 | modulation ;
+field_rule     = "FieldRule", name, ":", NEWLINE, INDENT, { response_item }, DEDENT ;
+response_item  = ("Consume" | "Secrete"), "=", expression, NEWLINE
+               | ("ArrestBelow" | "DieBelow"), "=", expression, NEWLINE ;
 
-population     = "population", name, "{", { population_item }, "}" ;
-population_item = ("cell_type" | "region"), "=", name, ";"
-                | "count", "=", unsigned, ";"
-                | sphere_item ;
+(* General field-response and division mechanisms. Semantics are in the language guide. *)
+field_hazard   = "FieldHazard", name, ":", NEWLINE, INDENT,
+                 "Sensitivity", "=", expression, NEWLINE, DEDENT ;
+modulation     = "ModulatedBy", name, ":", NEWLINE, INDENT,
+                 "Gain", "=", expression, NEWLINE,
+                 "MaxMultiplier", "=", expression, NEWLINE, DEDENT ;
+division_transition = "DivisionTransition", ":", NEWLINE, INDENT,
+                 "DaughterType", "=", name, NEWLINE,
+                 "Probability", "=", expression, NEWLINE, DEDENT ;
 
-experiment     = "experiment", "{", { experiment_item }, "}" ;
-experiment_item = ("seed" | "threads" | "steps" | "snapshot_interval"), "=", unsigned, ";"
-                | "time_step", "=", number, "min", ";"
-                | "capabilities", "=", "[", [ name, { ",", name } ], "]", ";"
-                | mechanics ;
-mechanics      = "spherical_mechanics", "{", { mechanics_item }, "}" ;
-mechanics_item = "preset", "=", name, ";"
-               | ("interaction_margin" | "max_displacement"), "=", number, length, ";"
-               | ("repulsion" | "attraction"), "=", number, force_per_length, ";"
-               | "adherence", "=", number, "force", ";" ;
+population     = "POPULATION", name, "OF", name, ":", NEWLINE, INDENT, { population_item }, DEDENT ;
+population_item = "Region", "=", name, NEWLINE
+                | "Count", "=", expression, NEWLINE | sphere_item ;
 
-condition      = "condition", name, "{", { field_supply }, "}" ;
-field_supply   = "field", name, "{", { supply_item }, "}" ;
-supply_item    = ("initial" | "boundary"), "=", number, concentration, ";" | regional_supply ;
-regional_supply = "region", name, "{", { regional_item }, "}" ;
-regional_item  = "initial", "=", number, concentration, ";"
-               | "source", "=", number, concentration_rate, ";" ;
+experiment     = "EXPERIMENT", ":", NEWLINE, INDENT, { experiment_item }, DEDENT ;
+experiment_item = ("Seed" | "Threads" | "Steps" | "SnapshotInterval"), "=", expression, NEWLINE
+                | "TimeStep", "=", expression, NEWLINE
+                | mechanics | delivery | schedule | recruitment ;
+(* Mechanics dimensions: InteractionMargin and MaxDisplacement are lengths,
+   Repulsion and Attraction are force/length in nN/um or nN/µm, and Adherence
+   is force in nN. Expressions may refer to parameters with these dimensions.
+   Physical nN integration requires the planned mobility/drag contract. *)
+mechanics      = "SphericalMechanics", ":", NEWLINE, INDENT, { mechanics_item }, DEDENT ;
+mechanics_item = ("InteractionMargin" | "MaxDisplacement"), "=", expression, NEWLINE
+               | ("Repulsion" | "Attraction"), "=", expression, NEWLINE
+               | "Adherence", "=", expression, NEWLINE ;
 
-pair           = "[", number, ",", number, "]" ;
-vector         = "[", number, ",", number, ",", number, "]" ;
+delivery       = "Delivery", name, ":", NEWLINE, INDENT, { delivery_region }, DEDENT ;
+delivery_region = "In", name, ":", NEWLINE, INDENT,
+                  "Weight", "=", expression, NEWLINE, DEDENT ;
+schedule       = "Schedule", name, ":", NEWLINE, INDENT, { schedule_item }, DEDENT ;
+schedule_item  = "Field", "=", name, NEWLINE
+               | ("Start" | "Duration" | "RepeatEvery"), "=", expression, NEWLINE
+               | "Repetitions", "=", expression, NEWLINE
+               | "TotalRate", "=", expression, NEWLINE ;
+recruitment    = "Recruitment", name, ":", NEWLINE, INDENT, { recruitment_item }, DEDENT ;
+recruitment_item = ("Population" | "In"), "=", name, NEWLINE
+                 | ("Start" | "End" | "Interval"), "=", expression, NEWLINE
+                 | "Count", "=", expression, NEWLINE ;
 
-(* Lexical productions. Whitespace is significant inside these tokens. *)
-name           = id_char, { id_char } ;
-id_char        = letter | digit | "_" | "-" ;
-version        = "0" | nonzero, { digit } ;
+condition      = "CONDITION", name, ":", NEWLINE, INDENT, { field_supply | apply_schedule | seed_override | disable }, DEDENT ;
+field_supply   = "For", name, ":", NEWLINE, INDENT, { supply_item }, DEDENT ;
+supply_item    = ("Initial" | "Boundary"), "=", expression, NEWLINE | regional_supply ;
+regional_supply = "In", name, ":", NEWLINE, INDENT, { regional_item }, DEDENT ;
+regional_item  = "Initial", "=", expression, NEWLINE
+               | "Source", "=", expression, NEWLINE ;
+
+apply_schedule = "Apply", name, ":", NEWLINE, INDENT,
+                 "Delivery", "=", name, NEWLINE, DEDENT ;
+seed_override  = "SeedPopulation", name, ":", NEWLINE, INDENT, { sphere_item }, DEDENT ;
+
+disable        = "Disable", "=", name, NEWLINE ;
+measurements   = "MEASUREMENTS", ":", NEWLINE, INDENT, { measurement }, DEDENT ;
+measurement    = ("Count" | "Mean"), name, "In", scope, [ "Where", expression ], NEWLINE ;
+scope          = "Environment" | "Contents", "(", name, ")" | name ;
+
+pair           = "[", expression, ",", expression, "]" ;
+vector         = "[", expression, ",", expression, ",", expression, "]" ;
+name           = lower_letter, { id_char } ;
+id_char        = lower_letter | digit | "_" | "-" ;
 unsigned       = digit, { digit } ;
 number         = [ sign ], (unsigned, [ ".", unsigned ] | ".", unsigned),
                  [ ("e" | "E"), [ sign ], unsigned ] ;
 sign           = "+" | "-" ;
 digit          = "0" | nonzero ;
 nonzero        = "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9" ;
-letter         = ? ASCII letter A-Z or a-z ? ;
+lower_letter   = ? ASCII letter a-z ? ;
 length         = "um" | "µm" ;
 concentration  = "uM" | "µM" ;
-diffusivity    = "um^2/min" | "µm^2/min" ;
-volume_rate    = "um^3/min" | "µm^3/min" ;
+diffusivity    = "um2/min" | "µm2/min" ;
+volume_rate    = "um3/min" | "µm3/min" ;
 concentration_rate = "uM/min" | "µM/min" ;
 exchange_rate  = concentration_rate | "fmol/min" ;
-force_per_length = "force/um" | "force/µm" ;
+force          = "nN" ;
+force_per_length = "nN/um" | "nN/µm" ;
+inverse_time   = "1/min" ;
+inverse_concentration = "1/uM" | "1/µM" ;
+inverse_concentration_time = "1/(uM*min)" | "1/(µM*min)" ;
+
+(* Typed expressions. Semantic validation checks quantity dimensions, references,
+   integer requirements, state assignment types and allowed built-in query signatures.
+   Identifiers begin with a lowercase letter so names cannot be numeric literals. *)
+expression     = disjunction ;
+disjunction    = conjunction, { "Or", conjunction } ;
+conjunction    = negation, { "And", negation } ;
+negation       = "Not", negation | comparison ;
+comparison     = sum, [ ("==" | "!=" | "<" | "<=" | ">" | ">="), sum | "exists" ] ;
+sum            = product, { ("+" | "-"), product } ;
+product        = unary, { ("*" | "/"), unary } ;
+unary          = ("+" | "-"), unary | primary ;
+primary        = quantity | boolean | name | state_access | field_access
+               | query | list | "Age" | "TimeStep" | "(", expression, ")" ;
+state_access   = "State", "(", name, ")" ;
+field_access   = "Field", "(", name, ")" ;
+query          = "Nearest", "(", (name | list), ",", expression, ")"
+               | "FirstContained", "(", name, ")"
+               | "Min", "(", expression, ",", expression, ")" ;
+list           = "[", [ expression, { ",", expression } ], "]" ;
+boolean        = "true" | "false" ;
+(* A quantity's unit requires separating whitespace after the number.
+   Match a complete unit spelling before treating / or * as arithmetic.
+   Example: 0.001 1/(uM*min) is one quantity, whereas a / b is arithmetic. *)
+quantity       = number, [ unit ] ;
+unit           = length | concentration | diffusivity | volume_rate
+               | concentration_rate | exchange_rate | force_per_length
+               | "min" | "fmol" | force | inverse_time
+               | inverse_concentration | inverse_concentration_time ;

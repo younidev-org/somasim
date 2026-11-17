@@ -1,0 +1,113 @@
+# Illustrative HIV agent model. This is a non-executable language design sketch.
+# All values and probabilities are hypothetical and need biological calibration.
+# Each virus is a discrete agent. Infection and replication are simplified.
+# General agents, containment, creation, and rules need engine and language support.
+# Reference for infected-cell and free-virus dynamics:
+# https://pmc.ncbi.nlm.nih.gov/articles/PMC3765939/
+#
+# Agents observe start-of-step state. Each eligible rule proposes one atomic group.
+# A Chance block gates the group; every action must succeed for any to commit.
+# A failed capture therefore leaves the cell uninfected.
+# Nearest searches the observer's immediate environment or container.
+# Contained agents retain identity and state and continue evaluating their rules.
+# Field observations use the outermost container's environmental position.
+# Creation, capture, and release are visible in the next completed state.
+# Newly created agents first evaluate rules on the following step.
+# Captured agents enter Contents. Rupture removes the container and releases all
+# contained agents into its surrounding environment. Release placement is unresolved.
+
+PARAMETERS:
+    infection_probability = 0.02
+    replication_probability = 0.1
+    rupture_probability = 0.001
+    therapy_threshold = 1 uM
+
+ENVIRONMENT:
+    Bounds = [-100, 100] um
+
+    Region tissue = Box:
+        Min = [-90, -90, -90] um
+        Max = [90, 90, 90] um
+
+    Field antiviral:
+        Resolution = 21
+        Diffusion = 2 um2/min
+        Decay = 0 1/min
+        # Maintain the concentration prescribed by each condition at the faces.
+        Boundary = @FixedConcentration
+
+# AGENT is a proposed general type. A virus is not modeled as a cell.
+AGENT virus:
+    Diameter = 0.1 um
+    MovementPerStep = 0.2 um
+
+CELL cd4_cell:
+    Diameter = 10 um
+    MovementPerStep = 0.1 um
+
+    State:
+        infected = false
+
+    # Proposed Chance blocks commit atomically: infection requires successful capture.
+    Rule acquire_infection:
+        Observe:
+            particle = Nearest(virus, 6 um)
+
+        When Not State(infected) And particle exists And Field(antiviral) < therapy_threshold:
+            Chance infection_probability:
+                Capture particle
+                Set State(infected) = true
+
+    # Creation uses the virus type defaults and assigns a fresh stable ID.
+    # Counts below select by type, so created agents are counted without needing
+    # membership in the initially seeded virus_particles population.
+    # Creation inside the cell is proposed; new agents first act next step.
+    Rule replicate_virus:
+        When State(infected) And Field(antiviral) < therapy_threshold:
+            Chance replication_probability:
+                Create virus In Contents
+
+    # Rupture releases every contained virus agent and removes this cell.
+    Rule rupture:
+        When State(infected):
+            Chance rupture_probability:
+                Rupture
+
+POPULATION cd4_cells OF cd4_cell:
+    Count = 100
+    Center = [0, 0, 0] um
+    Radius = 50 um
+    Region = tissue
+
+# The population contains agents of the virus type.
+POPULATION virus_particles OF virus:
+    Count = 20
+    Center = [0, 0, 0] um
+    Radius = 50 um
+    Region = tissue
+
+EXPERIMENT:
+    Seed = 42
+    Threads = 1
+    TimeStep = 1 min
+    Steps = 2880
+    SnapshotInterval = 60
+
+# Therapy is represented as a constant field from time zero.
+CONDITION untreated:
+    For antiviral:
+        Initial = 0 uM
+        Boundary = 0 uM
+
+CONDITION treated:
+    For antiviral:
+        Initial = 2 uM
+        Boundary = 2 uM
+
+MEASUREMENTS:
+    # Type-based counts include created agents and descendants of the named type.
+    Count cd4_cell In Environment
+    # Where filters the selected agents using each agent’s own state.
+    Count cd4_cell In Environment Where State(infected)
+    Count virus In Environment
+    Count virus In Contents(cd4_cell)

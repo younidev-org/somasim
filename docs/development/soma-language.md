@@ -6,24 +6,29 @@ A `.soma` document describes a biological experiment. It defines the cell types,
 
 | Declaration | Required coverage by the end of v0.5 |
 | --- | --- |
-| `environment` | Cubic bounds, named scalar fields, box and sphere regions, field resolution, diffusion, decay, fixed concentration and zero flux |
-| `cell` | Initial geometry, movement, growth, division threshold and optional ratio and axis, field uptake and secretion, arrest and death thresholds, local attacks, and chemotaxis |
-| `population` | Reference to a cell type, founder count, seed center and radius, and optional seed region |
-| `experiment` | Seed, time step, steps, snapshot cadence, thread count, supported capability declarations, and optional spherical mechanics preset and overrides |
-| `condition` | Initial concentrations, fixed face concentrations where required, and named regional initialization and sources |
+| `ENVIRONMENT` | Cubic bounds, named scalar fields, box and sphere regions, field resolution, diffusion, decay, fixed concentration and zero flux |
+| `CELL` | Initial geometry, movement, growth, division threshold and optional ratio and axis, field uptake and secretion, arrest and death thresholds, local attacks, and chemotaxis |
+| `POPULATION` | Reference to a cell type, founder count, seed center and radius, and optional seed region |
+| `EXPERIMENT` | Seed, time step, steps, snapshot cadence, thread count, and optional spherical mechanics preset and overrides |
+| `CONDITION` | Initial concentrations, fixed face concentrations where required, and named regional initialization and sources |
 
 Use the [model guide](../model.md) for the accepted parameters and units. Use the [world transition guide](world-transition.md) for behavior and effect semantics, and the [pinned BioDynaMo comparison](../research/biodynamo.md) for the upstream reference. New cell and field names are model data. A named macrophage can combine supported behaviors now. A mechanism such as engulfment requires its own observation, state, effects, and verification before the language exposes it.
 
-## Version 1 source contract
+## Source syntax contract
 
-The [language contract](../../crates/language/README.md) defines v1 declarations, required properties, and unit spellings. The [grammar](../../crates/language/src/grammar.ebnf) is accompanied by a [founder division example](../../crates/language/examples/founder.soma) and a [coupled fields and behaviors example](../../crates/language/examples/coupled.soma). The header reader rejects an unsupported version before a parser interprets the body.
+The [language contract](../../crates/language/README.md) and
+[EBNF](../../crates/language/src/grammar.ebnf) are the agreed syntax for
+implementation. The examples use that contract. The existing Rust header reader
+implements the earlier header form and needs migration. Lexer, parser, typed
+lowering, general rules, containment, and physical nN mechanics remain work.
+Grammar completeness is separate from implementation and scientific calibration.
 
 ## Build order and ownership
 
-1. **Define the grammar and examples.** The language crate defines the version header, nested declarations and typed values. Its header tests cover missing, malformed and unsupported versions. The lowering milestone will map explicit field supply into the shared model and verify scientific equivalence with the legacy oxygen fixture.
+1. **Define the grammar and examples.** The language crate defines indentation-based declarations and typed values. Record language version in project and run metadata. Existing header tests cover the earlier reader and need migration with that implementation. The lowering milestone will map explicit field supply into the shared model and verify scientific equivalence with the legacy oxygen fixture.
 2. **Implement the lexer and AST.** In `lexer.rs`, tokenize UTF-8 source and attach a source ID and half-open byte range to every token. In `ast.rs`, retain the spans of names, references, values, and units so errors can point to the relevant part of a declaration. Keep the parser independent of the filesystem and engine.
-3. **Implement the parser and diagnostics.** In `parser.rs`, use recursive descent for blocks and values. Recover at statement terminators, closing braces, and top-level declarations. Always consume input or stop on error. Return recoverable syntax diagnostics for incomplete editor input and require a clean result for execution. Store severity, stable code, message, primary span, optional related spans, and a recovery hint in `diagnostics.rs`. Render terminal diagnostics through Miette at the CLI boundary. Convert byte spans to the editor’s line and UTF-16 column coordinates at the Studio boundary. Keep source IDs and spans intact when the later project loader supplies multiple files.
-4. **Lower to the shared model.** In `lowering.rs`, check declaration shape and units, then build `somasim_model::Model` directly. Keep a map from model properties back to source spans, including reference use sites and their declarations. Share the existing validator for references, geometry, capability combinations, limits, and solver stability. Give semantic diagnostics a structured property path where necessary for span mapping. The validator and engine remain independent of `.soma` syntax.
+3. **Implement the parser and diagnostics.** In `parser.rs`, use recursive descent for blocks and values. Recover at newlines, dedents, and top-level declarations. Always consume input or stop on error. Return recoverable syntax diagnostics for incomplete editor input and require a clean result for execution. Store severity, stable code, message, primary span, optional related spans, and a recovery hint in `diagnostics.rs`. Render terminal diagnostics through Miette at the CLI boundary. Convert byte spans to the editor’s line and UTF-16 column coordinates at the Studio boundary. Keep source IDs and spans intact when the later project loader supplies multiple files.
+4. **Lower to the shared model.** In `lowering.rs`, check declaration shape and units, then build `somasim_model::Model` directly. Keep a map from model properties back to source spans, including reference use sites and their declarations. Infer the required engine capabilities from the resolved mechanisms, then share the existing validator for references, geometry, capability combinations, limits, and solver stability. Give semantic diagnostics a structured property path where necessary for span mapping. The validator and engine remain independent of `.soma` syntax.
 5. **Connect the runtime and broaden coverage.** The current runtime preparation and execution paths read archived YAML. Add a format-aware input path that archives the original `.soma` source and language version, loads it for execution, and shares typed-model validation, live-cell budget checks, and simulation with YAML. Keep existing saved YAML runs readable. After founder division passes, cover two-field signaling, multiple populations, regions, mechanics, and the remaining supported behaviors.
 
 The interface between layers is **source → tokens → spanned AST → shared Model → validated model → runtime → engine and saved results**. Keep biological rule lowering and editor diagnostics outside `crates/core`. Follow the [source documentation standard](source-documentation.md) for the public and private Rust interfaces.
@@ -38,3 +43,123 @@ The interface between layers is **source → tokens → spanned AST → shared M
 ## Extension points
 
 Portable manifests, imports, and bundled libraries belong to v0.6. When type inheritance is added, resolve a hierarchy such as `Cell → ImmuneCell → Macrophage` before engine construction. Specify cycle detection, override precedence, and whether targeting can include descendants. An inherited definition and an equivalent explicit definition should produce the same resolved rules and seeded results. Keep this type-level reuse separate from the division rules that determine what a daughter inherits during a run.
+
+## Proposed lung cancer treatment mechanisms
+
+The [lung cancer treatment example](../../crates/language/examples/lung-cancer-treatment.soma)
+describes the Group 5 assignment. Its numbers are illustrative and its proposed
+treatment constructs are not implemented. The engine currently supports static
+fields, regional sources, seeded populations, contact removal, chemotaxis, and
+field responses. Timed schedules, recruitment, treatment responses, and division
+transitions below require core and runtime work.
+
+- **Delivery and schedules.** A `Delivery` assigns nonnegative weights to named
+  regions whose weights sum to one. Each region's share of `TotalRate` is
+  divided equally among its mutable grid nodes. Shares add on overlapping
+  nodes, and empty regions or regions without mutable nodes fail validation.
+  The rate is the sum of concentration increments per minute across nodes.
+  Comparing deliveries for the same field, grid, and schedule therefore matches
+  total field amount per step because node volumes are equal. Physical vascular
+  flow is outside this approximation.
+- **Treatment timing.** A `Schedule` applies at step start times in each
+  half-open interval `[Start + k × RepeatEvery, Start + k × RepeatEvery +
+  Duration)` for `k` from zero through `Repetitions - 1`. Start, duration,
+  repeat interval, and run duration must align with whole steps. Repetitions are
+  positive, duration is positive and no greater than the interval, and every
+  interval must fit in the run. Each condition selects one delivery per applied
+  schedule. Sources commit with field supply after observations and become
+  visible to cells on the next step.
+- **Field-dependent death.** `Sensitivity` is a nonnegative hazard coefficient in
+  µM⁻¹ min⁻¹. A live cell observing concentration `c` for step `dt` has
+  death probability `1 - exp(-Sensitivity × c × dt)`. Draw once per eligible
+  agent in stable traversal order using the trial stream. Stage field-induced death with
+  other fates before capacity checks. A killed cell cannot divide that step.
+- **Interaction modulation.** `Gain` is nonnegative in µM⁻¹ and
+  `MaxMultiplier` is at least one. `ModulatedBy` belongs to an interaction.
+  At the starting field concentration `c`,
+  multiply an interaction's baseline probability by
+  `min(MaxMultiplier, 1 + Gain × c)` and clamp the result to one. Apply the
+  same per-target attempt ordering as ordinary contact removal.
+- **Multiple targets.** `TargetTypes` resolves each named cell type to its
+  population slots. Duplicate names fail validation. Each eligible neighbor is
+  attempted once using the existing interaction ordering.
+- **Resistance transition.** At division, `DivisionTransition` independently
+  draws once with `Probability`. On success, only the daughter receives the
+  `DaughterType` rule set and population identity. The target type must have
+  exactly one population to make the identity unambiguous. The parent retains
+  its identity and type. Resistance is inherited by descendants because they
+  use the resistant population's rules. This represents a fixed per-division
+  mutation probability and does not infer resistance from drug exposure.
+- **Recruitment and placement.** `Recruitment` seeds `Count` cells in the
+  named region at step start times in `[Start, End)` separated by
+  `Interval`. Times align with whole steps, interval and count are positive,
+  and the region must accommodate the full seeded sphere. New agents receive
+  stable IDs in deterministic schedule order and first act on the following
+  step. The sampler must be specified and validated for each supported region.
+  `SeedPopulation` overrides a population's initial center and radius only
+  for that condition. Existing region and domain constraints still apply.
+- **Failure and output.** Validate all references, units, timing, projected
+  capacity, and region support before commit. A rejected step preserves the
+  preceding cells, fields, IDs, schedule state, and random stream. Record
+  effective schedules, delivery weights, cell type and population identities,
+  treatment field values, and sampled snapshots. Compare drug exposure and
+  survival across spatial regions and track sensitive and resistant counts.
+
+Implementation should follow the pinned BioDynaMo CPU reference for agent
+ownership, behavior scheduling, spatial queries, and field transport. The
+treatment-specific probability laws above are SomaSim model choices and need
+isolated analytic and seeded tests, followed by coupled comparisons against
+matched controls. A calibrated biological interpretation also requires
+literature-supported parameters and sensitivity analysis.
+
+## Proposed agent rule execution
+
+The [general biology sketch](../../crates/language/examples/general-biology-design.soma)
+expresses an agent's local observations, decisions, and actions. For this proposed
+rule system, agents observe a shared start-of-step world snapshot. Rules are
+evaluated in declaration order, and each rule observes the agent's starting
+state. An accepted state update becomes observable on the next step. A
+condition that references a missing observation evaluates to false. The
+compiler must reject access to an absent target outside a guard.
+
+Observations identify agents by stable ID. A nearest-neighbor query breaks
+equal-distance ties by the lowest live ID. Each eligible `Chance probability:` block consumes one
+seeded draw in stable agent and rule order. On success, all actions in that
+block are proposed together. An action is staged, so its
+proposal does not guarantee success. At commit, if several containment actions
+target the same agent, the earliest proposal in stable agent and rule order wins.
+One target can have only one container, and an agent cannot contain itself or
+create a containment cycle. Rejected actions leave the target unchanged.
+`Remove` deletes the acting agent and all contained agents recursively.
+`Rupture` removes the acting agent and releases its direct contents into
+its surrounding environment or enclosing container, preserving their own
+contents. Both actions commit atomically, and released-agent placement remains
+to be specified.
+Conflicting assignments to the same state field are invalid until a specific
+aggregation or precedence rule is defined. Failed steps must retain the prior
+world, IDs, and random state.
+
+Births and removals are staged. Daughters inherit their parent's configured
+rules and run biological rules on the following step. This follows the current
+SomaSim phase contract and uses BioDynaMo's scheduler and staged agent lifecycle
+as references. BioDynaMo also supports in-place behavior execution and different
+traversal orders, so a universal start-of-step snapshot and the containment
+conflict policy are explicit SomaSim design choices, not claims of identical
+upstream execution. See the [pinned scheduler reference](../research/biodynamo.md#2-scheduling-and-visibility).
+
+The observation-to-action mapping and environment transition fit the formal
+agent model described in [Wooldridge's agent and environment lectures](https://www.cs.ox.ac.uk/people/michael.wooldridge/pubs/imas/distrib/pdf-slides/lect02.pdf).
+That model permits history-dependent and nondeterministic environments, and
+does not prescribe the snapshot or conflict policy above. Agent memory must be
+represented explicitly in state when a rule depends on past observations.
+
+These are future rule-language semantics. The current core implements its
+documented fixed mechanisms and does not yet implement general rules,
+containment, or user-defined agent state.
+
+In proposed rule syntax, `Release amount Of field` stages an amount added
+to the local field node. This represents production or secretion, with the
+model responsible for its source. `Release target` stages release of an
+identified contained agent. The type and units of the arguments determine which
+form applies. Existing fixed field secretion is implemented by the core;
+general rule actions and contained-agent release still need implementation.

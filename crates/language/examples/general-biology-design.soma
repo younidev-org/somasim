@@ -1,0 +1,171 @@
+# Discussion sketch for a general biological modeling language.
+# Syntax follows the Soma implementation contract. Parameters are illustrative.
+# Agents observe start-of-step state. Rules run in declaration order and stage actions.
+# Each eligible rule proposes one atomic action group. Chance gates that group.
+# A group commits only when all of its actions are accepted.
+# Accepted state changes are visible to all rules on the next step.
+# Chance draws follow stable agent and rule order and use the run seed.
+# For competing containment actions on one target, the earliest proposal wins.
+# An agent has at most one container and containment cannot form a cycle.
+# Remove deletes an agent and all nested contents. Rupture releases its direct
+# contents into its surroundings and removes the container.
+# Conflicting writes to the same state field are invalid without defined precedence.
+# Agents have one location: the environment or a container.
+# Contained agents still evaluate rules. Field queries and exchanges use the
+# outermost container's position in the environment. Nearest queries search
+# agents sharing the observer's immediate container or environment.
+# Creation, capture, and release become visible in the next completed state.
+# New agents first evaluate rules on the following step.
+# A contained agent's outer position is derived from its container; internal
+# spatial movement and release placement remain design work.
+
+PARAMETERS:
+    activation_threshold = 5 uM
+    recruitment_interval = 120 min
+    engulfment_probability = 0.2
+
+ENVIRONMENT:
+    Bounds = [-100, 100] um
+
+    Region tissue = Box:
+        Min = [-90, -90, -90] um
+        Max = [90, 90, 90] um
+
+    Region entry_site = Sphere:
+        Center = [-60, 0, 0] um
+        Radius = 15 um
+
+    Field glucose:
+        Resolution = 21
+        Diffusion = 2 um2/min
+        Decay = 0 1/min
+        # Prevent transport across the domain faces.
+        Boundary = @ZeroFlux
+
+    Field cytokine:
+        Resolution = 21
+        Diffusion = 2 um2/min
+        Decay = 0.001 1/min
+        # Prevent transport across the domain faces.
+        Boundary = @ZeroFlux
+
+# Discussion: Should abstract types be able to declare defaults that descendants override?
+CELL immune_cell:
+    Abstract = true
+    Diameter = 10 um
+    MovementPerStep = 0.2 um
+
+    # Each cell has its own state, with types inferred from initial values.
+    State:
+        activated = false
+        release_requested = false
+        rupture_requested = false
+
+CELL macrophage EXTENDS immune_cell:
+
+    Rule sense_signal:
+        Observe:
+            local_signal = Field(cytokine)
+
+        When local_signal > activation_threshold:
+            Set State(activated) = true
+
+    # A missing target makes the guarded condition false.
+    # Ties in distance are resolved by lowest stable agent ID.
+    # The action is staged and can fail if an earlier proposal claims the target.
+    Rule engulf_bacterium:
+        Observe:
+            target = Nearest(bacterium, 10 um)
+
+        When State(activated) And (target exists):
+            Chance engulfment_probability:
+                # Capture moves the identified bacterium into this agent.
+                Capture target
+
+    # Syntax demonstration: no rule or condition currently sets release_requested.
+    # Release one contained bacterium selected by stable ID.
+    Rule release_bacterium:
+        Observe:
+            captive = FirstContained(bacterium)
+
+        When State(release_requested) And captive exists:
+            Release captive
+
+    # Syntax demonstration: no rule or condition currently sets rupture_requested.
+    # Rupture removes this cell and releases its direct contents into its surroundings.
+    Rule rupture_cell:
+        When State(rupture_requested):
+            Rupture
+
+CELL bacterium:
+    Diameter = 1 um
+    Growth = 0.01 um3/min
+    DivideAt = 1.26 um
+
+    # Each quantity is tracked separately for each cell.
+    State:
+        glucose_store = 0 fmol
+        toxin_load = 0 fmol
+        division_count = 0
+
+    Rule take_up_glucose:
+        Take 0.01 fmol From glucose Into State(glucose_store)
+
+    # Discussion: How are state values inherited or split during division?
+    # Age is an implicit native cell field maintained by the engine.
+    # Discussion: When does Age advance, and does a daughter start at zero?
+    # Proposed: contained agents may grow and divide; daughters share the parent’s container.
+
+POPULATION macrophages OF macrophage:
+    Count = 10
+    Center = [-60, 0, 0] um
+    Radius = 8 um
+    Region = entry_site
+
+POPULATION bacteria OF bacterium:
+    Count = 20
+    Center = [0, 0, 0] um
+    Radius = 10 um
+    Region = tissue
+
+EXPERIMENT:
+    Seed = 42
+    Threads = 1
+    TimeStep = 1 min
+    Steps = 720
+    SnapshotInterval = 10
+
+    # Recruited agents first evaluate biological rules on the following step.
+    Recruitment immune_entry:
+        Population = macrophages
+        In = entry_site
+        Start = 0 min
+        End = 720 min
+        Interval = recruitment_interval
+        Count = 1
+
+CONDITION baseline:
+    For glucose:
+        Initial = 10 uM
+    For cytokine:
+        Initial = 0 uM
+        In entry_site:
+            Source = 0.1 uM/min
+
+CONDITION no_recruitment:
+    For glucose:
+        Initial = 10 uM
+    For cytokine:
+        Initial = 0 uM
+        In entry_site:
+            Source = 0.1 uM/min
+    Disable = immune_entry
+
+# Discussion: Should measurements be part of the model or a separate experiment?
+MEASUREMENTS:
+    # Type-based counts include descendants of the named type.
+    Count macrophage In Environment
+    Count bacterium In Environment
+    Count bacterium In Contents(macrophage)
+    # Where filters the selected agents using each agent’s own state.
+    Count macrophage In Environment Where State(activated)
