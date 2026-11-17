@@ -1,0 +1,18 @@
+# Export every step to show approach, contact, and cleavage.
+schema_version: 1
+seed: 42
+threads: 1
+time_step_min: 30
+steps: 68
+snapshot_interval: 1
+capabilities: [mechanics, movement, growth, division, diffusion, local_interactions, death]
+conditions:
+  - id: standard
+    fields:
+      guidance:
+        initial_um: 0
+        regions:
+          - {region: outer, initial_um: 1}
+          - {region: approach, initial_um: 2}
+          - {region: inner, initial_um: 3}
+          - {region: center, initial_um: 4}

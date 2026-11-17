@@ -1,0 +1,17 @@
+# Both cultures start with the same nutrient concentration and seeded cells.
+schema_version: 1
+seed: 42
+threads: 1
+time_step_min: 1
+steps: 240
+snapshot_interval: 5
+capabilities: [mechanics, growth, division, diffusion, field_response]
+conditions:
+  - id: replenished
+    fields:
+      nutrient:
+        initial_um: 2
+        regions: [{region: feed_zone, source_um_per_min: 1}]
+  - id: sealed
+    fields:
+      nutrient: {initial_um: 2}

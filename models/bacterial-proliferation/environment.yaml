@@ -1,0 +1,11 @@
+# A sealed culture lets replenishment be controlled by a regional source.
+schema_version: 1
+bounds_um: [-16, 16]
+regions:
+  - {name: feed_zone, shape: box, min_um: [-8, -8, -8], max_um: [8, 8, 8]}
+fields:
+  - name: nutrient
+    resolution: 17
+    diffusion_um2_per_min: 0.25
+    decay_per_min: 0
+    boundary_policy: zero_flux

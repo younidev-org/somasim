@@ -1,0 +1,24 @@
+# A small diameter change serves as the clock for first cleavage after contact.
+schema_version: 1
+types:
+  - id: embryonic_cell
+    diameter_um: 100
+    growth_um3_per_min: 10.18
+    divide_at_um: 101
+    division:
+      daughter_to_parent_ratio: 1
+      axis: [1, 0, 0]
+    interaction:
+      target_type: sperm_proxy
+      radius_um: 53
+      kill_probability: 1
+      activate_growth_on_first_hit: true
+  - id: sperm_proxy
+    diameter_um: 5
+    movement_um: 4
+    chemotaxis:
+      field: guidance
+      movement_um: 12
+populations:
+  - {id: embryo, cell_type: embryonic_cell, count: 1, center_um: [0, 0, 0], radius_um: 0}
+  - {id: sperm, cell_type: sperm_proxy, count: 48, center_um: [-145, 0, 0], radius_um: 20}

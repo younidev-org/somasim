@@ -1,0 +1,10 @@
+# Nested regions create a stationary gradient along the approach corridor.
+schema_version: 1
+bounds_um: [-180, 180]
+regions:
+  - {name: outer, shape: box, min_um: [-160, -180, -180], max_um: [160, 180, 180]}
+  - {name: approach, shape: box, min_um: [-120, -180, -180], max_um: [120, 180, 180]}
+  - {name: inner, shape: box, min_um: [-80, -180, -180], max_um: [80, 180, 180]}
+  - {name: center, shape: box, min_um: [-40, -180, -180], max_um: [40, 180, 180]}
+fields:
+  - {name: guidance, resolution: 11, diffusion_um2_per_min: 0, decay_per_min: 0, boundary_policy: zero_flux}
