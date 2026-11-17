@@ -31,7 +31,21 @@ SOMASIM_PROFILE_MODEL=models/tumor-spheroid SOMASIM_PROFILE_CONDITION=normal car
 
 The default model is `models/cell-division`. Set `SOMASIM_PROFILE_MODEL` to a path relative to the repository root or an absolute path. Omit `SOMASIM_PROFILE_CONDITION` to use the model's first condition. The existing `cargo profile-division` alias still works.
 
-The command probes user-space perf recording before benchmarking. Hyperfine then runs one warmup and ten measurements with fresh temporary outputs. Its timings include creating a temporary directory and exporting results. Flamegraph profiles one separate simulation. The command prints its report directory under `runs/`, containing `hyperfine.json`, `flamegraph.svg`, and the profiled `run/`. Open the SVG in a browser.
+The command probes user-space perf recording before benchmarking. Hyperfine then runs one warmup and ten measurements with fresh temporary outputs. Its timings include creating a temporary directory and exporting results. Flamegraph profiles one separate simulation. The command prints its report directory under `runs/`, containing `hyperfine.json`, `perf.data`, `flamegraph.svg`, and the profiled `run/`. Open the 10,000-pixel-wide SVG in a browser.
+
+#### Profiling build settings
+
+The profiling alias always builds with release optimizations and debug information under `target/profiling/`. On x86-64 GNU/Linux, it passes `--no-rosegment` to the linker to improve stack unwinding with `lld`.
+
+```sh
+SOMASIM_PROFILE_MODEL=models/tumor-spheroid \
+SOMASIM_PROFILE_CONDITION=normal \
+cargo profile-model
+```
+
+Debug information helps resolve function names and source locations. The linker flag addresses a stack unwinding issue that can leave large `[unknown]` blocks in the graph. Open the saved `perf.data` with `perf report -i PATH_TO_PERF_DATA` or Hotspot to inspect the call tree. [Flamegraph Linux notes](https://github.com/flamegraph-rs/flamegraph#linux)
+
+#### Troubleshoot perf permissions
 
 If the probe reports a permission error, try the same recording from a regular terminal on the Linux host.
 

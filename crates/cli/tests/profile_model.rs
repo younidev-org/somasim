@@ -126,7 +126,15 @@ fi
         .current_dir(&output)
         .arg("-c")
         .arg(PERF_RECORD_ARGS.join(" "))
-        .args(["-o", "flamegraph.svg", "--", binary, "run"])
+        .args([
+            "--image-width",
+            "10000",
+            "-o",
+            "flamegraph.svg",
+            "--",
+            binary,
+            "run",
+        ])
         .arg(&model)
         .arg("run");
     // Match the benchmark's condition selection and keep it a single argument.

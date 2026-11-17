@@ -1,3 +1,9 @@
 [alias]
-profile-model = "nextest run --locked --release -p somasim-cli --test profile_model --run-ignored only --no-capture"
+profile-model = [
+    "nextest", "run", "--locked", "--release",
+    "--target-dir", "target/profiling",
+    "--config", "profile.release.debug=true",
+    "--config", 'target.x86_64-unknown-linux-gnu.rustflags=["-C", "link-arg=-Wl,--no-rosegment"]',
+    "-p", "somasim-cli", "--test", "profile_model", "--run-ignored", "only", "--no-capture",
+]
 profile-division = "profile-model"
