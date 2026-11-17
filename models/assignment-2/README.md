@@ -1,8 +1,13 @@
-# Assignment 1 simulation
+# Assignment 2 simulation
 
 Compare the three tumor–immune experiments from the classroom assignment. Each
-condition uses seed 42, 1,000 tumor cells, 100 immune cells, and 30 one-minute
-steps. Snapshots are saved every five minutes.
+condition uses seed 42, 1,000 tumor cells, 100 immune cells, and 120 one-minute
+steps. Snapshots are saved every five minutes. Compare the final arrest fraction
+at minute 120.
+
+Tumor volume grows by 10 µm³ per minute while active. At that rate, an
+uninterrupted 8 µm founder first reaches the 10 µm division threshold at
+about minute 26. Oxygen arrest can delay division.
 
 | Condition | Initial and boundary oxygen | Immune kill probability per eligible attempt |
 | --- | --- | --- |
@@ -10,14 +15,14 @@ steps. Snapshots are saved every five minutes.
 | `reduced` | 8 µM | 0.001 |
 | `no-killing` | 40 µM | 0 |
 
-In Studio, choose **Assignment 1 simulation**, select a condition, and click
+In Studio, choose **Assignment 2 simulation**, select a condition, and click
 **Run model**. To run all three from the repository root:
 
 ```sh
 mkdir -p runs
 for condition in normal reduced no-killing; do
   cargo run --locked --release -p somasim-cli -- \
-    run models/assignment-1 "runs/assignment-1-$condition-$(date +%s)" \
+    run models/assignment-2 "runs/assignment-2-$condition-$(date +%s)" \
     --condition "$condition" || break
 done
 ```

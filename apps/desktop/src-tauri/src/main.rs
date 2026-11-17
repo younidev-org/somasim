@@ -40,10 +40,10 @@ fn example(model: &str) -> Ipc<Sources> {
             include_str!("../../../../models/oxygen-spheroid/cells.yaml"),
             include_str!("../../../../models/oxygen-spheroid/experiment.yaml"),
         ),
-        "assignment-1" => (
-            include_str!("../../../../models/assignment-1/environment.yaml"),
-            include_str!("../../../../models/assignment-1/cells.yaml"),
-            include_str!("../../../../models/assignment-1/experiment.yaml"),
+        "assignment-2" => (
+            include_str!("../../../../models/assignment-2/environment.yaml"),
+            include_str!("../../../../models/assignment-2/cells.yaml"),
+            include_str!("../../../../models/assignment-2/experiment.yaml"),
         ),
         "tumor-spheroid" => (
             include_str!("../../../../models/tumor-spheroid/environment.yaml"),

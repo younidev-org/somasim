@@ -4,7 +4,7 @@ types:
   - id: tumor
     diameter_um: 8
     movement_um: 0.1
-    growth_um3_per_min: 50
+    growth_um3_per_min: 10
     divide_at_um: 10
     oxygen:
       consume_um_per_min: 0.04

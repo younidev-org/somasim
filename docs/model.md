@@ -72,9 +72,9 @@ Omit `division` for the existing seeded equal split and tangent placement. With 
 Chemotaxis requires the `movement` capability and a declared scalar field. Its distance is in µm per step and ranges from zero to the domain width. The sum of the random and directed distances bounds active movement before walls and contact. [Transition equations](development/world-transition.md#resolved-inputs-and-behavior-effects)
 
 ## Experiment
-A condition can set `kill_probability_overrides` as a map from attacking cell type IDs to probabilities in [0, 1]. Every named type must define a local interaction. Types omitted from the map use the probability in `cells.yaml`. The [Assignment 1 model](../models/assignment-1/README.md) uses this to disable killing while retaining the immune population.
+A condition can set `kill_probability_overrides` as a map from attacking cell type IDs to probabilities in [0, 1]. Every named type must define a local interaction. Types omitted from the map use the probability in `cells.yaml`. The [Assignment 2 model](../models/assignment-2/README.md) uses this to disable killing while retaining the immune population.
 
-Set a positive random seed, `threads: 1`, the time step in minutes, the number of steps, and the snapshot interval in steps. Outputs always include the seeded state at step zero and the final step. Each condition specifies interior and boundary concentration in micromolar. All conditions use the same starting populations and execution settings. The engine allows up to 65,536 live cells. Validation rejects larger starting populations, and a run fails before any division that would exceed the limit.
+Set a positive random seed, `threads: 1`, the time step in minutes, the number of steps, and the snapshot interval in steps. Outputs always include the seeded state at step zero and the final step. Each condition specifies interior and boundary concentration in micromolar. All conditions use the same starting populations and execution settings. The engine allows up to 250,000 live cells. Validation rejects larger starting populations, and a run fails before any division that would exceed the limit.
 
 Add the following optional settings to `experiment.yaml` to use spherical force mechanics. Omit the block to use positional relaxation.
 

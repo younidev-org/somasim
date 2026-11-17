@@ -35,7 +35,7 @@ pub use environment::{FieldBoundary, ScalarField, SphericalMechanics};
 pub use state::{Cell, Colony, World};
 
 /// Bound the number of live agents before creating any new cells.
-pub const MAX_CELLS: usize = 65_536;
+pub const MAX_CELLS: usize = 250_000;
 /// Identify the engine build in recorded runs so results can be traced to their version.
 pub const VERSION: &str = concat!("somasim-core-", env!("CARGO_PKG_VERSION"));
 
