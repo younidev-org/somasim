@@ -32,6 +32,9 @@ pub use diagnostics::{Diagnostic, VersionError, VersionErrorKind};
 /// Lower the standalone declaration language into the shared source model.
 pub use lowering::parse_model;
 
+/// Lower the model while preserving the value span used for numerical diagnostics.
+pub use lowering::{SpannedModel, parse_model_with_spans};
+
 /// Version of the Soma source contract used in run metadata and accepted by the
 /// historical reader. Engine, manifest, and result schema versions are independent.
 pub const LANGUAGE_VERSION: u32 = 1;

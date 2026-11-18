@@ -205,3 +205,63 @@ fn run(input: &Path, output: &Path) {
 fn read_json(run: &Path, file: &str) -> Value {
     serde_json::from_slice(&fs::read(run.join(file)).unwrap()).unwrap()
 }
+
+/// Reject an unstable interval at shared validation and highlight the authored
+/// quantity in both CLI paths. The coupled fixture's field grid makes the
+/// numerical failure reproducible without starting the engine.
+///
+/// # Returns
+/// Completes when both commands report the expected source location and the
+/// run command leaves its output path absent.
+///
+/// # Panics
+/// Panics if either command succeeds, loses the source label, or creates a run.
+// Exercise one numerical error that previously only named a YAML property.
+#[test]
+fn unstable_soma_timestep_highlights_the_authored_value() {
+    // Keep the input and destination isolated from other CLI tests.
+    let workspace = tempfile::tempdir().unwrap();
+    // Use a plain filename so the report can be checked without exposing a machine path.
+    let model = workspace.path().join("unstable.soma");
+    // Source validation must happen before reserving this output directory.
+    let output = workspace.path().join("run");
+    // Raise only the time step so the same diffusion and grid settings become unstable.
+    let source = include_str!("../../../tests/fixtures/language/coupled.soma")
+        // A multibyte character before the experiment exercises byte-based source offsets.
+        .replace("# Exercise", "# µm. Exercise")
+        // Keep the field coefficients and resolution fixed when changing the interval.
+        .replace("TimeStep = 30 s", "TimeStep = 100 min");
+    // Preserve the exact file the CLI should cite.
+    fs::write(&model, source).unwrap();
+
+    // Both commands must report the same cause through the shared runtime.
+    for action in ["validate", "run"] {
+        // Use the public binary to exercise diagnostic rendering.
+        let mut command = Command::new(env!("CARGO_BIN_EXE_somasim"));
+        // Validation and execution accept the same source path.
+        command.arg(action).arg(&model);
+        // Only execution accepts an output path.
+        if action == "run" {
+            // Pass the new destination as a positional argument.
+            command.arg(&output);
+        }
+        // Capture stderr so both the source excerpt and its location can be verified.
+        let result = command.output().unwrap();
+        // An unstable model must never enter engine construction.
+        assert!(!result.status.success());
+        // Render path failures through the same user-facing CLI diagnostics.
+        let error = String::from_utf8_lossy(&result.stderr);
+        // Preserve the engine's stable diagnostic identifier.
+        assert!(error.contains("UNSTABLE_TRANSPORT"), "{error}");
+        // The file name and column locate the first byte of the authored quantity.
+        assert!(error.contains("unstable.soma:43:16"), "{error}");
+        // A source excerpt makes the value visible without opening the file.
+        assert!(error.contains("TimeStep = 100 min"), "{error}");
+        // The value has seven characters. The center marker connects the underline to its label.
+        assert!(error.contains("^^^|^^^"), "{error}");
+        // Ensure the report explains a practical correction.
+        assert!(error.contains("Reduce"), "{error}");
+    }
+    // A failed validation cannot leave a prepared run.
+    assert!(!output.exists());
+}

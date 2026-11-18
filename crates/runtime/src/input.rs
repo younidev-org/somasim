@@ -3,12 +3,50 @@
 
 use crate::{validate_model, validate_sources};
 use anyhow::{Context, Result, anyhow};
+use somasim_core::diagnostic::{Diagnostic as EngineDiagnostic, DiagnosticCode};
+use somasim_language::Diagnostic;
 use somasim_model::Sources;
 use somasim_validator::ValidatedModel;
-use std::{fs, path::Path};
+use std::{fmt, fs, path::Path};
 
 /// Archive name independent of the source file's original path.
 pub(crate) const SOMA_SOURCE_FILE: &str = "model.soma";
+
+/// A numerical validation error with its original Soma source. Keep file and
+/// byte information available for terminal or editor rendering.
+#[derive(Debug)]
+pub struct SomaSourceError {
+    /// Language diagnostic with a stable code and an original source span.
+    pub diagnostic: Diagnostic,
+    /// Exact UTF-8 document whose byte range the diagnostic identifies.
+    pub source: String,
+    /// Human-readable filename without a machine-specific path.
+    pub label: String,
+    /// Recovery guidance for the flagged numerical constraint.
+    pub help: &'static str,
+}
+
+// Retain a compact rendering when the caller has no source report renderer.
+impl fmt::Display for SomaSourceError {
+    /// Render the error's file location and stable code for logs and other callers.
+    ///
+    /// # Parameters
+    /// - `self`: Error tied to the stored bytes and filename.
+    /// - `formatter`: Destination for the compact diagnostic text.
+    ///
+    /// # Returns
+    /// Success after writing the source location and error description.
+    ///
+    /// # Errors
+    /// Returns the formatter's error if it rejects the text.
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        // Share line and Unicode column conventions with syntax diagnostics.
+        formatter.write_str(&self.diagnostic.render(&self.source, &self.label))
+    }
+}
+
+// Preserve structured source context when errors pass through anyhow.
+impl std::error::Error for SomaSourceError {}
 
 /// Authored standalone source selected by the runtime's path entry point.
 pub enum ModelInput {
@@ -80,12 +118,47 @@ impl ModelInput {
     /// # Errors
     /// Returns source diagnostics or shared schema and numerical validation errors.
     pub fn validate(&self) -> Result<ValidatedModel> {
+        // Both source formats eventually use the same numerical and capacity checks.
         match self {
+            // YAML already identifies its model properties in shared validation messages.
             Self::Yaml(sources) => validate_sources(sources),
+            // Keep the source span while lowering the model into canonical units.
             Self::Soma { source, label } => {
-                let model = somasim_language::parse_model(source)
+                // Syntax and lowering already include their own source locations.
+                let parsed = somasim_language::parse_model_with_spans(source)
+                    // Preserve the existing compact syntax error rendering.
                     .map_err(|diagnostic| anyhow!(diagnostic.render(source, label)))?;
-                validate_model(model).with_context(|| format!("validating {label}"))
+                // Map only solver errors whose source span is known.
+                validate_model(parsed.model).map_err(|error| {
+                    // Use the typed code so changes to YAML paths or messages cannot break the mapping.
+                    if let Some(diagnostic) = error.downcast_ref::<EngineDiagnostic>()
+                        // The explicit transport solver checks diffusion, decay, and timestep together.
+                        && diagnostic.code == DiagnosticCode::UnstableTransport
+                    {
+                        // Send the source label and exact range to the caller without a YAML path.
+                        return SomaSourceError {
+                            // Preserve the engine's stable identifier and describe the Soma constraint.
+                            diagnostic: Diagnostic {
+                                // Expose the same code as the numerical check.
+                                code: diagnostic.code.as_str(),
+                                // Label the authored quantity rather than the entire experiment.
+                                span: parsed.time_step_span,
+                                // Explain a joint constraint rather than assigning blame to one coefficient.
+                                message: "The time step makes explicit field transport unstable at the configured diffusion, decay, and grid resolution.".into(),
+                            },
+                            // Own the snapshot only on failure so the report can outlive the input.
+                            source: source.clone(),
+                            // Use the input's display name without embedding the original source path.
+                            label: label.clone(),
+                            // Suggest a correction that preserves the model's other settings.
+                            help: "Reduce the time step for the current fields and grid.",
+                        }
+                        // Leave presentation to the caller handling this error.
+                        .into();
+                    }
+                    // Keep underlying detail for checks without an authored span mapping.
+                    error.context(format!("validating {label}"))
+                })
             }
         }
     }

@@ -1,10 +1,14 @@
 //! Headless entry point for the biological simulator shared with Studio.
 
+// Keep terminal formatting separate from command dispatch and the runtime.
+mod diagnostics;
+
 use anyhow::Result;
 use clap::{Parser, Subcommand};
 use somasim_runtime::{ModelInput, Run, Status};
 use std::{
     path::PathBuf,
+    process::ExitCode,
     sync::{
         Arc,
         atomic::{AtomicBool, Ordering},
@@ -43,10 +47,35 @@ enum Action {
     },
 }
 
+/// Run the CLI and render a command failure exactly once at the terminal boundary.
+///
+/// # Returns
+/// Success for a completed command, or the failure exit code after reporting the error.
+fn main() -> ExitCode {
+    // Dispatch all commands through the shared runtime where applicable.
+    match dispatch() {
+        // A completed command can exit normally.
+        Ok(()) => ExitCode::SUCCESS,
+        // Print the error with any source information provided by the runtime.
+        Err(error) => {
+            // Use a source excerpt when available and the ordinary error chain otherwise.
+            diagnostics::print(error);
+            // Commands can distinguish rejected runs from successful completions.
+            ExitCode::FAILURE
+        }
+    }
+}
+
 /// Dispatch the requested model or run operation to the shared runtime. For execution, turn
 /// Ctrl+C into a cooperative interrupt so the process can persist a cancelled status before
 /// exiting.
-fn main() -> Result<()> {
+///
+/// # Returns
+/// Success after completing the selected runtime operation.
+///
+/// # Errors
+/// Returns file, model validation, or run errors to the CLI diagnostic boundary.
+fn dispatch() -> Result<()> {
     match Cli::parse().command {
         Action::Validate { model } => {
             let model = ModelInput::read(&model)?.validate()?;

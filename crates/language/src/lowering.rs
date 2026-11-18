@@ -29,18 +29,27 @@ use cells::{cell, population};
 // Delegate domain geometry and per-condition field settings to their lowerers.
 use environment::{condition, environment};
 // Keep top-level dispatch and diagnostics consistent with nested declarations.
-use section::{Section, at, keyword, unsupported};
+use section::{Section, at, keyword, unsupported, value};
 // Emit the shared model so both input formats reach the same validator.
 use somasim_model::{Cells, Experiment, Model};
 // Index names for uniqueness and reference checks independently of author order.
-use std::collections::HashSet;
+use std::{collections::HashSet, ops::Range};
 
 /// Version of the shared model schema accepted by the existing validator.
 const MODEL_SCHEMA_VERSION: u32 = 1;
 
-/// Translate the executable subset of the headerless Soma grammar. Call this when
-/// loading a standalone source for the shared model validator. References can point
-/// to declarations later in the document, and runtime declarations keep author order.
+/// Lowered model with the source location needed to report shared transport
+/// validation errors. The span belongs to the same source used for lowering.
+#[derive(Debug)]
+pub struct SpannedModel {
+    /// Typed declarations ready for shared numerical validation.
+    pub model: Model,
+    /// Half-open UTF-8 byte range of the experiment's assigned transition interval.
+    pub time_step_span: Range<usize>,
+}
+
+/// Translate the standalone source for callers that only need typed model inputs.
+/// References can point to later declarations and model vectors keep author order.
 ///
 /// # Parameters
 /// - `source`: A complete UTF-8 model. Diagnostic spans are byte ranges in this text.
@@ -53,6 +62,24 @@ const MODEL_SCHEMA_VERSION: u32 = 1;
 /// Returns the first source diagnostic encountered for invalid syntax, declaration
 /// shapes, units, names, references, or unsupported constructs.
 pub fn parse_model(source: &str) -> Result<Model, Diagnostic> {
+    // Share lowering with diagnostic-aware callers so both paths interpret source identically.
+    parse_model_with_spans(source).map(|parsed| parsed.model)
+}
+
+/// Translate the executable subset and retain the authored time step location.
+/// Use this when running shared numerical validation and presenting errors
+/// against the same buffer.
+///
+/// # Parameters
+/// - `source`: A complete standalone UTF-8 model.
+///
+/// # Returns
+/// The lowered model and the original source range of its time step value.
+///
+/// # Errors
+/// Returns the first source diagnostic for invalid syntax, declarations, units,
+/// names, references, or unsupported constructs.
+pub fn parse_model_with_spans(source: &str) -> Result<SpannedModel, Diagnostic> {
     // Preserve original byte spans before interpreting any declaration as a model setting.
     let nodes = parse(source)?;
     // Use the same end-of-source offset for every missing top-level declaration.
@@ -217,14 +244,21 @@ pub fn parse_model(source: &str) -> Result<Model, Diagnostic> {
         // Carry named conditions in source order so the first is the default.
         conditions,
     };
-    // Return the assembled source model for the caller to validate with the shared validator.
-    Ok(Model {
-        // Carry geometry, fields, and regions into shared numerical validation.
-        environment,
-        // Carry the ordered type and founder settings together.
-        cells,
-        // Carry run settings and conditions alongside their referenced declarations.
-        experiment,
+    // Reuse the checked assignment so the diagnostic can label only its original value bytes.
+    let (_, time_step_span) = scope.required(word::TIME_STEP, value)?;
+    // Let the caller run the shared validator and correlate transport errors with the source.
+    Ok(SpannedModel {
+        // Carry all declarations through the ordinary model boundary.
+        model: Model {
+            // Carry geometry, fields, and regions into shared numerical validation.
+            environment,
+            // Carry the ordered type and founder settings together.
+            cells,
+            // Carry run settings and conditions alongside their referenced declarations.
+            experiment,
+        },
+        // Keep diagnostic metadata outside the source-independent model.
+        time_step_span,
     })
 }
 

@@ -12,7 +12,9 @@ cargo run --locked --release -p somasim-cli -- validate crates/language/examples
 cargo run --locked --release -p somasim-cli -- run crates/language/examples/founder.soma runs/founder-soma --condition standard
 ```
 
-The runtime archives the original text in `inputs/model.soma` and records `language_version` in `run.json`. The [coupled execution fixture](../../tests/fixtures/language/coupled.soma) exercises named fields and fixed cell behaviors. The executable subset accepts literal quantities, box and sphere regions, and environmental counts of named populations. It uses the existing positional contact solver. Explicit physical force coefficients, general rules, parameters and expressions, containment, and custom measurement output require further work. The CLI reports the first source diagnostic with its line and column. Shared numerical validation still reports shared model property paths.
+The runtime archives the original text in `inputs/model.soma` and records `language_version` in `run.json`. The [coupled execution fixture](../../tests/fixtures/language/coupled.soma) exercises named fields and fixed cell behaviors. The executable subset accepts literal quantities, box and sphere regions, and environmental counts of named populations. It uses the existing positional contact solver. Explicit physical force coefficients, general rules, parameters and expressions, containment, and custom measurement output require further work.
+
+The CLI reports the first source diagnostic with its line and column. For unstable field transport, the shared validator's `UNSTABLE_TRANSPORT` code maps to the authored `TimeStep` value. Miette displays the value and recovery guidance in both `validate` and `run`. Other numerical checks report shared model property paths until they have a source mapping.
 
 ## What authors can express
 
