@@ -33,10 +33,14 @@ use section::{Section, at, keyword, unsupported, value};
 // Emit the shared model so both input formats reach the same validator.
 use somasim_model::{Cells, Experiment, Model};
 // Index names independently of author order and carry original bytes as a half-open range.
-use std::{collections::HashSet, ops::Range};
+use std::{collections::HashMap, ops::Range};
 
 /// Version of the shared model schema accepted by the existing validator.
 const MODEL_SCHEMA_VERSION: u32 = 1;
+
+/// First declaration span for each name in one namespace. Use this to report
+/// collisions while model vectors keep their original declaration order.
+type DeclarationSpans = HashMap<String, Range<usize>>;
 
 /// Lowered model with the source location needed to report shared transport
 /// validation errors. The span belongs to the same source used for lowering.
@@ -81,10 +85,46 @@ pub fn parse_model(source: &str) -> Result<Model, Diagnostic> {
 /// Returns the first source diagnostic for invalid syntax, declarations, units,
 /// names, references, or unsupported constructs.
 pub fn parse_model_with_spans(source: &str) -> Result<SpannedModel, Diagnostic> {
-    // Preserve original byte spans before interpreting any declaration as a model setting.
+    // This entry point preserves the first-diagnostic contract for existing callers.
+    parse_model_with_diagnostics(source)
+        // Each error path returns at least one diagnostic.
+        .map_err(|mut diagnostics| diagnostics.remove(0))
+}
+
+/// Parse a standalone model for a caller that can present several diagnostics.
+/// Lowering starts only when the complete source structure is usable.
+///
+/// # Parameters
+/// - `source`: Complete or partially authored UTF-8 document.
+///
+/// # Returns
+/// The typed model and original source range of its time step value.
+///
+/// # Errors
+/// Returns one lexical or lowering error, or all recovered structural errors
+/// in source order. The diagnostic list always contains at least one entry.
+pub fn parse_model_with_diagnostics(source: &str) -> Result<SpannedModel, Vec<Diagnostic>> {
+    // Structural recovery must finish before model checks can rely on complete declarations.
     let nodes = parse(source)?;
+    // Lower only valid trees and retain the first semantic diagnostic on failure.
+    lower(&nodes, source.len()).map_err(|diagnostic| vec![diagnostic])
+}
+
+/// Lower a complete source tree and retain the time step value for the shared validator.
+///
+/// # Parameters
+/// - `nodes`: Structurally valid top-level nodes in source order.
+/// - `source_end`: Byte length of the original source for missing-declaration labels.
+///
+/// # Returns
+/// The typed model with its source span metadata.
+///
+/// # Errors
+/// Returns the first invalid declaration, unsupported construct, or invalid
+/// model value encountered during lowering.
+fn lower(nodes: &[Node], source_end: usize) -> Result<SpannedModel, Diagnostic> {
     // Use the same end-of-source offset for every missing top-level declaration.
-    let singleton = |name| singleton(&nodes, name, source.len());
+    let singleton = |name| singleton(nodes, name, source_end);
     // Resolve fields and regions first so their users can precede them in the document.
     let environment = environment(singleton(word::ENVIRONMENT)?)?;
     // Treat omitted field storage as an empty namespace during reference checks.
@@ -96,18 +136,18 @@ pub fn parse_model_with_spans(source: &str) -> Result<SpannedModel, Diagnostic> 
     // Preserve the first authored condition as the runtime's default selection.
     let mut conditions = Vec::new();
     // Keep type membership independent of the vector used for authored order.
-    let mut seen_types = HashSet::new();
+    let mut seen_types = DeclarationSpans::new();
     // Keep population identity separate from cell type names.
-    let mut seen_populations = HashSet::new();
+    let mut seen_populations = DeclarationSpans::new();
     // Keep condition identity separate from the cell and population namespaces.
-    let mut seen_conditions = HashSet::new();
+    let mut seen_conditions = DeclarationSpans::new();
     // Index type names before lowering so a contact target may refer forward.
     for node in nodes.iter().filter(|node| keyword(node) == word::CELL) {
         // Reject ambiguous type identity before resolving any interaction against it.
         unique(node, &mut seen_types, named(node)?)?;
     }
     // Traverse the parsed declarations in order so vector slots follow the source.
-    for node in &nodes {
+    for node in nodes {
         // Dispatch on the first word and leave the complete header to each lowerer.
         match keyword(node) {
             // Cell names were indexed above, including those of later declarations.
@@ -150,7 +190,7 @@ pub fn parse_model_with_spans(source: &str) -> Result<SpannedModel, Diagnostic> 
             // Lowering has already parsed the type name from the population header.
             &population.cell_type,
             // The name index includes types declared later in the document.
-            seen_types.iter().map(String::as_str),
+            seen_types.keys().map(String::as_str),
             // Distinguish this namespace from population, region, and field references.
             "cell type",
         )?;
@@ -175,7 +215,7 @@ pub fn parse_model_with_spans(source: &str) -> Result<SpannedModel, Diagnostic> 
                     // Use the count's target word from the structural match.
                     name,
                     // Only founder population IDs identify the sampled population totals.
-                    seen_populations.iter().map(String::as_str),
+                    seen_populations.keys().map(String::as_str),
                     // Show the author the namespace expected by this measurement.
                     "population",
                 )?;
@@ -370,9 +410,11 @@ fn singleton<'a>(nodes: &'a [Node], name: &str, end: usize) -> Result<&'a Node, 
             duplicate,
             // Keep duplicate declaration diagnostics consistent across scopes.
             "DUPLICATE_DECLARATION",
-            // Name the singleton so the author can locate its earlier occurrence.
+            // Identify the singleton by its exact authored keyword.
             format!("{name} already declared"),
-        ));
+        )
+        // Name the original header without changing which line caused the error.
+        .with_related(existing.span.clone(), "first declared here"));
     }
     // Hand the sole declaration to the lowerer that understands its body.
     Ok(existing)
@@ -449,36 +491,38 @@ fn name<'a>(node: &Node, text: &'a str) -> Result<&'a str, Diagnostic> {
     }
 }
 
-/// Reserve a validated name when processing a declaration. Supply the set for that
-/// declaration kind so the same spelling can belong to distinct namespaces.
+/// Reserve a validated name and its first location in the declaration's
+/// namespace. Keep the original range so a collision can show both declarations.
 ///
 /// # Parameters
 /// - `node`: Declaration using the name.
-/// - `seen`: Mutable set of names already reserved in this namespace.
+/// - `seen`: First source range recorded for each name in this namespace.
 /// - `name`: Validated identifier to reserve.
 ///
 /// # Returns
 /// Success after adding the first occurrence to `seen`.
 ///
 /// # Errors
-/// Reports a duplicate at the later declaration without adding a second entry.
-fn unique(node: &Node, seen: &mut HashSet<String>, name: &str) -> Result<(), Diagnostic> {
-    // Insert through the set so checking and reserving a name use the same comparison.
-    if seen.insert(name.into()) {
-        // Allow the caller to store this declaration in authored order.
-        Ok(())
-    // A second entry would make references in this namespace ambiguous.
-    } else {
-        // Reject the duplicate before the caller can add it to the model.
-        Err(at(
+/// Reports a duplicate at the later declaration with a related span at the first.
+fn unique(node: &Node, seen: &mut DeclarationSpans, name: &str) -> Result<(), Diagnostic> {
+    // Look up the prior declaration before inserting so the first range remains available.
+    if let Some(first) = seen.get(name) {
+        // Reject the duplicate before the caller adds it to the model.
+        return Err(at(
             // Highlight the declaration that repeated the name.
             node,
             // Identify the failed namespace rule in a stable way.
             "DUPLICATE_DECLARATION",
-            // Include the repeated spelling to identify the original definition.
+            // Include the exact name that would make references ambiguous.
             format!("{name} already declared in this scope"),
-        ))
+        )
+        // Point at the first declaration in this namespace.
+        .with_related(first.clone(), "first declared here"));
     }
+    // Keep the first location for later collisions while letting the caller retain authored order.
+    seen.insert(name.into(), node.span.clone());
+    // A unique name can proceed to model construction.
+    Ok(())
 }
 
 /// Check a source reference after the expected namespace is available. This records

@@ -2,7 +2,7 @@
 //! source text until validation and archiving have both used the same bytes.
 
 use crate::{validate_model, validate_sources};
-use anyhow::{Context, Result, anyhow};
+use anyhow::{Context, Result};
 // Match the solver's stable category while keeping source locations out of the core.
 use somasim_core::diagnostic::{Diagnostic as EngineDiagnostic, DiagnosticCode};
 // Reuse the language's byte-span and compact rendering conventions.
@@ -14,37 +14,45 @@ use std::{fmt, fs, path::Path};
 /// Archive name independent of the source file's original path.
 pub(crate) const SOMA_SOURCE_FILE: &str = "model.soma";
 
-/// A numerical validation error with its original Soma source. Keep file and
-/// byte information available for terminal or editor rendering.
+/// Diagnostics rejected from one Soma document. Keep the original text once
+/// so callers can resolve all primary and related byte ranges against it.
 // The error can travel through anyhow before the CLI chooses its rendering.
 #[derive(Debug)]
 pub struct SomaSourceError {
-    /// Language diagnostic with a stable code and an original source span.
-    pub diagnostic: Diagnostic,
-    /// Exact UTF-8 document whose byte range the diagnostic identifies.
+    /// Diagnostics in source order, sharing the same document.
+    pub diagnostics: Vec<Diagnostic>,
+    /// Exact UTF-8 document that every span in the report indexes.
     pub source: String,
     /// Human-readable filename without a machine-specific path.
     pub label: String,
-    /// Recovery guidance for the flagged numerical constraint.
-    pub help: &'static str,
 }
 
 // Retain a compact rendering when the caller has no source report renderer.
 impl fmt::Display for SomaSourceError {
-    /// Render the error's file location and stable code for logs and other callers.
+    /// Render primary locations and stable codes for logs and other callers.
     ///
     /// # Parameters
     /// - `self`: Error tied to the stored bytes and filename.
     /// - `formatter`: Destination for the compact diagnostic text.
     ///
     /// # Returns
-    /// Success after writing the source location and error description.
+    /// Success after writing one compact line per diagnostic.
     ///
     /// # Errors
     /// Returns the formatter's error if it rejects the text.
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        // Share line and Unicode column conventions with syntax diagnostics.
-        formatter.write_str(&self.diagnostic.render(&self.source, &self.label))
+        // Keep the compact format available without depending on the terminal renderer.
+        for (index, diagnostic) in self.diagnostics.iter().enumerate() {
+            // Separate failures without appending a blank line to the run log.
+            if index > 0 {
+                // Start the next compact diagnostic on its own line.
+                writeln!(formatter)?;
+            }
+            // Use the original document to derive a one-based location for this error.
+            formatter.write_str(&diagnostic.render(&self.source, &self.label))?;
+        }
+        // The caller's formatter now contains the complete ordered report.
+        Ok(())
     }
 }
 
@@ -127,10 +135,19 @@ impl ModelInput {
             Self::Yaml(sources) => validate_sources(sources),
             // Keep the source span while lowering the model into canonical units.
             Self::Soma { source, label } => {
-                // Syntax and lowering already include their own source locations.
-                let parsed = somasim_language::parse_model_with_spans(source)
-                    // Preserve the existing compact syntax error rendering.
-                    .map_err(|diagnostic| anyhow!(diagnostic.render(source, label)))?;
+                // Snapshot the document only when an error needs to outlive this input.
+                let source_error = |diagnostics| SomaSourceError {
+                    // Keep recovered parser errors and related labels structured until presentation.
+                    diagnostics,
+                    // Retain the exact source bytes used to construct these ranges.
+                    source: source.clone(),
+                    // Report the filename without embedding a machine-specific path.
+                    label: label.clone(),
+                };
+                // Keep every recovered parser diagnostic before rejecting the source.
+                let parsed = somasim_language::parse_model_with_diagnostics(source)
+                    // Keep syntax and lowering errors in the same report format as mapped solver errors.
+                    .map_err(source_error)?;
                 // Map only solver errors whose source span is known.
                 validate_model(parsed.model).map_err(|error| {
                     // Use the typed code so changes to YAML paths or messages cannot break the mapping.
@@ -139,23 +156,21 @@ impl ModelInput {
                         && diagnostic.code == DiagnosticCode::UnstableTransport
                     {
                         // Send the source label and exact range to the caller without a YAML path.
-                        return SomaSourceError {
+                        return source_error(vec![
                             // Preserve the engine's stable identifier and describe the Soma constraint.
-                            diagnostic: Diagnostic {
+                            Diagnostic {
                                 // Expose the same code as the numerical check.
                                 code: diagnostic.code.as_str(),
                                 // Label the authored quantity rather than the entire experiment.
                                 span: parsed.time_step_span,
                                 // Explain a joint constraint rather than assigning blame to one coefficient.
                                 message: "The time step makes explicit field transport unstable at the configured diffusion, decay, and grid resolution.".into(),
+                                // This mapping identifies the timestep and has no field declaration span.
+                                related: Vec::new(),
+                                // Suggest a correction that preserves the model's other settings.
+                                help: Some("Reduce the time step for the current fields and grid."),
                             },
-                            // Own the snapshot only on failure so the report can outlive the input.
-                            source: source.clone(),
-                            // Use the input's display name without embedding the original source path.
-                            label: label.clone(),
-                            // Suggest a correction that preserves the model's other settings.
-                            help: "Reduce the time step for the current fields and grid.",
-                        }
+                        ])
                         // Leave presentation to the caller handling this error.
                         .into();
                     }

@@ -5,7 +5,7 @@
 </p>
 SomaSim Studio is an agent-based biological simulator for cells and populations. Its Rust engine models growth, division, movement, cell interactions, and oxygen-dependent arrest and survival. The CLI and Studio run the same YAML models and produce viewer snapshots, CSV counts, and VTK datasets.
 
-The planned Studio workflow combines a Monaco-based `.soma` editor, user-authored tissue microenvironments, the Rust biological engine, vtk.js playback, and VTK export. See the [MVP checklist](docs/MVP_CHECKLIST.md).
+The planned Studio workflow combines a Monaco editor for one `.soma` model per project, user-authored tissue microenvironments, the Rust biological engine, vtk.js playback, and VTK export. See the [MVP checklist](docs/MVP_CHECKLIST.md).
 
 ## Run a simulation
 

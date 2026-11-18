@@ -2,12 +2,12 @@
 
 SomaSim is an agent-based biological simulator. The MVP is a NetLogo-style desktop workbench. A user writes a `.soma` project in Studio, defines cell populations and a tissue microenvironment, runs the Rust engine, inspects the results with vtk.js, and opens full-resolution VTK exports in ParaView. Environmental fields support biological processes such as oxygen-dependent growth and survival. The engine scope is a selective Rust reimplementation of BioDynaMo's CPU agent architecture and mechanisms for three-dimensional spherical cells.
 
-The full pipeline is **Monaco editor and project files → parser and diagnostics → typed model and validation → resolved experiment → Rust engine → run results → vtk.js playback and VTK export**. The CLI uses the same parser, validator, and runtime. The MVP supports both sequential and multicore CPU execution of an individual simulation. The core consumes typed numerical inputs and emits state snapshots. File I/O, parsing, graphics, and exports stay outside it. Use YAML models as executable fixtures while the language is under construction. At v1.0.0, users author and run only `.soma` projects, with `soma.toml` for project metadata. Activate scaffold files as their milestones begin. Keep GPU simulation, distributed execution, arbitrary user code, detailed molecular chemistry, and non-spherical contact outside the MVP.
+The full pipeline is **Monaco editor and one `.soma` document → parser and diagnostics → typed model and validation → resolved experiment → Rust engine → run results → vtk.js playback and VTK export**. The CLI uses the same parser, validator, and runtime. The MVP supports both sequential and multicore CPU execution of an individual simulation. The core consumes typed numerical inputs and emits state snapshots. File I/O, parsing, graphics, and exports stay outside it. Use YAML models as executable fixtures while the language is under construction. At v1.0.0, each authored project has one `.soma` model file and a `soma.toml` metadata manifest. Activate scaffold files as their milestones begin. Keep GPU simulation, distributed execution, arbitrary user code, detailed molecular chemistry, and non-spherical contact outside the MVP.
 
 ## Studio workflow and modeling scope
 
-1. Create a project and edit `.soma` in a bundled Monaco editor. Navigate project files, see source diagnostics, and save a reproducible model.
-2. Declare or import cell types and their behaviors. Seed user-defined tumor, bacterial, and other supported populations into named regions.
+1. Create a project and edit its `.soma` model in a bundled Monaco editor. See source diagnostics and save a reproducible model.
+2. Declare cell types and their behaviors in the model file. Seed user-defined tumor, bacterial, and other supported populations into named regions.
 3. Define the microenvironment in code. Set physical bounds, named geometric regions, environmental field values and sources, and boundary conditions. The same cell model can run against different user-defined environments. Lung and kidney tissue regions serve as authored examples, with geometry and parameters supplied explicitly.
 4. Choose an experiment and condition. Validate and run the project, monitor progress, and cancel when needed.
 5. Replay cells, region overlays, and field slices in vtk.js. Compare population counts and field measurements across conditions. Export full-resolution cell, field, and region data from the Rust runtime for ParaView.
@@ -98,17 +98,21 @@ Implementation specification and first vertical slice are described in the [.som
 
 - [x] **Language contract.** Define the [v1 grammar, version diagnostics, and examples](../crates/language/README.md) for the supported v0.3 and v0.4 mechanisms.
 - [x] **Standalone execution slice.** Parse headerless founder division and a coupled two-field fixture, lower both through the shared model and run them from the CLI. Archive the original source and its language version. Compare cell timelines and completed exports with equivalent YAML.
-- [ ] **Parsing and diagnostics.** Build the lexer, source spans, AST, and parser. Test valid, invalid, ambiguous, and incomplete input, including Unicode and errors across multiple files. Keep structured spans for Monaco and render CLI diagnostics with Miette.
+- [x] **Parsing and diagnostics.**
+  - [x] Implement the standalone lexer, spanned syntax tree, and parser. Test valid, malformed, duplicate, incomplete, and Unicode input.
   - [x] Retain the authored timestep span through shared validation. Render unstable transport at that span with Miette in both CLI entry points.
-- [ ] **Shared semantics.** Lower declarations into the shared model and use the validator for references, dimensions, capability combinations, and numerical stability. Test equivalent YAML and `.soma` fixtures against the same resolved settings, seeded results, and export values. Exercise at least one coupled field and behavior fixture in addition to founder division.
+  - [x] Recover from structural errors at siblings and top-level declarations. Report the recovered diagnostics in source order and reject the file before preparing a run.
+  - [x] Add related spans for duplicate assignments and declarations within the model file. Preserve original UTF-8 byte ranges for the Monaco adapter.
+  - [x] Render lexer, parser, and lowering diagnostics with Miette alongside the mapped numerical diagnostics.
+- [x] **Shared semantics for standalone models.** Lower supported declarations into the shared model, check units at lowering, and use the shared validator for references, capability combinations, and numerical stability. Compare `resolved.json`, seeded cell results, and VTK exports for founder division and the coupled field and behavior fixture. Account for the founder model's type label and the inactive uniform field in legacy YAML.
 - [x] **Language acceptance.** Author a model with two named fields and two populations, rename a declaration and update its references, and verify equivalent results. Break one reference or unit and verify the diagnostic identifies the declaration or use site before execution.
 
-## v0.6.0 — Portable projects and biological library
+## v0.6.0 — Portable projects and biological templates
 
-- [ ] **Project manifest and loading.** In `crates/project`, define `soma.toml` with a relative entry point and explicit project-format, language, and library versions. Open relocated projects offline and test missing files, duplicate declarations, cycles, and imports that escape the project boundary.
-- [ ] **Versioned presets.** Bundle reusable spherical-cell, tumor, bacterial, and oxygen-response definitions. Document parameter units, provenance, applicability, and allowed overrides. Verify that a project override affects the resolved value and that reordering unrelated imports preserves behavior.
-- [ ] **Authored fixtures.** Ship founder division, mixed-population interaction, oxygen-limited growth, tumor in an authored lung environment, and bacteria in an authored kidney environment. Declare geometry and parameters in project data. Verify that a shared cell definition can be reused across environments and record each example’s biological assumptions.
-- [ ] **Project acceptance.** Initialize, validate, run, relocate, and reopen a bundled project without network access. Check that an incompatible manifest or library version produces a diagnostic with a recovery step.
+- [ ] **Project manifest and loading.** In `crates/project`, define `soma.toml` with one project-relative path to a `.soma` model and explicit project-format and language versions. Open relocated projects offline. Test a missing model, a path outside the project, and duplicate declarations within the model.
+- [ ] **Versioned templates.** Bundle reusable spherical-cell, tumor, bacterial, and oxygen-response definitions. Insert selected definitions into the project’s single model document at authoring time. Document template versions, parameter units, provenance, and applicability. Verify that editing an inserted parameter changes the resolved value.
+- [ ] **Authored fixtures.** Ship founder division, mixed-population interaction, oxygen-limited growth, tumor in an authored lung environment, and bacteria in an authored kidney environment. Put geometry and parameters in each project’s model file. Verify that projects in different environments can use the same cell definition from a template and record each example’s biological assumptions.
+- [ ] **Project acceptance.** Initialize, validate, run, relocate, and reopen a project with one model document while offline. Check that an incompatible manifest or language version produces a diagnostic with a recovery step.
 
 ## v0.7.0 — Shared run lifecycle and scientific output
 
@@ -119,7 +123,7 @@ Implementation specification and first vertical slice are described in the [.som
 
 ## v0.8.0 — NetLogo-style Studio authoring and analysis
 
-- [ ] **Offline authoring.** Bundle Monaco and register `.soma` syntax and diagnostics. Verify that users can create, open, browse, edit, and save projects offline. Check source spans against editor ranges and recover from incomplete input without losing edits. [Monaco Editor](https://microsoft.github.io/monaco-editor/)
+- [ ] **Offline authoring.** Bundle Monaco and register `.soma` syntax and diagnostics. Verify that users can create or open a project and edit and save its model document offline. Check source spans against editor ranges and recover from incomplete input without losing edits. [Monaco Editor](https://microsoft.github.io/monaco-editor/)
 - [ ] **Experiment workflow.** Use the shared validator and runtime to preview population placement and named regions, choose a condition, run, inspect progress, and cancel. Verify the same resolved settings through CLI and Studio and recover from an invalid or cancelled run.
 - [ ] **Scientific playback.** Render cell populations and state, field slices, and region overlays in vtk.js using the saved run index. Verify empty frames, scrubbing, and full-resolution export compatibility. Open the same run in ParaView and compare IDs, time, field values, geometry, and cell counts. [PolyData reader](https://kitware.github.io/vtk-js/api/IO_XML_XMLPolyDataReader.html) · [ImageData reader](https://kitware.github.io/vtk-js/api/IO_XML_XMLImageDataReader.html)
 - [ ] **Run comparison.** Reopen saved runs and compare two conditions using the same units and explicit time alignment. Verify summaries against known results. Use Polars when supporting many-run analysis by condition, seed, population, and time.
@@ -146,7 +150,7 @@ Keep one-thread execution as the reference and fallback. Add parallel execution 
 ## v1.0.0 — MVP acceptance
 
 - [ ] **Engine.** Pass the v0.3 sequential engine checks, v0.4 composed biology and environment fixtures, and v0.9 multicore gates on the release build. A user can run one simulation with more than one CPU worker from CLI and Studio and reproduce it using the saved execution settings.
-- [ ] **Authoring.** Create or edit a `.soma` project, validate it, run it from CLI and Studio, and recover from a source error. Retire public YAML authoring and run paths after equivalent `.soma` fixtures pass.
+- [ ] **Authoring.** Create or edit a project with one `.soma` model, validate it, run it from CLI and Studio, and recover from a source error. Retire public YAML authoring and run paths after equivalent `.soma` fixtures pass.
 - [ ] **Extensibility.** Add a named field and population using supported rules in project data. Reuse a cell model in authored lung and kidney environments with its rules and seed fixed, then verify a predeclared effect of one environmental change. Run a different cell type through the same pipeline.
 - [ ] **Scientific results.** Reopen the completed run, compare conditions, inspect it in vtk.js, and open matching VTK outputs in ParaView. Verify shared run identity, times, cell IDs, units, and field values.
 - [ ] **Release.** Review installation artifacts, licenses, numerical and performance evidence, and the documented limits before tagging and publishing.

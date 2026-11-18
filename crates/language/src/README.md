@@ -4,6 +4,8 @@ Read this folder in source-to-model order. Start at `lib.rs` for the standalone 
 
 When changing a spelling, update `syntax.rs` and `grammar.ebnf` together. Syntax recognition and supported execution can move at different speeds. A construct may have an agreed grammar before lowering can provide the engine inputs it needs.
 
-When investigating a diagnostic, trace its byte span back toward the lexer. Logical lines may join separate parts of the source, but the original buffer is the authority for locations. `diagnostics.rs` owns presentation and `quantity.rs` owns literal unit conversion. The shared validator decides whether physically well-typed inputs are valid for the model.
+When investigating a diagnostic, trace its byte span back toward the lexer. Primary and related locations use the original UTF-8 buffer of the project's one model document. `diagnostics.rs` owns presentation and `quantity.rs` owns literal unit conversion. The shared validator decides whether physically well-typed inputs are valid for the model.
+
+`parse_model_with_diagnostics` returns all structural parser errors in source order and skips lowering when the tree is incomplete. The older standalone entry points expose the first diagnostic for callers that accept a single error.
 
 Use the integration tests in `../tests/parse.rs` to check the public source boundary. Use the CLI parity tests to check that equivalent Soma and YAML inputs produce the same simulation artifacts.

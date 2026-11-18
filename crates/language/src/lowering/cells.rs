@@ -7,7 +7,7 @@
 
 // Use the same name, reference, shape, and diagnostic helpers as other declarations.
 use super::{
-    at, keyword, name, named, reference,
+    DeclarationSpans, at, keyword, name, named, reference,
     section::{Section, unsupported, value},
 };
 // Read parsed children and convert authored literal units through the language schema.
@@ -21,8 +21,6 @@ use crate::{
 use somasim_model::{
     CellType, Chemotaxis, Division, Field, FieldResponse, Interaction, Population, Region,
 };
-// Track duplicates separately from the ordered model data.
-use std::collections::HashSet;
 
 /// Lower a concrete cell type once all field and cell type names are known.
 /// Keep field responses in authored order and leave numerical limits and
@@ -44,7 +42,7 @@ pub(super) fn cell(
     node: &Node,
     id: &str,
     fields: &[Field],
-    types: &HashSet<String>,
+    types: &DeclarationSpans,
 ) -> Result<CellType, Diagnostic> {
     // Check child forms before extracting properties so unfamiliar behavior fails at its source.
     let scope = Section::checked(
@@ -102,8 +100,8 @@ pub(super) fn cell(
         // The type has no contact rule until its interaction block is lowered.
         interaction: None,
     };
-    // Use one set of heads for singleton behaviors and field-qualified rule identities.
-    let mut seen = HashSet::new();
+    // Keep first locations for singleton behavior headings and named field rules.
+    let mut seen = DeclarationSpans::new();
     // Visit checked blocks in source order so the model retains the authored response sequence.
     for item in scope.items {
         // Scalar properties have already been incorporated into the model.
@@ -111,8 +109,16 @@ pub(super) fn cell(
             // Only behavior blocks need uniqueness checks and dispatch here.
             continue;
         }
-        // Reject a repeated full head before attaching that behavior to the model.
-        super::unique(item, &mut seen, &item.head)?;
+        // Ignore spacing in named rule headers so the same field cannot receive two rules.
+        let rule_name = if keyword(item) == word::FIELD_RULE {
+            // Field names are lowercase, so their keys cannot collide with built-in behavior headings.
+            named(item)?
+        } else {
+            // The full heading identifies a singleton behavior.
+            &item.head
+        };
+        // Reject a repeated behavior before attaching it to the cell definition.
+        super::unique(item, &mut seen, rule_name)?;
         // Match complete heads for singleton behaviors and use the keyword for named rules.
         match item.head.as_str() {
             // Division settings apply to the size-triggered event.
@@ -190,7 +196,7 @@ pub(super) fn cell(
                     // Use the exact name the contact rule will carry.
                     target,
                     // Search cell types independently of population and field names.
-                    types.iter().map(String::as_str),
+                    types.keys().map(String::as_str),
                     // Distinguish unknown cell types from other unresolved references.
                     "cell type",
                 )?;
@@ -207,7 +213,7 @@ pub(super) fn cell(
             // A field-rule head includes a name, so its leading keyword selects the schema.
             _ if keyword(item) == word::FIELD_RULE => {
                 // Append the checked rule so later validation sees the authored sequence.
-                model.field_rules.push(field_rule(item, fields)?);
+                model.field_rules.push(field_rule(item, rule_name, fields)?);
             }
             // Reject any block whose complete head cannot configure a supported behavior.
             _ => return Err(unsupported(item)),
@@ -223,6 +229,7 @@ pub(super) fn cell(
 ///
 /// # Parameters
 /// - `node`: Rule head and child properties associated with one field.
+/// - `field`: Field name parsed from the rule heading.
 /// - `fields`: Declared fields in model order, used to check the rule's target.
 ///
 /// # Returns
@@ -230,11 +237,9 @@ pub(super) fn cell(
 /// and the optional thresholds expressed in µM.
 ///
 /// # Errors
-/// Reports a malformed or unknown field name, unsupported or duplicate
-/// properties, or incompatible units.
-fn field_rule(node: &Node, fields: &[Field]) -> Result<FieldResponse, Diagnostic> {
-    // A response is scoped to the field named in its head.
-    let field = named(node)?;
+/// Reports an unknown field name, unsupported or duplicate properties, or
+/// incompatible units.
+fn field_rule(node: &Node, field: &str, fields: &[Field]) -> Result<FieldResponse, Diagnostic> {
     // Check the field name while the response block can still label the use site.
     reference(
         // Anchor an unknown target to the block that names it.

@@ -218,3 +218,103 @@ fn standalone_lowering_reports_unimplemented_and_malformed_source() {
         assert!(source.get(diagnostic.span).is_some());
     }
 }
+
+/// Check recovery inside a declaration, at a malformed dedent, and across a
+/// top-level boundary. Children of failed statements cannot create extra errors.
+///
+/// # Returns
+/// Completes when only the independent failures are reported in source order.
+///
+/// # Panics
+/// Panics if the invalid document lowers, a failed subtree is traversed, or
+/// recovery misses a sibling or later declaration.
+// Protect the parser's recovery boundary independently of CLI formatting.
+#[test]
+fn structural_recovery_skips_failed_subtrees_and_keeps_later_errors() {
+    // Put a second malformed assignment inside the first failure's unusable scope.
+    let source = "EXPERIMENT:\n    TimeStep =\n        Steps =\n    SnapshotInterval =\n  Threads =\n    Seed =\nCELL founder:\n";
+    // An incomplete tree must not be lowered into an executable model.
+    let diagnostics = somasim_language::parse_model_with_diagnostics(source).unwrap_err();
+    // Only include independent failures and verify each span against the authored text.
+    let reported: Vec<_> = diagnostics
+        .into_iter()
+        // Match the diagnostic kind and its primary source line together.
+        .map(|diagnostic| (diagnostic.code, &source[diagnostic.span]))
+        // Preserve source order for comparison.
+        .collect();
+    // Recovery keeps siblings, drops orphaned descendants, and resumes at top-level declarations.
+    assert_eq!(
+        reported,
+        [
+            // The malformed assignment invalidates its nested property.
+            ("INVALID_PROPERTY", "TimeStep ="),
+            // The valid sibling indentation reestablishes the experiment's scope.
+            ("INVALID_PROPERTY", "SnapshotInterval ="),
+            // A dedent between scopes is reported once and its descendants are ignored.
+            ("INVALID_INDENT", "Threads ="),
+            // The following declaration is checked even after the bad dedent.
+            ("EMPTY_BLOCK", "CELL founder:"),
+        ]
+    );
+}
+
+/// Check that duplicate diagnostics retain both original byte ranges even
+/// after a multibyte comment. Compare source locations independently of the CLI.
+///
+/// # Returns
+/// Completes when each conflict has the later header as its primary location
+/// and the earlier header as its related location.
+///
+/// # Panics
+/// Panics if a duplicate is accepted or either range fails to select its header.
+// Protect the structured locations future editor code will consume.
+#[test]
+fn duplicate_declarations_retain_primary_and_related_byte_ranges() {
+    // Start with a complete model so each mutation isolates one lowering error.
+    let founder = include_str!("../examples/founder.soma").replace("# One", "# µm. One");
+    // Cover a named declaration, a singleton, and a field rule with alternate spacing.
+    for (source, first, duplicate) in [
+        (
+            // Repeat the type before its population refers to it.
+            founder.replace("POPULATION colony", "CELL founder:\n    Diameter = 8 um\n\nPOPULATION colony"),
+            // Both declarations use the same header bytes at distinct offsets.
+            "CELL founder:",
+            "CELL founder:",
+        ),
+        (
+            // Supply a valid body for each header to reach the singleton check.
+            founder.replace("EXPERIMENT:", "EXPERIMENT:\n    Seed = 1\n\nEXPERIMENT:"),
+            // Both blocks compete for the one experiment slot.
+            "EXPERIMENT:",
+            "EXPERIMENT:",
+        ),
+        (
+            // Resolve both rule headers to the same field despite their different spacing.
+            founder.replace("    Diameter = 8 um", "    Diameter = 8 um\n    FieldRule oxygen:\n        Consume = 0 uM/min\n    FieldRule  oxygen:\n        Consume = 0 uM/min"),
+            // Keep the original spellings visible in the two labels.
+            "FieldRule oxygen:",
+            "FieldRule  oxygen:",
+        ),
+    ] {
+        // Structural parsing succeeds, so lowering must supply a duplicate diagnostic.
+        let diagnostics = somasim_language::parse_model_with_diagnostics(&source).unwrap_err();
+        // Each fixture contains exactly one independent conflict.
+        let [diagnostic] = diagnostics.as_slice() else {
+            panic!("expected one diagnostic, got {diagnostics:?}");
+        };
+        // Named and singleton duplicate checks use the same stable category.
+        assert_eq!(diagnostic.code, "DUPLICATE_DECLARATION");
+        // Check the byte start and width of the later declaration.
+        let later = source.rfind(duplicate).unwrap();
+        assert_eq!(diagnostic.span, later..later + duplicate.len());
+        // Check that the earlier location is a separate, same-document label.
+        let [related] = diagnostic.related.as_slice() else {
+            panic!("expected one related location, got {:?}", diagnostic.related);
+        };
+        // Use the source's UTF-8 byte index so character offsets would fail here.
+        let original = source.find(first).unwrap();
+        assert_eq!(related.span, original..original + first.len());
+        // The label explains which declaration owns the name.
+        assert_eq!(related.label, "first declared here");
+    }
+}

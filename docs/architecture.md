@@ -5,7 +5,7 @@ The working YAML path stays available while the language and project layers are 
 ```text
 crates/
   language/src/             .soma grammar, tokens, AST, parser, and model lowering
-  project/src/              Project manifest, imports, and library resolution
+  project/src/              Project manifest, single model loading, and templates
   model/src/                Typed cells, microenvironment regions, units, and experiments
   validator/src/            Cross-reference, unit, and numerical validation
   core/src/                 Agent storage, step schedule, biology, mechanics, and fields
@@ -15,8 +15,8 @@ apps/
   desktop/src/              Monaco editor, experiment controls, vtk.js playback, and comparison
   desktop/src-tauri/src/    Native desktop bridge to shared Rust services
 library/
-  cells/                    Versioned tumor, bacterial, and other cell definitions and presets
-  fields/                   Biological environmental field definitions
+  cells/                    Versioned cell templates for insertion into model documents
+  fields/                   Templates for biological environmental fields
   mechanics/                Versioned defaults for configurable force coefficients
 examples/projects/          Authored .soma project examples
 models/                     Executable YAML fixtures
@@ -28,7 +28,7 @@ docs/
   MVP_CHECKLIST.md          Release milestones and acceptance checks
 ```
 
-`language` lowers source into `model`, and `project` supplies project files and bundled presets. The validator resolves rules and checks inputs before the runtime constructs the engine. Both entry points use the runtime to execute runs. The runtime writes results from the core's typed snapshots. Studio uses those results for playback and comparison.
+`language` lowers a `.soma` document into `model`. The `project` crate will open the model identified by the project manifest and provide bundled templates for editing that document. The validator resolves rules and checks inputs before the runtime constructs the engine. Both entry points use the runtime to execute runs. The runtime writes results from the core's typed snapshots. Studio uses those results for playback and comparison.
 
 ## Biological engine design
 

@@ -1,2 +1,4 @@
-//! Reserved for the project manifest schema and version metadata used when opening a Soma
-//! project.
+//! Scaffold for portable project metadata.
+//!
+//! The manifest identifies one project-relative model path and records the
+//! project-format and language versions.

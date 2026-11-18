@@ -7,7 +7,7 @@
 
 // Share the model version, declaration grammar helpers, and diagnostic anchors.
 use super::{
-    MODEL_SCHEMA_VERSION, at, keyword, name, named, reference,
+    DeclarationSpans, MODEL_SCHEMA_VERSION, at, keyword, name, named, reference,
     section::{Section, unsupported, value},
     unique,
 };
@@ -23,7 +23,7 @@ use somasim_model::{
     Condition, Environment, Field, FieldBoundaryPolicy, FieldSupply, Region, RegionalSupply,
 };
 // Use name-keyed supplies while keeping declaration order in the model vectors.
-use std::collections::{BTreeMap, HashSet};
+use std::collections::BTreeMap;
 
 /// Lower the domain before processing cells or conditions. Preserve field and
 /// region declaration order for the indices assigned by shared validation.
@@ -64,9 +64,9 @@ pub(super) fn environment(node: &Node) -> Result<Environment, Diagnostic> {
     // Retain the order used when validation resolves region indices.
     let mut regions = Vec::new();
     // Enforce unique grid names independently of region names.
-    let mut field_names = HashSet::new();
+    let mut field_names = DeclarationSpans::new();
     // Allow a field and region to reuse a name across their separate namespaces.
-    let mut region_names = HashSet::new();
+    let mut region_names = DeclarationSpans::new();
     // Traverse the checked source slice directly to keep both declaration orders.
     for item in scope.items {
         // The first word dispatches declarations that also carry names.
@@ -289,8 +289,8 @@ pub(super) fn condition(
 ) -> Result<Condition, Diagnostic> {
     // The executable condition schema consists of field-qualified supply blocks.
     let scope = Section::checked(node, &[], &[word::FOR])?;
-    // Key by field identity so authored supply order is independent of slot order.
-    let mut supplies = BTreeMap::new();
+    // Keep each supply with its heading until uniqueness checks are complete.
+    let mut supplies: BTreeMap<String, (FieldSupply, &Node)> = BTreeMap::new();
     // Keep the original order for source checks and duplicate diagnostics.
     for item in scope.items {
         // The supply head names exactly one grid.
@@ -314,7 +314,7 @@ pub(super) fn condition(
                 )
             })?;
         // Reject a second supply before an insertion can replace the first.
-        if supplies.contains_key(field_name) {
+        if let Some((_, first)) = supplies.get(field_name) {
             // Report the duplicate on its own block.
             return Err(at(
                 // The later block is the one that repeated the field.
@@ -323,10 +323,12 @@ pub(super) fn condition(
                 "DUPLICATE_DECLARATION",
                 // Include the name of the field that received two supplies.
                 format!("duplicate supply for {field_name}"),
-            ));
+            )
+            // Identify the original field supply in this condition.
+            .with_related(first.span.clone(), "first declared here"));
         }
         // Attach the supply only once its face and regional settings are checked.
-        supplies.insert(field_name.into(), supply(item, field, regions)?);
+        supplies.insert(field_name.into(), (supply(item, field, regions)?, item));
     }
     // Report the first unsupplied field in declaration order for a deterministic error.
     if let Some(field) = fields
@@ -353,8 +355,15 @@ pub(super) fn condition(
         initial_oxygen_um: None,
         // Carry each fixed-face concentration on its named field supply.
         boundary_oxygen_um: None,
-        // Select named field supplies to match the lowering of the environment.
-        fields: Some(supplies),
+        // Publish only model data once all block locations have served their checks.
+        fields: Some(
+            supplies
+                .into_iter()
+                // The condition owns the field supply indexed by its name.
+                .map(|(name, (supply, _))| (name, supply))
+                // Preserve the shared model's name-keyed representation.
+                .collect(),
+        ),
         // Soma conditions leave contact probabilities as configured on each cell type.
         kill_probability_overrides: BTreeMap::new(),
     })
@@ -407,7 +416,7 @@ fn supply(node: &Node, field: &Field, regions: &[Region]) -> Result<FieldSupply,
     // Retain source order because later initial overrides win on overlaps.
     let mut localized = Vec::new();
     // A field can reference each region at most once per condition.
-    let mut seen = HashSet::new();
+    let mut seen = DeclarationSpans::new();
     // Read only the localized child blocks so the base concentrations stay separate.
     for item in scope.items.iter().filter(|item| keyword(item) == word::IN) {
         // A local block names one region whose nodes it may affect.

@@ -14,7 +14,9 @@ cargo run --locked --release -p somasim-cli -- run crates/language/examples/foun
 
 The runtime archives the original text in `inputs/model.soma` and records `language_version` in `run.json`. The [coupled execution fixture](../../tests/fixtures/language/coupled.soma) exercises named fields and fixed cell behaviors. The executable subset accepts literal quantities, box and sphere regions, and environmental counts of named populations. It uses the existing positional contact solver. Explicit physical force coefficients, general rules, parameters and expressions, containment, and custom measurement output require further work.
 
-The CLI reports the first source diagnostic with its line and column. For unstable field transport, the shared validator's `UNSTABLE_TRANSPORT` code maps to the authored `TimeStep` value. Miette displays the value and recovery guidance in both `validate` and `run`. Other numerical checks report shared model property paths until they have a source mapping.
+The CLI renders lexer, parser, and lowering diagnostics with Miette in both `validate` and `run`. Recovered parser errors appear in source order. When a structural error invalidates a statement, the parser skips its indented children and resumes at a sibling or enclosing block. Duplicate assignments and declarations label the conflicting line and the original occurrence. Both locations are half-open UTF-8 byte ranges in the same model file, available to the future Monaco adapter. Lowering begins only after the source passes lexical and structural checks. The lexer and lowering still report one error at a time.
+
+For unstable field transport, the shared validator's `UNSTABLE_TRANSPORT` code maps to the authored `TimeStep` value. Miette displays the value and recovery guidance in both `validate` and `run`. Other numerical checks report shared model property paths until they have a source mapping.
 
 ## What authors can express
 
@@ -31,19 +33,19 @@ Use the [model guide](../model.md) for the accepted parameters and units. Use th
 ## Source syntax contract
 
 The [language contract](../../crates/language/README.md) and
-[EBNF](../../crates/language/src/grammar.ebnf) are the agreed syntax for
-implementation. The examples use that contract. The standalone parser begins
-with declarations and records the version in run metadata. The earlier header
-reader remains available for historical drafts. The implementation still needs
-parser recovery, diagnostics across multiple files, and the remaining semantics.
+[EBNF](../../crates/language/src/grammar.ebnf) define the source syntax.
+Each project has one `.soma` document containing its model declarations.
+The standalone parser begins with declarations, and the runtime records the
+language version in run metadata. The earlier header reader remains available
+for historical drafts.
 
 ## Build order and ownership
 
-1. **Define the grammar and examples.** The language crate defines indentation-based declarations and typed values. Record language version in project and run metadata. Existing header tests cover the earlier reader and need migration with that implementation. The lowering milestone will map explicit field supply into the shared model and verify scientific equivalence with the legacy oxygen fixture.
-2. **Implement the lexer and AST.** In `lexer.rs`, tokenize UTF-8 source and attach a source ID and half-open byte range to every token. In `ast.rs`, retain the spans of names, references, values, and units so errors can point to the relevant part of a declaration. Keep the parser independent of the filesystem and engine.
-3. **Implement the parser and diagnostics.** In `parser.rs`, use recursive descent for blocks and values. Recover at newlines, dedents, and top-level declarations. Always consume input or stop on error. Return recoverable syntax diagnostics for incomplete editor input and require a clean result for execution. Store severity, stable code, message, primary span, optional related spans, and a recovery hint in `diagnostics.rs`. Render terminal diagnostics through Miette at the CLI boundary. Convert byte spans to the editor’s line and UTF-16 column coordinates at the Studio boundary. Keep source IDs and spans intact when the later project loader supplies multiple files.
+1. **Define the grammar and examples.** The language crate defines indentation-based declarations and typed values. Record the language version in project and run metadata. The historical header tests cover the separate reader. Use the founder fixture to verify scientific equivalence with the legacy oxygen model.
+2. **Implement the lexer and AST.** In `lexer.rs`, scan UTF-8 source with half-open byte ranges into the model document. In `ast.rs`, retain the spans of names, references, values, and units so errors can point to the relevant part of a declaration. Keep the parser independent of the filesystem and engine.
+3. **Implement the parser and diagnostics.** In `parser.rs`, use recursive descent for blocks and values. Recover at newlines, dedents, and top-level declarations. Always consume input or stop on error. Return recoverable syntax diagnostics for incomplete editor input and require a clean result for execution. Store severity, stable code, message, primary span, optional related spans in the same document, and a recovery hint in `diagnostics.rs`. Render terminal diagnostics through Miette at the CLI boundary. Convert byte spans to the editor’s line and UTF-16 column coordinates at the Studio boundary.
 4. **Lower to the shared model.** In `lowering.rs`, check declaration shape and units, then build `somasim_model::Model` directly. Keep a map from model properties back to source spans, including reference use sites and their declarations. Infer the required engine capabilities from the resolved mechanisms, then share the existing validator for references, geometry, capability combinations, limits, and solver stability. Give semantic diagnostics a structured property path where necessary for span mapping. The validator and engine remain independent of `.soma` syntax.
-5. **Connect the runtime and broaden coverage.** The current runtime preparation and execution paths read archived YAML. Add a format-aware input path that archives the original `.soma` source and language version, loads it for execution, and shares typed-model validation, live-cell budget checks, and simulation with YAML. Keep existing saved YAML runs readable. After founder division passes, cover two-field signaling, multiple populations, regions, mechanics, and the remaining supported behaviors.
+5. **Connect the runtime and broaden coverage.** Archive the original `.soma` document and language version, load it for execution, and share typed-model validation, live-cell budget checks, and simulation with YAML. Keep existing saved YAML runs readable. Use founder division and coupled signaling for parity checks as support grows for regions, mechanics, and additional behaviors.
 
 The interface between layers is **source → tokens → spanned AST → shared Model → validated model → runtime → engine and saved results**. Keep biological rule lowering and editor diagnostics outside `crates/core`. Follow the [source documentation standard](source-documentation.md) for the public and private Rust interfaces.
 
@@ -51,12 +53,12 @@ The interface between layers is **source → tokens → spanned AST → shared M
 
 - Run the founder division and coupled signaling fixtures through the release CLI in both formats. Compare effective settings, sample times, stable IDs, cell state, population counts, field values, and VTK data. Compare scientific content when metadata identifies the source format or an export layout differs. Use byte comparison when the formats emit the same artifacts.
 - With two named fields and two populations, rename a declaration and update every reference. Verify that the same rules and trajectories are recovered, with labels and corresponding export names reflecting the rename.
-- Verify diagnostics for an unknown language version, duplicate name, unknown reference, incompatible unit, unstable timestep, malformed Unicode-adjacent input, and an unfinished block. Check the primary span and any related declaration span. Exercise source IDs across multiple buffers at the diagnostic boundary.
+- Verify diagnostics for an unknown language version, duplicate name, unknown reference, incompatible unit, unstable timestep, malformed Unicode-adjacent input, and an unfinished block. Check the primary span and any related declaration span against the same model document.
 - Verify that invalid input leaves no simulation output and that an archived valid run reopens through the shared result reader. Run formatting, private-item Rustdoc, workspace Nextest, and the frozen YAML release checks. Use pnpm when the Studio adapter is wired. [Verification commands](../verification.md)
 
 ## Extension points
 
-Portable manifests, imports, and bundled libraries belong to v0.6. When type inheritance is added, resolve a hierarchy such as `Cell → ImmuneCell → Macrophage` before engine construction. Specify cycle detection, override precedence, and whether targeting can include descendants. An inherited definition and an equivalent explicit definition should produce the same resolved rules and seeded results. Keep this type-level reuse separate from the division rules that determine what a daughter inherits during a run.
+Portable manifests and bundled templates belong to v0.6. The manifest identifies one model document. Insert template declarations into that document at authoring time so the project contains everything needed to validate and run its model. When type inheritance is added, resolve a hierarchy such as `Cell → ImmuneCell → Macrophage` before engine construction. Specify cycle detection, override precedence, and whether targeting can include descendants. An inherited definition and an equivalent explicit definition should produce the same resolved rules and seeded results. Keep this type-level reuse separate from the division rules that determine what a daughter inherits during a run.
 
 ## Proposed lung cancer treatment mechanisms
 

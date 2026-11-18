@@ -8,7 +8,7 @@ mod vtk;
 
 /// Runtime source boundary for standalone Soma or YAML directories.
 pub use input::ModelInput;
-/// Numerical validation error with enough source context for annotated reports.
+/// Source diagnostics with the original model document for annotated reports.
 pub use input::SomaSourceError;
 pub use results::{Frame, Results};
 

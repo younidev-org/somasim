@@ -27,13 +27,16 @@ use syntax::{symbol, word};
 mod diagnostics;
 
 /// Source diagnostics for standalone declarations and historical version headers.
-pub use diagnostics::{Diagnostic, VersionError, VersionErrorKind};
+pub use diagnostics::{Diagnostic, RelatedSpan, VersionError, VersionErrorKind};
 
 /// Lower the standalone declaration language into the shared source model.
 pub use lowering::parse_model;
 
 /// Lower the model while preserving the value span used for numerical diagnostics.
 pub use lowering::{SpannedModel, parse_model_with_spans};
+
+/// Lower a complete model or return the diagnostics collected during syntax recovery.
+pub use lowering::parse_model_with_diagnostics;
 
 /// Version of the Soma source contract used in run metadata and accepted by the
 /// historical reader. Engine, manifest, and result schema versions are independent.

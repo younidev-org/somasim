@@ -1,6 +1,7 @@
 # Soma syntax contract
 
 The [EBNF](src/grammar.ebnf) defines the agreed source syntax for implementation.
+Each project keeps its model declarations in one `.soma` document.
 The CLI runs the standalone subset beginning with declarations, as shown
 by [founder division](examples/founder.soma) and the
 [coupled execution fixture](../../tests/fixtures/language/coupled.soma).

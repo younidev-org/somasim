@@ -137,17 +137,32 @@ impl fmt::Display for VersionError {
 // Allow callers to propagate version failures through ordinary Rust error chains.
 impl std::error::Error for VersionError {}
 
-/// A source diagnostic for the headerless declaration language. Byte spans are
-/// retained separately from presentation so callers can use their own source UI.
+/// A secondary label for the same model document as the primary diagnostic.
+/// Use this for an earlier declaration or assignment that explains the failure.
+// Compare secondary locations independently of how a renderer displays them.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RelatedSpan {
+    /// Half-open UTF-8 byte range into the original document.
+    pub span: Range<usize>,
+    /// Reason this location is related to the primary error.
+    pub label: &'static str,
+}
+
+/// A source diagnostic for the headerless declaration language. Keep primary
+/// and related byte ranges independent of the terminal or editor presentation.
 // Value equality lets tests and editor clients compare locations and categories directly.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Diagnostic {
     /// Stable identifier for tests, CLI output, and editor diagnostics.
     pub code: &'static str,
-    /// Half-open UTF-8 byte range into the original buffer. An empty range denotes an insertion point.
-    pub span: std::ops::Range<usize>,
+    /// Primary half-open UTF-8 byte range. An empty range denotes an insertion point.
+    pub span: Range<usize>,
     /// Description of the failing source and expected form.
     pub message: String,
+    /// Additional labeled ranges into the same document as `span`.
+    pub related: Vec<RelatedSpan>,
+    /// Optional recovery guidance displayed after the source excerpt.
+    pub help: Option<&'static str>,
 }
 
 // Keep structured construction and terminal rendering on the same diagnostic type.
@@ -161,11 +176,7 @@ impl Diagnostic {
     ///
     /// # Returns
     /// The structured diagnostic for the caller to present.
-    pub(crate) fn new(
-        code: &'static str,
-        span: std::ops::Range<usize>,
-        message: impl Into<String>,
-    ) -> Self {
+    pub(crate) fn new(code: &'static str, span: Range<usize>, message: impl Into<String>) -> Self {
         // Keep stable codes and original source positions separate from display text.
         Self {
             // Preserve the machine-readable cause for editor and CLI clients.
@@ -174,7 +185,28 @@ impl Diagnostic {
             span,
             // Own the message so it can outlive parser-local strings.
             message: message.into(),
+            // The caller can add a second location when the cause spans two declarations.
+            related: Vec::new(),
+            // Keep guidance optional when the error message already explains the correction.
+            help: None,
         }
+    }
+
+    /// Attach a label to a second location within the original model document.
+    /// The current diagnostic keeps its primary span.
+    ///
+    /// # Parameters
+    /// - `self`: Diagnostic whose primary span identifies the rejected source.
+    /// - `span`: Half-open UTF-8 byte range into the same document.
+    /// - `label`: Explanation of this location's relationship to the error.
+    ///
+    /// # Returns
+    /// The diagnostic with the related label appended.
+    pub(crate) fn with_related(mut self, span: Range<usize>, label: &'static str) -> Self {
+        // Preserve attachment order for callers that show labels in that order.
+        self.related.push(RelatedSpan { span, label });
+        // Return the complete diagnostic for the caller to report.
+        self
     }
 
     /// Render a compact terminal diagnostic with a one-based line and Unicode

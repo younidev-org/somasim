@@ -1,4 +1,4 @@
-//! Render structured Soma validation errors at the terminal boundary.
+//! Render structured Soma source errors at the terminal boundary.
 //!
 //! The runtime retains original bytes and stable codes for all callers. Only
 //! the CLI chooses the source excerpt format and handles ordinary error chains.
@@ -9,9 +9,11 @@ use miette::{
 };
 // Downcast only to the runtime error that owns the original source and its span.
 use somasim_runtime::SomaSourceError;
+// Share the document between recovered reports without copying its text.
+use std::sync::Arc;
 
 /// Print a command failure to stderr. Prefer an annotated excerpt when the
-/// runtime provides a span tied to a Soma document.
+/// runtime provides source locations tied to a Soma document.
 ///
 /// # Parameters
 /// - `error`: Owned failure from CLI dispatch. Source text can move into the report.
@@ -32,34 +34,55 @@ pub(super) fn print(error: anyhow::Error) {
         }
     };
 
-    // Give Miette the original diagnostic details independently of their rendering.
-    let diagnostic = MietteDiagnostic::new(source_error.diagnostic.message)
-        // Keep the shared numerical error code visible at the top of the report.
-        .with_code(source_error.diagnostic.code)
-        // Highlight the quantity using the original UTF-8 byte offsets.
-        .with_label(LabeledSpan::at(
-            source_error.diagnostic.span,
-            "unstable at this interval",
-        ))
-        // Keep the guidance separate so it appears after the excerpt.
-        .with_help(source_error.help);
-    // Name the excerpt with the display filename and attach the exact authored bytes.
-    let report = Report::new(diagnostic)
-        // Move the captured buffer without resolving the original file path again.
-        .with_source_code(NamedSource::new(source_error.label, source_error.source));
-    // Render once before writing so an excerpt failure does not produce partial output.
-    let mut rendered = String::new();
+    // Every diagnostic and related location refers to this one source document.
+    let source = Arc::new(NamedSource::new(source_error.label, source_error.source));
     // Use plain characters and no terminal styling for redirected output and logs.
     let renderer = GraphicalReportHandler::new_themed(GraphicalTheme::none());
-    // Keep the message visible even if the formatter cannot derive an excerpt.
-    if renderer
-        .render_report(&mut rendered, report.as_ref())
-        .is_err()
-    {
-        // Display can still carry the report's reason for failure.
-        eprintln!("Error: {report}");
-    } else {
-        // The renderer includes its own line endings.
-        eprint!("{rendered}");
+    // Print complete reports in the order that parsing or validation returned them.
+    for diagnostic in source_error.diagnostics {
+        // Mark the primary failure explicitly even when a related span appears earlier.
+        let primary = LabeledSpan::new_primary_with_span(
+            // A label keeps the location visible for zero-width insertion points.
+            Some("here".into()),
+            // Miette reads bytes from the original document, independent of character columns.
+            diagnostic.span.clone(),
+        );
+        // Keep secondary labels under the same named source as the primary location.
+        let labels = std::iter::once(primary).chain(
+            diagnostic
+                .related
+                .iter()
+                // Keep the string separate from the byte range until rendering.
+                .map(|related| LabeledSpan::at(related.span.clone(), related.label)),
+        );
+        // Preserve the same stable codes used by the parser, lowerer, and numerical validator.
+        let mut report = MietteDiagnostic::new(&diagnostic.message)
+            // Give users and tests a consistent identifier for this error.
+            .with_code(diagnostic.code)
+            // Annotate the primary error and any earlier declarations that explain it.
+            .with_labels(labels);
+        // Some validation failures include a separate recovery instruction.
+        if let Some(help) = diagnostic.help {
+            // Present the recommendation after the excerpt.
+            report = report.with_help(help);
+        }
+        // Reuse the same source snapshot even when parser recovery found several failures.
+        let report = Report::new(report).with_source_code(Arc::clone(&source));
+        // Render fully before writing so a failed excerpt cannot produce partial output.
+        let mut rendered = String::new();
+        // Retain the primary location if the graphical handler cannot derive an excerpt.
+        if renderer
+            .render_report(&mut rendered, report.as_ref())
+            .is_err()
+        {
+            // Use the same compact representation available to the runtime.
+            eprintln!(
+                "Error: {}",
+                diagnostic.render(source.inner(), source.name())
+            );
+        } else {
+            // The graphical report includes its own line endings.
+            eprint!("{rendered}");
+        }
     }
 }

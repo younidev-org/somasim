@@ -42,12 +42,12 @@ impl<'a> Section<'a> {
     ///
     /// # Errors
     /// Reports a non-block node, repeated assignment, or child outside the accepted
-    /// shape or name list.
+    /// shape or name list. Repeated assignments label the first occurrence as well.
     pub fn checked(node: &'a Node, keys: &[&str], blocks: &[&str]) -> Result<Self, Diagnostic> {
         // Reject an assignment or bare statement before trying to inspect children.
         let items = Self::body(node)?;
-        // Track exact assignment names so typed reads have a single result.
-        let mut seen = std::collections::HashSet::new();
+        // Remember the first assignment node so duplicate errors can label both locations.
+        let mut seen = std::collections::HashMap::new();
         // Visit children in source order so the later duplicate carries the diagnostic.
         for item in items {
             // Require both the expected source form and a name accepted here.
@@ -55,9 +55,11 @@ impl<'a> Section<'a> {
                 // Assignments must match an exact property name from this schema.
                 Body::Value(..) if keys.contains(&item.head.as_str()) => {
                     // Reject a second assignment before either value is converted.
-                    if !seen.insert(item.head.as_str()) {
+                    if let Some(first) = seen.insert(item.head.as_str(), item) {
                         // Highlight the later property, where the conflict was introduced.
-                        return Err(at(item, "DUPLICATE_PROPERTY", "property appears twice"));
+                        return Err(at(item, "DUPLICATE_PROPERTY", "property appears twice")
+                            // Keep the earlier assignment visible in the same excerpt.
+                            .with_related(first.span.clone(), "first assigned here"));
                     }
                 }
                 // Validate the complete declaration head in its dedicated lowering function.
