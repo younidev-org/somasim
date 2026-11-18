@@ -3,9 +3,11 @@
 //! The runtime retains original bytes and stable codes for all callers. Only
 //! the CLI chooses the source excerpt format and handles ordinary error chains.
 
+// Build the excerpt only at the terminal boundary.
 use miette::{
     GraphicalReportHandler, GraphicalTheme, LabeledSpan, MietteDiagnostic, NamedSource, Report,
 };
+// Downcast only to the runtime error that owns the original source and its span.
 use somasim_runtime::SomaSourceError;
 
 /// Print a command failure to stderr. Prefer an annotated excerpt when the
@@ -43,6 +45,7 @@ pub(super) fn print(error: anyhow::Error) {
         .with_help(source_error.help);
     // Name the excerpt with the display filename and attach the exact authored bytes.
     let report = Report::new(diagnostic)
+        // Move the captured buffer without resolving the original file path again.
         .with_source_code(NamedSource::new(source_error.label, source_error.source));
     // Render once before writing so an excerpt failure does not produce partial output.
     let mut rendered = String::new();

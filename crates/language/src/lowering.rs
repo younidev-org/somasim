@@ -32,7 +32,7 @@ use environment::{condition, environment};
 use section::{Section, at, keyword, unsupported, value};
 // Emit the shared model so both input formats reach the same validator.
 use somasim_model::{Cells, Experiment, Model};
-// Index names for uniqueness and reference checks independently of author order.
+// Index names independently of author order and carry original bytes as a half-open range.
 use std::{collections::HashSet, ops::Range};
 
 /// Version of the shared model schema accepted by the existing validator.
@@ -40,6 +40,7 @@ const MODEL_SCHEMA_VERSION: u32 = 1;
 
 /// Lowered model with the source location needed to report shared transport
 /// validation errors. The span belongs to the same source used for lowering.
+// Keep the model and span inspectable together in diagnostic-aware callers and tests.
 #[derive(Debug)]
 pub struct SpannedModel {
     /// Typed declarations ready for shared numerical validation.

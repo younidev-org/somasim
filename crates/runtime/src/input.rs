@@ -3,7 +3,9 @@
 
 use crate::{validate_model, validate_sources};
 use anyhow::{Context, Result, anyhow};
+// Match the solver's stable category while keeping source locations out of the core.
 use somasim_core::diagnostic::{Diagnostic as EngineDiagnostic, DiagnosticCode};
+// Reuse the language's byte-span and compact rendering conventions.
 use somasim_language::Diagnostic;
 use somasim_model::Sources;
 use somasim_validator::ValidatedModel;
@@ -14,6 +16,7 @@ pub(crate) const SOMA_SOURCE_FILE: &str = "model.soma";
 
 /// A numerical validation error with its original Soma source. Keep file and
 /// byte information available for terminal or editor rendering.
+// The error can travel through anyhow before the CLI chooses its rendering.
 #[derive(Debug)]
 pub struct SomaSourceError {
     /// Language diagnostic with a stable code and an original source span.
