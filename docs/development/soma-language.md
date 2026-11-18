@@ -142,9 +142,26 @@ declaration order against the starting snapshot. A stochastic block can appear
 under `When`, and its body may contain actions and guards. Actions outside
 stochastic blocks form one atomic group per rule. Resolve proposals in stable
 agent and rule order, then by group source position. The first enabled action
-sets the source position of the ordinary group. Reject an entire group when a required action
-cannot be accepted. Reject conflicting state writes unless the model defines
+sets the source position of the ordinary group. Reject an entire group when a
+required action cannot be accepted. Reject conflicting state writes unless the model defines
 precedence or aggregation.
+
+Plan built-in and authored effects from the same starting snapshot. Stage
+built-in contact and field fates first. Contact victims skip exchange. Cells
+with a built-in field death retain their final built-in exchange, and neither
+kind of victim submits authored actions. For each remaining agent in stable
+order, resolve its built-in field exchanges in declaration order before its
+authored action groups. A withdrawal uses the amount left at that grid node.
+A tracked `Take` credits the same amount it withdraws. A rejected action
+group changes neither the available balance nor the receiving store.
+
+An accepted removal invalidates later proposals that require the removed
+agent. Apply movement, growth, and division only for survivors eligible for
+those effects, with removal taking priority over pending division. Capacity
+projection uses those same accepted outcomes before publishing the step.
+Mechanics and transport follow the lifecycle phase. This order specifies the
+planned rule integration and builds on the
+[current fixed-behavior contract](world-transition.md#phase-and-mutation-contract).
 
 One target can have only one container, and an agent cannot contain itself or
 create a containment cycle. A contained agent retains its identity and can run

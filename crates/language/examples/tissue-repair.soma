@@ -293,7 +293,6 @@ CONDITION relocated:
         Delivery = feeder_delivery
     SeedPopulation collectors:
         Center = [-50, 0, 8] um
-        Radius = 6 um
 
 MEASUREMENTS:
     Count repair_front In Environment

@@ -37,7 +37,9 @@ Use cell declarations for growth, division, chemotaxis, field response, and
 interaction settings. Both declarations accept state and rules.
 Each declaration can use one `EXTENDS parent`. A parent must be a compatible
 agent type, and inheritance cycles are invalid. Children inherit parent
-properties and rules. A child can explicitly override a property or named rule.
+properties and rules. `Abstract` applies only to its own declaration and
+defaults to `false`. Populations, creation actions, and division transitions
+must instantiate concrete types. A child can explicitly override a property or named rule.
 Reject duplicate definitions without an explicit override and incompatible
 property types. The override spelling remains to be defined. Further native
 biological categories need their own defined properties before being exposed.
@@ -52,6 +54,13 @@ region. Regions do not constrain later movement.
 Numbers may use decimals and scientific exponents. Types and units are inferred
 from parameter and state initializers, then checked at every use. Parameters
 are fixed for a run. Each agent has its own declared `State`.
+
+Configuration expressions and initializers can use literals, other
+compile-time parameters, and pure operations. Parameter references may point
+forward. Reject cycles. Resolve and check these values before seeding,
+including condition overrides. `Age`, `TimeStep`, `State(...)`,
+`Field(...)`, and agent queries require a simulation context. They are
+available where applicable in rules and agent measurement filters.
 
 `Field(oxygen)` samples the local concentration. `State(infected)` reads the
 acting agent's state. `Observe` optionally binds rule-local observations.
@@ -120,6 +129,13 @@ step. The distance is nonnegative, and the direction is a three-component
 vector normalized before use. A zero vector produces no movement. Accepted
 displacements add to other active movement before mechanical forces and
 confinement. Contained agents require internal geometry to use this action.
+
+Built-in behaviors and authored rules read the same starting snapshot.
+Resolve withdrawals in stable agent order, with each agent's built-in field
+exchange before its authored action groups. Withdrawals receive at most the
+remaining local amount. An accepted `Remove` or `Rupture` cancels pending
+movement, growth, and division for the removed agent. See the
+[proposed phase order](../../docs/development/soma-language.md#proposed-agent-rule-execution).
 
 A contained agent keeps its identity and can evaluate rules, grow, and divide.
 Its daughters enter the same container. It observes the outermost container's
@@ -207,7 +223,8 @@ resolve physical scaling and record its settings before these inputs can run.
 Experiments define seed, timestep, step count, snapshot cadence, and execution
 settings. Required engine capabilities and the mechanics preset are resolved
 internally. Conditions provide field supplies, treatment schedule applications,
-seed overrides, and disabled recruitment. Schedules, delivery, and recruitment
+seed overrides, and disabled recruitment. A seed override changes only its
+listed properties. Schedules, delivery, and recruitment
 follow the semantics in the language development guide.
 
 Models can declare reusable measurements. Experiments and Studio can select
