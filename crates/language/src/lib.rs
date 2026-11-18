@@ -1,23 +1,45 @@
-//! Versioned source contract for the Soma language.
+//! Provide the Soma source boundary for the shared model and for language tools.
 //!
-//! Read the header before lexing the declaration body so an unsupported version
-//! produces a version error even when its syntax differs from v1.
-//! The header reader operates on the original UTF-8 buffer. Its return offset
-//! and diagnostic spans use byte indices in that same buffer.
+//! The standalone entry point accepts headerless declarations and lowers them
+//! into model inputs. Numerical validation and execution belong to downstream
+//! crates. The historical header reader is separate so callers inspecting old
+//! drafts can obtain version diagnostics without invoking the standalone parser.
+
+// Keep the ordered, spanned tree internal to parsing and lowering.
+mod ast;
+// Normalize source layout before interpreting declaration boundaries.
+mod lexer;
+// Translate parsed declarations to the shared model.
+mod lowering;
+// Establish structural blocks and assignments before checking their meaning.
+mod parser;
+
+// Normalize literal dimensions at the source-to-model boundary.
+mod quantity;
+
+/// Shared Soma source tokens for parsing, lowering, and language tooling.
+pub mod syntax;
+
+// Keep the historical reader tied to the same shared token definitions.
+use syntax::{symbol, word};
 
 // Own header diagnostics here so callers can report version errors without a body parser.
 mod diagnostics;
 
-/// The reason and source location reported when version selection fails.
-pub use diagnostics::{VersionError, VersionErrorKind};
+/// Source diagnostics for standalone declarations and historical version headers.
+pub use diagnostics::{Diagnostic, VersionError, VersionErrorKind};
 
-/// The accepted version in the source header, independent of the engine release,
-/// project manifest format, and saved result schema.
+/// Lower the standalone declaration language into the shared source model.
+pub use lowering::parse_model;
+
+/// Version of the Soma source contract used in run metadata and accepted by the
+/// historical reader. Engine, manifest, and result schema versions are independent.
 pub const LANGUAGE_VERSION: u32 = 1;
 
-/// Select the source grammar before lexing or interpreting declarations. Accept
-/// ASCII whitespace and line comments between header tokens. Read the version as
-/// an unsigned decimal integer written without leading zeroes.
+/// Read the historical version header for callers that inspect earlier drafts.
+/// This entry point accepts ASCII whitespace and line comments between header
+/// tokens. It reads the version as an unsigned decimal integer with canonical
+/// spelling, including a single zero token when identifying an unsupported version.
 ///
 /// # Parameters
 /// - `source`: Complete UTF-8 source, including leading whitespace and comments.
@@ -34,7 +56,7 @@ pub fn read_version(source: &str) -> Result<usize, VersionError> {
     // Find the opening token in the original buffer so spans include leading trivia.
     let start = skip_trivia(source, 0);
     // Only an opening language keyword can select a grammar for the document.
-    let Some(after_keyword) = source[start..].strip_prefix("language") else {
+    let Some(after_keyword) = source[start..].strip_prefix(word::LEGACY_HEADER) else {
         // Point to the first source character that needs a header before it.
         return Err(VersionError::at(source, VersionErrorKind::Missing, start));
     };
@@ -42,7 +64,7 @@ pub fn read_version(source: &str) -> Result<usize, VersionError> {
     // falls through to the missing version check.
     if !after_keyword.is_empty()
         // Allow comments here so the header follows the same trivia rules as its body.
-        && !after_keyword.starts_with(|ch: char| ch.is_ascii_whitespace() || ch == '#')
+        && !after_keyword.starts_with(|ch: char| ch.is_ascii_whitespace() || ch == symbol::COMMENT)
     {
         // A longer token beginning with the keyword does not introduce a header.
         return Err(VersionError::at(source, VersionErrorKind::Missing, start));
@@ -54,18 +76,23 @@ pub fn read_version(source: &str) -> Result<usize, VersionError> {
     let version_end = version_start
         // Count the digit prefix independently of the numeric representation's width.
         + source[version_start..]
+            // Digits are ASCII, so the number of matched bytes is the end offset delta.
             .bytes()
+            // Stop at the first separator or invalid suffix without stepping into UTF-8 text.
             .take_while(u8::is_ascii_digit)
+            // Preserve the full token even if it is too wide to parse as an integer.
             .count();
     // Keep the original spelling for canonical-form checks and diagnostics.
     let version = &source[version_start..version_end];
     // Require a digit and use a single spelling for every version number.
-    if version.is_empty() || (version.len() > 1 && version.starts_with('0')) {
+    if version.is_empty() || (version.len() > 1 && version.starts_with(symbol::ZERO_DIGIT)) {
         // Point at the version token or where its first digit was expected.
         return Err(VersionError::at(
+            // Keep error offsets relative to the original document.
             source,
             // The opening keyword was recognized, so the header is malformed.
             VersionErrorKind::Malformed,
+            // The version starts after any comments or whitespace.
             version_start,
         ));
     }
@@ -73,12 +100,14 @@ pub fn read_version(source: &str) -> Result<usize, VersionError> {
     // Finish checking the header before deciding whether the version is supported.
     let terminator = skip_trivia(source, version_end);
     // This also catches suffixes such as the decimal point in `1.0`.
-    if !source[terminator..].starts_with(';') {
+    if !source[terminator..].starts_with(symbol::LEGACY_TERMINATOR) {
         // Point at the unexpected character or EOF where the semicolon should go.
         return Err(VersionError::at(
+            // Preserve the caller's complete source for UTF-8 span calculation.
             source,
             // An incomplete header cannot select a grammar.
             VersionErrorKind::Malformed,
+            // Use the position after the version and any intervening trivia.
             terminator,
         ));
     }
@@ -116,12 +145,16 @@ fn skip_trivia(source: &str, mut offset: usize) -> usize {
         // Keep the offset relative to the complete buffer after trimming.
         offset = source.len() - rest.len();
         // Only a leading hash starts a comment at this point.
-        if !rest.starts_with('#') {
+        if !rest.starts_with(symbol::COMMENT) {
             // Return the next token boundary or EOF to the header reader.
             return offset;
         }
         // Stop at either line ending and let the next iteration consume it as
         // whitespace. A comment reaching EOF advances to the buffer length.
-        offset += rest.find(['\n', '\r']).unwrap_or(rest.len());
+        offset += rest
+            // End a comment at either part of CRLF or at a standalone CR or LF.
+            .find([symbol::NEWLINE, symbol::CARRIAGE_RETURN])
+            // A comment without a line ending consumes the rest of the input.
+            .unwrap_or(rest.len());
     }
 }

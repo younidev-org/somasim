@@ -2,6 +2,18 @@
 
 A `.soma` document describes a biological experiment. It defines the cell types, populations, environment, and conditions that the Rust engine will simulate. The author chooses and configures supported mechanisms. The engine owns their equations, observation timing, and effect order. The first milestone ends when a founder division model and a coupled signaling model run through the shared runtime with the same scientific results as their YAML equivalents. [MVP checklist](../MVP_CHECKLIST.md#v050--versioned-language-and-model-lowering)
 
+## Run the standalone slice
+
+From the repository root, validate and run a headerless model. The output parent must exist, and the run directory must be new.
+
+```sh
+mkdir -p runs
+cargo run --locked --release -p somasim-cli -- validate crates/language/examples/founder.soma
+cargo run --locked --release -p somasim-cli -- run crates/language/examples/founder.soma runs/founder-soma --condition standard
+```
+
+The runtime archives the original text in `inputs/model.soma` and records `language_version` in `run.json`. The [coupled execution fixture](../../tests/fixtures/language/coupled.soma) exercises named fields and fixed cell behaviors. The executable subset accepts literal quantities, box and sphere regions, and environmental counts of named populations. It uses the existing positional contact solver. Explicit physical force coefficients, general rules, parameters and expressions, containment, and custom measurement output require further work. The CLI reports the first source diagnostic with its line and column. Shared numerical validation still reports shared model property paths.
+
 ## What authors can express
 
 | Declaration | Required coverage by the end of v0.5 |
@@ -18,10 +30,10 @@ Use the [model guide](../model.md) for the accepted parameters and units. Use th
 
 The [language contract](../../crates/language/README.md) and
 [EBNF](../../crates/language/src/grammar.ebnf) are the agreed syntax for
-implementation. The examples use that contract. The existing Rust header reader
-implements the earlier header form and needs migration. Lexer, parser, typed
-lowering, general rules, containment, and physical nN mechanics remain work.
-Grammar completeness is separate from implementation and scientific calibration.
+implementation. The examples use that contract. The standalone parser begins
+with declarations and records the version in run metadata. The earlier header
+reader remains available for historical drafts. The implementation still needs
+parser recovery, diagnostics across multiple files, and the remaining semantics.
 
 ## Build order and ownership
 

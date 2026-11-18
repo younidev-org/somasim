@@ -2,8 +2,7 @@
 
 use anyhow::Result;
 use clap::{Parser, Subcommand};
-use somasim_model::Sources;
-use somasim_runtime::{Run, Status, validate_sources};
+use somasim_runtime::{ModelInput, Run, Status};
 use std::{
     path::PathBuf,
     sync::{
@@ -15,7 +14,7 @@ use std::{
 #[derive(Parser)]
 #[command(
     version,
-    about = "Run 3D biological cell simulations from SomaSim YAML"
+    about = "Run 3D biological cell simulations from Soma or YAML"
 )]
 struct Cli {
     #[command(subcommand)]
@@ -30,7 +29,7 @@ enum Action {
     Run {
         model: PathBuf,
         output: PathBuf,
-        /// Use the first condition in experiment.yaml if omitted.
+        /// Use the first declared condition if omitted.
         #[arg(long)]
         condition: Option<String>,
     },
@@ -50,7 +49,7 @@ enum Action {
 fn main() -> Result<()> {
     match Cli::parse().command {
         Action::Validate { model } => {
-            let model = validate_sources(&Sources::read(&model)?)?;
+            let model = ModelInput::read(&model)?.validate()?;
             println!(
                 "Valid model with {} populations and {} conditions.",
                 model.cells.populations.len(),
@@ -65,7 +64,8 @@ fn main() -> Result<()> {
             let interrupt = Arc::new(AtomicBool::new(false));
             let handler = Arc::clone(&interrupt);
             ctrlc::set_handler(move || handler.store(true, Ordering::Relaxed))?;
-            let run = Run::prepare(&output, &Sources::read(&model)?, condition.as_deref())?;
+            let input = ModelInput::read(&model)?;
+            let run = Run::prepare_input(&output, &input, condition.as_deref())?;
             eprintln!("Run directory: {}", run.path().display());
             run.execute(&interrupt)?;
             println!("Results saved to {}", run.path().join("results").display());

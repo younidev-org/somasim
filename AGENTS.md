@@ -6,6 +6,10 @@ Whenever you edit `crates/core/src/`, update the affected Rustdoc and inline exp
 
 Format each Rustdoc parameter entry as ``/// - `name`: Description.``
 
+## Soma source tokens
+
+Define authored keywords, punctuation, operators, and unit spellings in [the shared syntax module](crates/language/src/syntax.rs). Use its constants from the lexer, parser, lowering, and diagnostics. Update the EBNF and relevant fixtures when changing a token's spelling.
+
 ## BioDynaMo reference
 
 Use the pinned BioDynaMo CPU implementation as the reference for SomaSim engine design and changes, including cell definitions, behavior composition, and inheritance. Consult the relevant upstream subsystem through the [BioDynaMo porting guide](docs/research/biodynamo.md). Document which upstream semantics SomaSim adopts, where it differs and why, and how the implementation is verified. For mechanisms without an upstream equivalent, document the scientific model and how it fits the engine's observation, effect, and commit phases.

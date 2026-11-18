@@ -1,5 +1,8 @@
-//! Test the version reader through its public interface. These fixtures isolate
-//! header syntax and source locations from the later declaration parser.
+//! Exercise both public language entry points and their source diagnostics.
+//!
+//! Small header fixtures isolate version selection. Mutations of the standalone
+//! founder keep the rest of the source valid so each failure identifies the
+//! intended layout, unit, or lowering boundary.
 
 // Use the same reader and categories that a source adapter sees.
 use somasim_language::{VersionErrorKind, read_version};
@@ -66,16 +69,27 @@ fn rejects_unknown_versions_before_reading_the_body() {
 fn diagnoses_missing_and_malformed_headers() {
     // Cover empty input, longer tokens, noncanonical numbers, and missing terminators.
     for (source, kind) in [
+        // EOF before any keyword is a missing header.
         ("", VersionErrorKind::Missing),
+        // Skip the leading comment before deciding that the header is absent.
         ("# no header\nenvironment {}", VersionErrorKind::Missing),
+        // A recognized prefix inside a longer name does not count as a keyword.
         ("languages 1;", VersionErrorKind::Missing),
+        // The keyword needs a separator before its version.
         ("language1;", VersionErrorKind::Missing),
+        // A complete keyword at EOF has already introduced a header.
         ("language", VersionErrorKind::Malformed),
+        // A terminator without version digits cannot complete the header.
         ("language ;", VersionErrorKind::Malformed),
+        // Leading zeros would give one version multiple spellings.
         ("language 01;", VersionErrorKind::Malformed),
+        // The header accepts an unsigned digit token without a sign.
         ("language +1;", VersionErrorKind::Malformed),
+        // A decimal suffix must fail at the terminator check.
         ("language 1.0;", VersionErrorKind::Malformed),
+        // A supported version still requires a terminator.
         ("language 1", VersionErrorKind::Malformed),
+        // Finish syntax validation before deciding whether a version is supported.
         ("language 2", VersionErrorKind::Malformed),
     ] {
         // Every input is invalid even without a declaration body.
@@ -91,11 +105,116 @@ fn diagnoses_missing_and_malformed_headers() {
 
 /// Check that a legacy document still exposes its body after the header.
 ///
+/// # Returns
+/// Completes when the returned offset preserves the fixture's entire body.
+///
 /// # Panics
 /// Panics if the reader rejects the legacy fixture or returns the wrong offset.
+// Keep a regression case tied to the checked-in historical fixture.
 #[test]
 fn reads_the_legacy_header_fixture() {
+    // Retain the original fixture as a compatibility example.
     let source = include_str!("../../../tests/fixtures/language/valid.soma");
+    // Stop at the header even though the following body uses historical syntax.
     let body = read_version(source).unwrap();
+    // Preserve both line endings for source locations in any caller that reads the body.
     assert_eq!(&source[body..], "\nenvironment {}\n");
+}
+
+/// Check that multiline lists and a multibyte comment preserve literal values
+/// and leave later source diagnostics at the original UTF-8 byte locations.
+///
+/// # Returns
+/// Completes when the equivalent quantities lower and the invalid unit is labeled precisely.
+///
+/// # Panics
+/// Panics if normalization changes a value or shifts the diagnostic away from the unit.
+// Test the public standalone parser with a meaningful layout edit.
+#[test]
+fn headerless_source_preserves_layout_and_unicode_spans() {
+    // Start with the runnable example so the edit is the only source of new behavior.
+    let original = include_str!("../examples/founder.soma");
+    // Change presentation and unit spelling while preserving the model.
+    let source = original
+        // Indent list continuations independently and put a multibyte comment before the value span.
+        .replace("[-80, 80] um", "[\n -80, # µm\n 80\n ] um")
+        // Use an attached unit to exercise numeric-prefix recognition.
+        .replace("8 um", "8000nm");
+    // The same typed model should be available from the rewritten source.
+    let model = somasim_language::parse_model(&source).unwrap();
+    // The multiline value preserves both signed domain walls.
+    assert_eq!(model.environment.bounds_um, [-80, 80]);
+    // The equivalent diameter is converted back to micrometers.
+    assert_eq!(model.cells.types[0].diameter_um, 8.0);
+
+    // Replace length with concentration while preserving character count and layout.
+    let broken = source.replace("8000nm", "8000nM");
+    // The grammar accepts this literal shape, so lowering must reject the dimension.
+    let error = somasim_language::parse_model(&broken).unwrap_err();
+    // Keep unit mismatch distinct from unrecognized indentation or syntax.
+    assert_eq!(error.code, "INVALID_UNIT");
+    // Slice the original source to verify the earlier comment did not displace the span.
+    assert_eq!(&broken[error.span], "8000nM");
+}
+
+/// Check partial input, ambiguous duplicate declarations, and unsupported
+/// behaviors through the same standalone parser exposed to the runtime.
+///
+/// # Returns
+/// Completes when each invalid source produces its expected code and a sliceable span.
+///
+/// # Panics
+/// Panics if any case is accepted or its diagnostic has the wrong category or range.
+// Exercise failures from layout scanning, structural parsing, and typed lowering together.
+#[test]
+fn standalone_lowering_reports_unimplemented_and_malformed_source() {
+    // Reuse a valid baseline for the failures that depend on semantic context.
+    let original = include_str!("../examples/founder.soma");
+    // Pair each input with the earliest layer that should reject it.
+    let variants = [
+        // EOF immediately after a header leaves its indented body missing.
+        ("ENVIRONMENT:\n".to_owned(), "EMPTY_BLOCK"),
+        // A tab cannot establish a block's space-based indentation.
+        (
+            // Keep the property itself valid to isolate the layout failure.
+            "ENVIRONMENT:\n\tBounds = [-80, 80] um".to_owned(),
+            // The lexer must carry the ambiguous indentation as a source error.
+            "INVALID_INDENT",
+        ),
+        // Unclosed brackets must fail before they absorb later declarations.
+        (
+            // Drop only the closing bracket from the valid bounds expression.
+            original.replace("[-80, 80]", "[-80, 80"),
+            // The parser never receives a complete logical line for these bounds.
+            "UNMATCHED_BRACKET",
+        ),
+        // An otherwise valid cell cannot declare the same property twice.
+        (
+            // Duplicate an existing value without introducing a competing unit or type.
+            original.replace("    Growth = 16", "    Diameter = 8 um\n    Growth = 16"),
+            // Lowering must reject duplicate declarations instead of settling on one.
+            "DUPLICATE_PROPERTY",
+        ),
+        // A well-formed block can describe a feature outside the executable subset.
+        (
+            // Insert physical mechanics settings into an otherwise valid experiment.
+            original.replace(
+                // Keep the original seed as the anchor for the insertion.
+                "    Seed = 42",
+                // Add the unsupported block before the unchanged seed.
+                "    SphericalMechanics:\n        Repulsion = 2 nN/um\n    Seed = 42",
+            ),
+            // Tell the author the block cannot run instead of silently dropping it.
+            "UNSUPPORTED_CONSTRUCT",
+        ),
+    ];
+    // Run all cases through the same public entry point as the runtime.
+    for (source, code) in variants {
+        // No partial model should escape from a rejected source.
+        let diagnostic = somasim_language::parse_model(&source).unwrap_err();
+        // Include the failing fixture text so changes can be traced to the affected layer.
+        assert_eq!(diagnostic.code, code, "{source}");
+        // Ranges may be empty at EOF but must always belong to the UTF-8 buffer.
+        assert!(source.get(diagnostic.span).is_some());
+    }
 }

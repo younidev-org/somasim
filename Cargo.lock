@@ -3528,6 +3528,9 @@ dependencies = [
 [[package]]
 name = "somasim-language"
 version = "0.5.0"
+dependencies = [
+ "somasim-model",
+]
 
 [[package]]
 name = "somasim-model"
@@ -3547,6 +3550,7 @@ dependencies = [
  "serde",
  "serde_json",
  "somasim-core",
+ "somasim-language",
  "somasim-model",
  "somasim-validator",
  "tempfile",

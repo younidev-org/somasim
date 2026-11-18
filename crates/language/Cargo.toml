@@ -3,3 +3,6 @@ name = "somasim-language"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+
+[dependencies]
+somasim-model.workspace = true

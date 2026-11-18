@@ -1,11 +1,14 @@
-//! Source diagnostics for the version header.
+//! Report standalone source and historical header failures with UTF-8 byte spans.
 //!
-//! Keep error categories and byte ranges available to callers independently of
-//! the recovery message. A caller can label the original source range and use
-//! the same message in its terminal or editor.
+//! Source consumers need stable categories and locations even when terminal
+//! wording changes. The diagnostics retain those fields independently of the
+//! message. Terminal rendering derives line and column only at presentation time.
 
 // Name the supported version from the header contract in every recovery message.
-use crate::LANGUAGE_VERSION;
+use crate::{
+    LANGUAGE_VERSION,
+    syntax::{symbol, word},
+};
 // Use standard formatting and half-open ranges without a renderer dependency.
 use std::{fmt, ops::Range};
 
@@ -48,6 +51,9 @@ impl VersionError {
     ///
     /// # Returns
     /// An error whose span can be sliced from the source without splitting a character.
+    ///
+    /// # Panics
+    /// Panics if `offset` is outside the buffer or inside a UTF-8 character.
     pub(crate) fn at(source: &str, kind: VersionErrorKind, offset: usize) -> Self {
         // Measure the full character so source highlighting is safe for Unicode.
         let width = source[offset..].chars().next().map_or(0, char::len_utf8);
@@ -84,16 +90,28 @@ impl fmt::Display for VersionError {
             VersionErrorKind::Missing => {
                 // Show a complete header that can be inserted.
                 write!(
+                    // Stream the formatted recovery directly into the caller's destination.
                     formatter,
-                    "missing language header. Start the file with `language {LANGUAGE_VERSION};`"
+                    // Lead with the missing-header diagnosis so an editor can show the same wording.
+                    "missing language header. Start the file with `{} {LANGUAGE_VERSION}{}`",
+                    // Show the actual accepted prefix rather than a second spelling.
+                    word::LEGACY_HEADER,
+                    // Include the delimiter so the sample is a complete header.
+                    symbol::LEGACY_TERMINATOR
                 )
             }
             // A partially authored header needs a syntactically valid version and terminator.
             VersionErrorKind::Malformed => {
                 // Give the valid v1 form for authors editing a v1 source.
                 write!(
+                    // Propagate any formatting failure to the caller.
                     formatter,
-                    "malformed language header. Use `language {LANGUAGE_VERSION};` for a v{LANGUAGE_VERSION} source file"
+                    // Identify invalid syntax separately from an unsupported version.
+                    "malformed language header. Use `{} {LANGUAGE_VERSION}{}` for a v{LANGUAGE_VERSION} source file",
+                    // Read the supported header spelling from the same source as the reader.
+                    word::LEGACY_HEADER,
+                    // Include the delimiter that the historical reader requires.
+                    symbol::LEGACY_TERMINATOR
                 )
             }
             // A valid header from another grammar requires compatible tooling.
@@ -102,8 +120,14 @@ impl fmt::Display for VersionError {
                 let version = self.found.as_deref().unwrap_or("unknown");
                 // Refer the author to a compatible build or source migration.
                 write!(
+                    // Keep control of diagnostic presentation with the caller.
                     formatter,
-                    "unsupported language version {version}. This build supports `language {LANGUAGE_VERSION};`. Open the file with a SomaSim build that supports version {version}, or use a converter to migrate the source"
+                    // Report the requested spelling even when it exceeded the integer range.
+                    "unsupported language version {version}. This build supports `{} {LANGUAGE_VERSION}{}`. Open the file with a SomaSim build that supports version {version}, or use a converter to migrate the source",
+                    // Reuse the executable spelling in the accepted-header example.
+                    word::LEGACY_HEADER,
+                    // Match the terminator the reader validated before checking the version.
+                    symbol::LEGACY_TERMINATOR
                 )
             }
         }
@@ -112,3 +136,80 @@ impl fmt::Display for VersionError {
 
 // Allow callers to propagate version failures through ordinary Rust error chains.
 impl std::error::Error for VersionError {}
+
+/// A source diagnostic for the headerless declaration language. Byte spans are
+/// retained separately from presentation so callers can use their own source UI.
+// Value equality lets tests and editor clients compare locations and categories directly.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Diagnostic {
+    /// Stable identifier for tests, CLI output, and editor diagnostics.
+    pub code: &'static str,
+    /// Half-open UTF-8 byte range into the original buffer. An empty range denotes an insertion point.
+    pub span: std::ops::Range<usize>,
+    /// Description of the failing source and expected form.
+    pub message: String,
+}
+
+// Keep structured construction and terminal rendering on the same diagnostic type.
+impl Diagnostic {
+    /// Attach a source location to a language error before discarding parse context.
+    ///
+    /// # Parameters
+    /// - `code`: Stable identifier for the failed check.
+    /// - `span`: Byte range into the original buffer.
+    /// - `message`: Author-facing reason for the error.
+    ///
+    /// # Returns
+    /// The structured diagnostic for the caller to present.
+    pub(crate) fn new(
+        code: &'static str,
+        span: std::ops::Range<usize>,
+        message: impl Into<String>,
+    ) -> Self {
+        // Keep stable codes and original source positions separate from display text.
+        Self {
+            // Preserve the machine-readable cause for editor and CLI clients.
+            code,
+            // Retain original bytes rather than positions in normalized logical text.
+            span,
+            // Own the message so it can outlive parser-local strings.
+            message: message.into(),
+        }
+    }
+
+    /// Render a compact terminal diagnostic with a one-based line and Unicode
+    /// scalar column. Editors can use the original byte span for their own position format.
+    ///
+    /// # Parameters
+    /// - `self`: Diagnostic carrying a byte span into the source.
+    /// - `source`: The UTF-8 buffer used to produce the diagnostic.
+    /// - `label`: Model file label supplied by the caller.
+    ///
+    /// # Returns
+    /// A location and message suitable for terminal output. A span start that
+    /// cannot index the supplied source falls back to its first position.
+    pub fn render(&self, source: &str, label: &str) -> String {
+        // Guard against a caller rendering an error against a different source revision.
+        let prefix = source.get(..self.span.start).unwrap_or_default();
+        // Start at line one and account for the empty line after a trailing line break.
+        let line = prefix.lines().count()
+            // Rust's line iterator omits that final empty line and yields no line for empty input.
+            + usize::from(prefix.is_empty() || prefix.ends_with(symbol::NEWLINE));
+        // Count characters only on the line containing the diagnostic start.
+        let column = prefix
+            // Iterate from the end to locate the last newline without scanning earlier lines.
+            .rsplit(symbol::NEWLINE)
+            // The first reversed segment is the prefix of the current line.
+            .next()
+            // An empty prefix maps to the first column.
+            .unwrap_or_default()
+            // Count Unicode scalars so multibyte UTF-8 characters do not inflate the column.
+            .chars()
+            // Measure the number of characters preceding the span.
+            .count()
+            // Convert the offset within the line to a one-based column.
+            + 1;
+        // Put the stable code outside the message so terminal clients can identify the failure.
+        format!("{label}:{line}:{column}: [{}] {}", self.code, self.message)
+    }
+}

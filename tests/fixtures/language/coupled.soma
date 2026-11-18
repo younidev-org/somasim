@@ -1,0 +1,56 @@
+# Exercise the current engine with a diffusing cue and a fixed nutrient reservoir.
+ENVIRONMENT:
+    Bounds = [-8, 8] um
+
+    Field cue:
+        Resolution = 9
+        Diffusion = 0.1 um2/min
+        Decay = 0 1/min
+        Boundary = @ZeroFlux
+
+    Field nutrient:
+        Resolution = 5
+        Diffusion = 0 um2/min
+        Decay = 0 1/min
+        Boundary = @FixedConcentration
+
+CELL sender:
+    Diameter = 2 um
+    FieldRule cue:
+        Secrete = 8e-5 fmol/min
+
+CELL receiver:
+    Diameter = 3 um
+    Growth = 1 um3/min
+    FieldRule cue:
+        ArrestBelow = 0.001 uM
+    FieldRule nutrient:
+        Consume = 0.1 uM/min
+
+POPULATION senders OF sender:
+    Count = 1
+    Center = [-1.5, 0, 0] um
+    Radius = 0.1 um
+
+POPULATION receivers OF receiver:
+    Count = 1
+    Center = [1.5, 0, 0] um
+    Radius = 0.1 um
+
+EXPERIMENT:
+    Seed = 42
+    Threads = 1
+    TimeStep = 30 s
+    Steps = 8
+    SnapshotInterval = 1
+
+CONDITION standard:
+    For cue:
+        Initial = 0 uM
+    For nutrient:
+        Initial = 20 uM
+        Boundary = 20 uM
+
+MEASUREMENTS:
+    Count senders In Environment
+    Count receivers In Environment

@@ -1,10 +1,12 @@
 # Soma syntax contract
 
 The [EBNF](src/grammar.ebnf) defines the agreed source syntax for implementation.
-The examples use this contract. The parser, lowering, and general agent rule
-engine still need implementation. The existing Rust header reader accepts the
-earlier `language 1;` form. The agreed source syntax begins with declarations,
-and its version will need to be recorded by the project and runtime.
+The CLI runs the standalone subset beginning with declarations, as shown
+by [founder division](examples/founder.soma) and the
+[coupled execution fixture](../../tests/fixtures/language/coupled.soma).
+Run metadata records the language version. The general agent rule engine and
+some authoring constructs remain implementation targets. See the
+[execution guide](../../docs/development/soma-language.md#run-the-standalone-slice).
 
 - [Tissue repair feature case](examples/tissue-repair.soma)
 - [Founder division](examples/founder.soma)
@@ -241,8 +243,13 @@ Recursive contents require a separate explicit form.
 
 ## Implementation boundaries
 
-`lexer.rs`, `parser.rs`, `ast.rs`, and `lowering.rs` define the planned
-source-to-model layers. `lib.rs` and `diagnostics.rs` currently implement
-the earlier header contract. Follow the repository's
+The [source guide](src/README.md) describes how the crate's modules fit together.
+
+`lexer.rs`, `parser.rs`, `ast.rs`, and `lowering.rs` implement the standalone
+source-to-model path. `quantity.rs` normalizes supported literal dimensions.
+`syntax.rs` owns the token spellings used by these modules. Keep its constants
+in sync with the EBNF when changing Soma syntax.
+`diagnostics.rs` keeps byte spans for callers to render. The separate legacy
+header reader still accepts the earlier `language 1;` form. Follow the repository's
 [source documentation standard](../../docs/development/source-documentation.md)
 and keep parsing, filesystem access, and export formats outside the core.

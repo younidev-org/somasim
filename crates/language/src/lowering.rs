@@ -1,5 +1,485 @@
-//! Reserved for translating parsed declarations into the shared model.
+//! Lower a standalone Soma source into the typed model shared with YAML projects.
 //!
-//! Resolve authored quantities into the units expected by the model and retain
-//! the link from model properties to source locations. The shared validator
-//! owns model invariants such as reference validity and transport stability.
+//! Parsing reconstructs ordered declarations and source spans. Lowering checks each block
+//! against the fixed execution subset, converts literals to canonical units, and resolves
+//! references while their source locations are still available. The shared validator checks
+//! numerical ranges and solver constraints before a run can construct a world.
+//!
+//! Environment dependencies and type names are collected before the declarations that need
+//! them. The model retains authored type and population order for runtime slots and seeded
+//! founder placement. The runtime selects the first authored condition when no name is supplied.
+
+// Lower the cell and population declarations against the known environment and types.
+mod cells;
+// Resolve geometry, fields, and condition overrides before engine validation.
+mod environment;
+// Share block shape, property, and source-diagnostic handling across lowering passes.
+mod section;
+
+// Read parsed source shapes and use the language's shared spellings and dimensions.
+use crate::{
+    Diagnostic,
+    ast::{Body, Node},
+    parser::parse,
+    quantity::Unit,
+    syntax::{symbol, word},
+};
+// Delegate cell mechanisms and founder placement to their lowerers.
+use cells::{cell, population};
+// Delegate domain geometry and per-condition field settings to their lowerers.
+use environment::{condition, environment};
+// Keep top-level dispatch and diagnostics consistent with nested declarations.
+use section::{Section, at, keyword, unsupported};
+// Emit the shared model so both input formats reach the same validator.
+use somasim_model::{Cells, Experiment, Model};
+// Index names for uniqueness and reference checks independently of author order.
+use std::collections::HashSet;
+
+/// Version of the shared model schema accepted by the existing validator.
+const MODEL_SCHEMA_VERSION: u32 = 1;
+
+/// Translate the executable subset of the headerless Soma grammar. Call this when
+/// loading a standalone source for the shared model validator. References can point
+/// to declarations later in the document, and runtime declarations keep author order.
+///
+/// # Parameters
+/// - `source`: A complete UTF-8 model. Diagnostic spans are byte ranges in this text.
+///
+/// # Returns
+/// A typed model with source units converted and capabilities inferred. Pass it
+/// through shared validation before constructing a world.
+///
+/// # Errors
+/// Returns the first source diagnostic encountered for invalid syntax, declaration
+/// shapes, units, names, references, or unsupported constructs.
+pub fn parse_model(source: &str) -> Result<Model, Diagnostic> {
+    // Preserve original byte spans before interpreting any declaration as a model setting.
+    let nodes = parse(source)?;
+    // Use the same end-of-source offset for every missing top-level declaration.
+    let singleton = |name| singleton(&nodes, name, source.len());
+    // Resolve fields and regions first so their users can precede them in the document.
+    let environment = environment(singleton(word::ENVIRONMENT)?)?;
+    // Treat omitted field storage as an empty namespace during reference checks.
+    let fields = environment.fields.as_deref().unwrap_or_default();
+    // Keep cell definitions in source order independently of their name index.
+    let mut types = Vec::new();
+    // Hold population declarations and their source nodes until references are checked.
+    let mut populations = Vec::new();
+    // Preserve the first authored condition as the runtime's default selection.
+    let mut conditions = Vec::new();
+    // Keep type membership independent of the vector used for authored order.
+    let mut seen_types = HashSet::new();
+    // Keep population identity separate from cell type names.
+    let mut seen_populations = HashSet::new();
+    // Keep condition identity separate from the cell and population namespaces.
+    let mut seen_conditions = HashSet::new();
+    // Index type names before lowering so a contact target may refer forward.
+    for node in nodes.iter().filter(|node| keyword(node) == word::CELL) {
+        // Reject ambiguous type identity before resolving any interaction against it.
+        unique(node, &mut seen_types, named(node)?)?;
+    }
+    // Traverse the parsed declarations in order so vector slots follow the source.
+    for node in &nodes {
+        // Dispatch on the first word and leave the complete header to each lowerer.
+        match keyword(node) {
+            // Cell names were indexed above, including those of later declarations.
+            word::CELL => {
+                // Lower behavior against the complete field and type namespaces.
+                types.push(cell(node, named(node)?, fields, &seen_types)?);
+            }
+            // Founder settings depend on known regions and retain their cell type by name.
+            word::POPULATION => {
+                // Lower placement against the resolved geometry before checking type references.
+                let population = population(node, &environment.regions)?;
+                // Require an unambiguous population for measurements and runtime IDs.
+                unique(node, &mut seen_populations, &population.id)?;
+                // Save the use-site node until the separate reference pass.
+                populations.push((node, population));
+            }
+            // Conditions reuse the environment's fields and regions for their overrides.
+            word::CONDITION => {
+                // Read the condition ID from its own declaration header.
+                let name = named(node)?;
+                // Reject duplicate run names before storing their settings.
+                unique(node, &mut seen_conditions, name)?;
+                // Keep condition order while converting field supply settings.
+                conditions.push(condition(node, name, fields, &environment.regions)?);
+            }
+            // Dedicated singleton lookups handle these declarations and their children.
+            word::ENVIRONMENT | word::EXPERIMENT | word::MEASUREMENTS
+                // Extra header text would otherwise bypass those exact-name lookups.
+                if node.head == keyword(node) => {}
+            // Reject source forms that have no top-level lowering path.
+            _ => return Err(unsupported(node)),
+        }
+    }
+    // Validate populations in source order against the complete type namespace.
+    for (node, population) in &populations {
+        // Resolve each founder type while the population's source span is still available.
+        reference(
+            // An unknown type belongs to the population that requests it.
+            node,
+            // Lowering has already parsed the type name from the population header.
+            &population.cell_type,
+            // The name index includes types declared later in the document.
+            seen_types.iter().map(String::as_str),
+            // Distinguish this namespace from population, region, and field references.
+            "cell type",
+        )?;
+    }
+    // Measurements are optional, but when supplied their singleton heading must be unique.
+    if nodes.iter().any(|node| node.head == word::MEASUREMENTS) {
+        // Use the singleton check to label a second measurements declaration at its source.
+        let node = singleton(word::MEASUREMENTS)?;
+        // Check statement forms directly because they use a counting grammar rather than keys.
+        for item in Section::body(node)? {
+            // Compare whole words so the accepted count form can have variable whitespace.
+            let words: Vec<_> = item.head.split_whitespace().collect();
+            // Accept the population-wide counts already emitted by every sampled run.
+            if let (Body::Statement, [word::COUNT, name, word::IN, word::ENVIRONMENT_SCOPE]) =
+                // Restrict the form to bare statements with the exact four-part shape.
+                (&item.body, words.as_slice())
+            {
+                // A population typo would otherwise silently select no sampled count.
+                reference(
+                    // Label the count statement that names the missing population.
+                    item,
+                    // Use the count's target word from the structural match.
+                    name,
+                    // Only founder population IDs identify the sampled population totals.
+                    seen_populations.iter().map(String::as_str),
+                    // Show the author the namespace expected by this measurement.
+                    "population",
+                )?;
+            // Other forms have no result interface in the current engine.
+            } else {
+                // Surface unsupported requests rather than silently omit the measurement.
+                return Err(unsupported(item));
+            }
+        }
+    }
+    // Build the cell model after completing the reference checks for cells and measurements.
+    let cells = Cells {
+        // Identify the shared schema used by the validator.
+        schema_version: MODEL_SCHEMA_VERSION,
+        // Retain authored cell type order for shared model indexing.
+        types,
+        // Retain authored population order for population indexing and seeded placement.
+        populations: populations
+            // Move owned population records into the typed model.
+            .into_iter()
+            // Discard source nodes now that their type references have been checked.
+            .map(|(_, population)| population)
+            // Preserve the traversal order when building the model's vector.
+            .collect(),
+    };
+    // A run has one experiment that supplies its execution and sampling settings.
+    let node = singleton(word::EXPERIMENT)?;
+    // Reject unknown and repeated settings before converting their assigned values.
+    let scope = Section::checked(
+        // Label the experiment heading if the declaration body has the wrong form.
+        node,
+        // Each allowed setting is a singleton scalar with no execution defaults here.
+        &[
+            // The seed fixes the run's random stream.
+            word::SEED,
+            // The thread count determines the requested concurrency.
+            word::THREADS,
+            // The time step determines the physical duration of each transition.
+            word::TIME_STEP,
+            // The step count sets the run's length in transitions.
+            word::STEPS,
+            // The sampling interval controls when completed states are recorded.
+            word::SNAPSHOT_INTERVAL,
+        ],
+        // All settings here are scalar assignments. Conditions have their own declarations.
+        &[],
+    )?;
+    // Combine execution settings with the capabilities implied by the lowered cells.
+    let experiment = Experiment {
+        // Declare the same experiment schema as the shared model input.
+        schema_version: MODEL_SCHEMA_VERSION,
+        // Read the exact seed so the engine initializes the intended stream.
+        seed: scope.integer(word::SEED)?,
+        // Read the requested worker count without truncating a fractional value.
+        threads: scope.integer(word::THREADS)?,
+        // Normalize the solver's transition interval to minutes.
+        time_step_min: scope.number(word::TIME_STEP, Unit::Time)?,
+        // Store the run length as a count of whole transitions.
+        steps: scope.integer(word::STEPS)?,
+        // Store the sampling frequency as an interval in whole transitions.
+        snapshot_interval: scope.integer(word::SNAPSHOT_INTERVAL)?,
+        // Supply the validator's feature declarations without a separate source list.
+        capabilities: capabilities(&cells),
+        // This mode preserves the dimensionless legacy relaxation. Physical
+        // forces require a separate integration contract before they can be authored.
+        spherical_mechanics: None,
+        // Carry named conditions in source order so the first is the default.
+        conditions,
+    };
+    // Return the assembled source model for the caller to validate with the shared validator.
+    Ok(Model {
+        // Carry geometry, fields, and regions into shared numerical validation.
+        environment,
+        // Carry the ordered type and founder settings together.
+        cells,
+        // Carry run settings and conditions alongside their referenced declarations.
+        experiment,
+    })
+}
+
+/// Infer capability declarations for the shared validator once the cell definitions
+/// have been lowered. Each supported behavior contributes at most one capability,
+/// regardless of how many cell types use it.
+///
+/// # Parameters
+/// - `cells`: Lowered type and population definitions. Check all type declarations,
+///   including any without a founder population.
+///
+/// # Returns
+/// Owned capability names in fixed order, including the required defaults.
+fn capabilities(cells: &Cells) -> Vec<String> {
+    // Inspect definitions even when a type has no founders in the run.
+    let types = &cells.types;
+    // An interaction needs both neighborhood lookup and cell removal capabilities.
+    let interactions = types.iter().any(|cell| cell.interaction.is_some());
+    // Evaluate one predicate per capability to keep both order and uniqueness stable.
+    [
+        // The shared validator requires mechanics for every domain.
+        ("mechanics", true),
+        // The shared validator requires diffusion in every environment.
+        ("diffusion", true),
+        (
+            // Directed and isotropic motion share the same capability.
+            "movement",
+            // Check the full definition list for either form of movement.
+            types
+                // Borrow each definition because the model still owns their behavior settings.
+                .iter()
+                // Zero random movement can still accompany a chemotaxis rule.
+                .any(|cell| cell.movement_um > 0.0 || cell.chemotaxis.is_some()),
+        ),
+        (
+            // Volume growth is optional and has its own capability.
+            "growth",
+            // A positive volumetric rate requests the growth behavior.
+            types.iter().any(|cell| cell.growth_um3_per_min > 0.0),
+        ),
+        (
+            // Division has a separate capability from growth.
+            "division",
+            // A configured diameter threshold can activate the division rule.
+            types.iter().any(|cell| cell.divide_at_um.is_some()),
+        ),
+        (
+            // Field exchange and thresholds are covered by one capability.
+            "field_response",
+            // Any field rule requires support even if some of its terms are omitted.
+            types.iter().any(|cell| !cell.field_rules.is_empty()),
+        ),
+        // One interaction definition is enough to require neighborhood processing.
+        ("local_interactions", interactions),
+        (
+            // Both lethal interactions and field thresholds use the removal path.
+            "death",
+            // Interaction validation requires death capability whenever the rule exists.
+            interactions
+                // Without interactions, scan field responses for a lethal threshold.
+                || types.iter().any(|cell| {
+                    // Consider every field rule because each targets a separate field.
+                    cell.field_rules
+                        // Borrow the thresholds while evaluating the capability predicate.
+                        .iter()
+                        // Arrest-only or exchange-only rules do not require cell removal.
+                        .any(|rule| rule.die_below_um.is_some())
+                }),
+        ),
+    ]
+    // Traverse the table in declaration order so capability output is reproducible.
+    .into_iter()
+    // Omit unused optional behavior flags from the run's declared capabilities.
+    .filter(|(_, enabled)| *enabled)
+    // Give the shared model owned names independent of this lookup table.
+    .map(|(name, _)| name.into())
+    // Store the filtered names in the same shape as the YAML model.
+    .collect()
+}
+
+/// Find a document-level declaration that must occur exactly once. Use this for
+/// headings with no attached identifier so a longer head cannot satisfy the lookup.
+///
+/// # Parameters
+/// - `nodes`: Top-level nodes in authored order.
+/// - `name`: Complete declaration heading to match verbatim.
+/// - `end`: Source length in bytes for a zero-width missing-declaration label.
+///
+/// # Returns
+/// The unique node borrowed from `nodes`.
+///
+/// # Errors
+/// Reports a missing declaration at the end of the source or a duplicate at its
+/// first additional occurrence.
+fn singleton<'a>(nodes: &'a [Node], name: &str, end: usize) -> Result<&'a Node, Diagnostic> {
+    // Use complete headings so named declarations cannot satisfy a singleton lookup.
+    let mut matching = nodes.iter().filter(|node| node.head == name);
+    // Point at end of input when there is no header to label.
+    let existing = matching.next().ok_or_else(|| {
+        // Keep the diagnostic span on the source boundary without inventing a token.
+        Diagnostic::new("MISSING_DECLARATION", end..end, format!("expected {name}"))
+    })?;
+    // The next match is the first line that violates the singleton rule.
+    if let Some(duplicate) = matching.next() {
+        // Label the extra declaration, preserving the earlier line as the original.
+        return Err(at(
+            // Point to the offending header in source order.
+            duplicate,
+            // Keep duplicate declaration diagnostics consistent across scopes.
+            "DUPLICATE_DECLARATION",
+            // Name the singleton so the author can locate its earlier occurrence.
+            format!("{name} already declared"),
+        ));
+    }
+    // Hand the sole declaration to the lowerer that understands its body.
+    Ok(existing)
+}
+
+/// Read the sole name in a named declaration header after dispatch has recognized
+/// its keyword. Pass the entire remaining text through name validation so extra
+/// tokens are diagnosed at the declaration.
+///
+/// # Parameters
+/// - `node`: Declaration using the keyword followed by one identifier.
+///
+/// # Returns
+/// The validated identifier borrowed from the node's header.
+///
+/// # Errors
+/// Reports an absent, malformed, or extra token.
+fn named(node: &Node) -> Result<&str, Diagnostic> {
+    // Borrow the complete header suffix so validation sees extra words.
+    let candidate = node
+        // The parser stores the keyword and name together in the header.
+        .head
+        // Treat whitespace after the keyword as the delimiter.
+        .split_once(char::is_whitespace)
+        // Send a missing suffix through the same identifier diagnostic.
+        .map_or("", |(_, name)| name.trim());
+    // Enforce one consistent name syntax for every named declaration.
+    name(node, candidate)
+}
+
+/// Validate a trimmed name before using it as a namespace key. The current syntax
+/// requires an ASCII lowercase initial letter and limits the total byte length.
+///
+/// # Parameters
+/// - `node`: Declaration whose span to label if the name is invalid.
+/// - `text`: Trimmed candidate borrowed from an authored header.
+///
+/// # Returns
+/// The original identifier slice for exact namespace lookup.
+///
+/// # Errors
+/// Reports invalid case, characters, reserved words, or length.
+fn name<'a>(node: &Node, text: &'a str) -> Result<&'a str, Diagnostic> {
+    // Use the shared byte limit so all identifier checks enforce the same bound.
+    let valid = text.len() <= word::MAX_IDENTIFIER_BYTES
+        // An initial ASCII lowercase letter also rules out the empty string.
+        && text.as_bytes().first().is_some_and(u8::is_ascii_lowercase)
+        // Validate the full suffix so embedded whitespace or trailing tokens are rejected.
+        && text.chars().all(|ch| {
+            // Preserve lowercase ASCII spelling throughout the identifier.
+            ch.is_ascii_lowercase()
+                // Digits are allowed after the initial letter has been checked.
+                || ch.is_ascii_digit()
+                // Accept only the two separators defined for source identifiers.
+                || matches!(ch, symbol::UNDERSCORE | symbol::MINUS)
+        })
+        // Keep reserved literal and predicate spellings out of the identifier namespace.
+        && !matches!(text, word::TRUE | word::FALSE | word::EXISTS);
+    // Use the same borrowed name for registration and later exact comparisons.
+    if valid {
+        // Preserve authored spelling without case folding or allocating a new string.
+        Ok(text)
+    // All syntax violations share one source-level diagnostic.
+    } else {
+        // Report the invalid declaration instead of inserting a noncanonical key.
+        Err(at(
+            // Highlight the declaration that supplied this identifier.
+            node,
+            // Preserve one identifier error code across declaration kinds.
+            "INVALID_NAME",
+            // Include the full candidate so extra whitespace and tokens remain visible.
+            format!("expected a lowercase identifier, got {text:?}"),
+        ))
+    }
+}
+
+/// Reserve a validated name when processing a declaration. Supply the set for that
+/// declaration kind so the same spelling can belong to distinct namespaces.
+///
+/// # Parameters
+/// - `node`: Declaration using the name.
+/// - `seen`: Mutable set of names already reserved in this namespace.
+/// - `name`: Validated identifier to reserve.
+///
+/// # Returns
+/// Success after adding the first occurrence to `seen`.
+///
+/// # Errors
+/// Reports a duplicate at the later declaration without adding a second entry.
+fn unique(node: &Node, seen: &mut HashSet<String>, name: &str) -> Result<(), Diagnostic> {
+    // Insert through the set so checking and reserving a name use the same comparison.
+    if seen.insert(name.into()) {
+        // Allow the caller to store this declaration in authored order.
+        Ok(())
+    // A second entry would make references in this namespace ambiguous.
+    } else {
+        // Reject the duplicate before the caller can add it to the model.
+        Err(at(
+            // Highlight the declaration that repeated the name.
+            node,
+            // Identify the failed namespace rule in a stable way.
+            "DUPLICATE_DECLARATION",
+            // Include the repeated spelling to identify the original definition.
+            format!("{name} already declared in this scope"),
+        ))
+    }
+}
+
+/// Check a source reference after the expected namespace is available. This records
+/// an unresolved target while the use site still has its original span.
+///
+/// # Parameters
+/// - `node`: Source declaration or property containing the reference.
+/// - `name`: Authored target name, compared exactly.
+/// - `known`: Iterator over names available in the expected namespace.
+/// - `kind`: Human-readable namespace label for diagnostics.
+///
+/// # Returns
+/// Success when a matching name exists. The caller retains its original name.
+///
+/// # Errors
+/// Reports an unresolved reference on the supplied use-site node.
+fn reference<'a>(
+    node: &Node,
+    name: &str,
+    mut known: impl Iterator<Item = &'a str>,
+    kind: &str,
+) -> Result<(), Diagnostic> {
+    // Match the whole name so missing targets cannot bind to similar declarations.
+    if known.any(|candidate| candidate == name) {
+        // The runtime model can carry this validated target by name.
+        Ok(())
+    // Missing names must be diagnosed while the use-site span is available.
+    } else {
+        // Include both the namespace and spelling to explain what failed to resolve.
+        Err(at(
+            // Use the span of the reference because the target has no source node.
+            node,
+            // Share one stable code across all namespaces.
+            "UNKNOWN_REFERENCE",
+            // Tell the author which kind of declaration would satisfy the lookup.
+            format!("unknown {kind} {name}"),
+        ))
+    }
+}
