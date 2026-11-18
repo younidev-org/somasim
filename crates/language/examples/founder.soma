@@ -1,0 +1,36 @@
+# One founder grows and divides in a uniform, inert oxygen field.
+# Reference example for the proposed Soma syntax.
+
+ENVIRONMENT:
+    Bounds = [-80, 80] um
+
+    Field oxygen:
+        Resolution = 5
+        Diffusion = 0 um2/min
+        Decay = 0 1/min
+        Boundary = @FixedConcentration
+
+CELL founder:
+    Diameter = 8 um
+    Growth = 16 um3/min
+    DivideAt = 10 um
+
+POPULATION colony OF founder:
+    Count = 1
+    Center = [0, 0, 0] um
+    Radius = 0 um
+
+EXPERIMENT:
+    Seed = 42
+    Threads = 1
+    TimeStep = 1 min
+    Steps = 120
+    SnapshotInterval = 2
+
+CONDITION standard:
+    For oxygen:
+        Initial = 40 uM
+        Boundary = 40 uM
+
+MEASUREMENTS:
+    Count colony In Environment

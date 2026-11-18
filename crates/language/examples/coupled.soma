@@ -1,0 +1,98 @@
+# A sender emits a signal and interacts with a receiver that responds to it.
+# Physical force coefficients are illustrative and need engine support.
+
+ENVIRONMENT:
+    Bounds = [-8, 8] um
+
+    Region tissue = Box:
+        Min = [-5, -5, -5] um
+        Max = [5, 5, 5] um
+
+    Region source_site = Sphere:
+        Center = [-2, 0, 0] um
+        Radius = 2 um
+
+    Field cue:
+        Resolution = 9
+        Diffusion = 0.1 um2/min
+        Decay = 0 1/min
+        Boundary = @ZeroFlux
+
+    Field oxygen:
+        Resolution = 9
+        Diffusion = 0.2 um2/min
+        Decay = 0.01 1/min
+        Boundary = @FixedConcentration
+
+CELL sender:
+    Diameter = 2 um
+
+    FieldRule cue:
+        Secrete = 8e-5 fmol/min
+
+    Interaction:
+        TargetType = receiver
+        Radius = 4 um
+        KillProbability = 0.1
+
+CELL receiver:
+    Diameter = 2 um
+    MovementPerStep = 0.05 um
+    Growth = 1 um3/min
+    DivideAt = 2.5 um
+
+    Division:
+        DaughterToParentRatio = 1.2
+        Axis = [1, 0, 0]
+
+    Chemotaxis:
+        Field = cue
+        MovementPerStep = 0.1 um
+
+    FieldRule cue:
+        ArrestBelow = 0.001 uM
+
+    FieldRule oxygen:
+        Consume = 0.1 uM/min
+        DieBelow = 2 uM
+
+POPULATION senders OF sender:
+    Count = 1
+    Center = [-2, 0, 0] um
+    Radius = 0.1 um
+    Region = source_site
+
+POPULATION receivers OF receiver:
+    Count = 1
+    Center = [2, 0, 0] um
+    Radius = 0.1 um
+    Region = tissue
+
+EXPERIMENT:
+    Seed = 42
+    Threads = 1
+    TimeStep = 0.5 min
+    Steps = 12
+    SnapshotInterval = 1
+
+    SphericalMechanics:
+        InteractionMargin = 1.5 um
+        Repulsion = 2 nN/um
+        Attraction = 1 nN/um
+        Adherence = 0 nN
+        MaxDisplacement = 0.25 um
+
+CONDITION supplied:
+    For cue:
+        Initial = 0 uM
+    For oxygen:
+        Initial = 20 uM
+        Boundary = 20 uM
+        In tissue:
+            Initial = 15 uM
+        In source_site:
+            Source = 1 uM/min
+
+MEASUREMENTS:
+    Count receivers In tissue
+    Mean cue In tissue

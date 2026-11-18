@@ -112,6 +112,13 @@ isolated analytic and seeded tests, followed by coupled comparisons against
 matched controls. A calibrated biological interpretation also requires
 literature-supported parameters and sensitivity analysis.
 
+The lung sketch uses cylindrical vessel supply regions and counts immune cells
+within a named tumor core. Cylinder support requires spatial membership and
+founder containment checks before the region can supply a field or seed a
+population. The cylinder represents a static source footprint. Blood flow
+requires a separate transport mechanism. Regional counts use agent centers
+from the completed snapshot.
+
 ## Proposed agent rule execution
 
 The [general biology sketch](../../crates/language/examples/general-biology-design.soma)
@@ -122,25 +129,40 @@ state. An accepted state update becomes observable on the next step. A
 condition that references a missing observation evaluates to false. The
 compiler must reject access to an absent target outside a guard.
 
+Lifecycle rules consume committed events on the next step. The retained parent
+receives a division event, a new agent receives a creation event, and a released
+agent receives a release event. Movement rules read the starting field
+gradient and stage normalized displacements for the active movement phase.
+
 Observations identify agents by stable ID. A nearest-neighbor query breaks
-equal-distance ties by the lowest live ID. Each eligible `Chance probability:` block consumes one
-seeded draw in stable agent and rule order. On success, all actions in that
-block are proposed together. An action is staged, so its
-proposal does not guarantee success. At commit, if several containment actions
-target the same agent, the earliest proposal in stable agent and rule order wins.
+equal-distance ties by the lowest live ID. Each eligible `Chance probability:`
+or `Rate r:` block proposes an independent atomic action group and consumes
+one seeded draw. A rate uses `1 - exp(-r × TimeStep)`. Blocks run in rule
+declaration order against the starting snapshot. A stochastic block can appear
+under `When`, and its body may contain actions and guards. Actions outside
+stochastic blocks form one atomic group per rule. Resolve proposals in stable
+agent and rule order, then by group source position. The first enabled action
+sets the source position of the ordinary group. Reject an entire group when a required action
+cannot be accepted. Reject conflicting state writes unless the model defines
+precedence or aggregation.
+
 One target can have only one container, and an agent cannot contain itself or
-create a containment cycle. Rejected actions leave the target unchanged.
-`Remove` deletes the acting agent and all contained agents recursively.
-`Rupture` removes the acting agent and releases its direct contents into
-its surrounding environment or enclosing container, preserving their own
-contents. Both actions commit atomically, and released-agent placement remains
-to be specified.
-Conflicting assignments to the same state field are invalid until a specific
-aggregation or precedence rule is defined. Failed steps must retain the prior
-world, IDs, and random state.
+create a containment cycle. A contained agent retains its identity and can run
+rules, grow, and divide. Daughters share its container. Field observations use
+the outermost container's environmental position. Internal movement requires
+an internal geometry model. `Remove` deletes the acting agent and all contained
+agents recursively. `Rupture` atomically removes the acting agent and releases
+its direct contents into its surroundings, preserving their own contents. A
+seeded placement policy and handling of insufficient surrounding space still
+need an engine contract.
 
 Births and removals are staged. Daughters inherit their parent's configured
-rules and run biological rules on the following step. This follows the current
+rules and run biological rules on the following step. The parent keeps its ID
+and age. The daughter receives a fresh ID and age zero. Amount-valued state is
+split equally between parent and daughter independently of the volume ratio.
+Boolean, dimensionless, and other state values are copied. Amount state is
+nonnegative and represents an intracellular store; reference quantities belong
+in parameters. This SomaSim state policy requires implementation and tests. This follows the current
 SomaSim phase contract and uses BioDynaMo's scheduler and staged agent lifecycle
 as references. BioDynaMo also supports in-place behavior execution and different
 traversal orders, so a universal start-of-step snapshot and the containment

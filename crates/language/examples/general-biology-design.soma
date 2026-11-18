@@ -1,7 +1,8 @@
-# Discussion sketch for a general biological modeling language.
+# Illustrative model for the proposed general biology mechanisms.
 # Syntax follows the Soma implementation contract. Parameters are illustrative.
 # Agents observe start-of-step state. Rules run in declaration order and stage actions.
-# Each eligible rule proposes one atomic action group. Chance gates that group.
+# Each Chance or Rate block proposes an independent atomic action group.
+# Actions outside those blocks form an atomic group for their rule.
 # A group commits only when all of its actions are accepted.
 # Accepted state changes are visible to all rules on the next step.
 # Chance draws follow stable agent and rule order and use the run seed.
@@ -49,7 +50,7 @@ ENVIRONMENT:
         # Prevent transport across the domain faces.
         Boundary = @ZeroFlux
 
-# Discussion: Should abstract types be able to declare defaults that descendants override?
+# Abstract parents provide inherited defaults; child overrides must be explicit.
 CELL immune_cell:
     Abstract = true
     Diameter = 10 um
@@ -86,7 +87,7 @@ CELL macrophage EXTENDS immune_cell:
     # Release one contained bacterium selected by stable ID.
     Rule release_bacterium:
         Observe:
-            captive = FirstContained(bacterium)
+            captive = Contained(bacterium)
 
         When State(release_requested) And captive exists:
             Release captive
@@ -109,11 +110,16 @@ CELL bacterium:
         division_count = 0
 
     Rule take_up_glucose:
-        Take 0.01 fmol From glucose Into State(glucose_store)
+        When Not Inside():
+            Take 0.01 fmol From glucose Into State(glucose_store)
 
-    # Discussion: How are state values inherited or split during division?
-    # Age is an implicit native cell field maintained by the engine.
-    # Discussion: When does Age advance, and does a daughter start at zero?
+    Rule record_division:
+        On Division:
+            Set State(division_count) = State(division_count) + 1
+
+    # Amount-valued state splits 50/50 at division, independently of volume ratio.
+    # Dimensionless state is copied to the daughter.
+    # The parent keeps Age; a new daughter starts at zero.
     # Proposed: contained agents may grow and divide; daughters share the parent’s container.
 
 POPULATION macrophages OF macrophage:
@@ -161,7 +167,7 @@ CONDITION no_recruitment:
             Source = 0.1 uM/min
     Disable = immune_entry
 
-# Discussion: Should measurements be part of the model or a separate experiment?
+# Measurements are declared in the model and selected by an experiment or Studio.
 MEASUREMENTS:
     # Type-based counts include descendants of the named type.
     Count macrophage In Environment

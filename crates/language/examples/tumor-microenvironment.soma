@@ -117,3 +117,9 @@ CONDITION reduced_supply:
             Initial = 3 uM
     For csf1:
         Initial = 0 uM
+
+MEASUREMENTS:
+    Count tumor_colony In Environment
+    Count macrophage In tissue
+    Mean oxygen In vessel_supply
+    Mean csf1 In tissue

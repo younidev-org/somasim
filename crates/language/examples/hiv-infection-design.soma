@@ -5,8 +5,9 @@
 # Reference for infected-cell and free-virus dynamics:
 # https://pmc.ncbi.nlm.nih.gov/articles/PMC3765939/
 #
-# Agents observe start-of-step state. Each eligible rule proposes one atomic group.
-# A Chance block gates the group; every action must succeed for any to commit.
+# Agents observe start-of-step state. Each Chance block is an atomic action group.
+# Actions outside Chance or Rate blocks form a group for their enclosing rule.
+# Every action in a group must succeed for any to commit.
 # A failed capture therefore leaves the cell uninfected.
 # Nearest searches the observer's immediate environment or container.
 # Contained agents retain identity and state and continue evaluating their rules.

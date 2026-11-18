@@ -1,0 +1,305 @@
+# Reference case for the proposed Soma grammar.
+# A sterile tissue patch compares repair with and without collector recruitment.
+# Tracers are inert markers. Coefficients demonstrate syntax and need calibration.
+
+PARAMETERS:
+    pulse = 0.01 fmol
+    uptake = 0.001 fmol
+    threshold = 2 uM
+    capture_probability = 0.25
+    turnover_rate = 0.01 1/min
+    sampling_interval = 5
+
+ENVIRONMENT:
+    Bounds = [-100, 100] um
+
+    Region tissue = Box:
+        Min = [-90, -90, -90] um
+        Max = [90, 90, 90] um
+
+    Region wound = Sphere:
+        Center = [0, 0, 0] um
+        Radius = 30 um
+
+    Region feeder = Cylinder:
+        Start = [-50, 0, -20] um
+        End = [-50, 0, 20] um
+        Radius = 15 um
+
+    Field nutrient:
+        Resolution = 21
+        Diffusion = 100 nm2/s
+        Decay = 0 1/min
+        Boundary = @FixedConcentration
+
+    Field signal:
+        Resolution = 21
+        Diffusion = 2 um2/min
+        Decay = 0.01 1/min
+        Boundary = @ZeroFlux
+
+AGENT marker:
+    Abstract = true
+    Diameter = 500 nm
+
+AGENT tracer EXTENDS marker:
+    State:
+        released = false
+
+    Rule mark_release:
+        On Release:
+            Set State(released) = true
+
+    Rule expire:
+        When State(released) And Not Inside(collector):
+            Rate turnover_rate:
+                Remove
+
+CELL tissue_cell:
+    Abstract = true
+    Diameter = 10 um
+    Growth = 10 fL/min
+    DivideAt = 12 um
+
+    Division:
+        DaughterToParentRatio = 1
+        Axis = [1, 0, 0]
+
+    State:
+        reserve = 0 fmol
+        division_count = 0
+
+    FieldRule nutrient:
+        Consume = 0.001 uM/min
+        ArrestBelow = 1 nM
+        DieBelow = 0.5 nM
+
+    Rule draw_reserve:
+        Take uptake From nutrient Into State(reserve)
+
+    Rule record_division:
+        On Division:
+            Set State(division_count) = State(division_count) + 1
+
+CELL repair_cell EXTENDS tissue_cell:
+    DivisionTransition:
+        DaughterType = mature_cell
+        Probability = 0.2
+
+    FieldRule signal:
+        Secrete = 0.01 fmol/min
+
+CELL mature_cell EXTENDS tissue_cell:
+    FieldHazard signal:
+        Sensitivity = 0.0001 1/(uM*min)
+
+CELL collector:
+    Diameter = 8 um
+    MovementPerStep = 50 nm
+
+    State:
+        active = false
+
+    Rule activate:
+        When Field(signal) >= threshold Or Age >= 20 * TimeStep:
+            Set State(active) = true
+
+    Rule migrate:
+        When State(active) And Not Inside():
+            Move 100 nm Along Gradient(signal)
+
+    Rule load_marker:
+        On Creation:
+            Create tracer In Contents
+
+    Rule collect:
+        Observe:
+            target = Nearest(tracer, 10 um)
+
+        When State(active) And target exists:
+            Chance capture_probability:
+                Capture target
+
+    Rule unload:
+        Observe:
+            captive = Contained(tracer)
+
+        When captive exists And State(active):
+            Rate turnover_rate:
+                Release captive
+
+    Rule break_down:
+        When Age >= 60 min:
+            Rate turnover_rate:
+                Rupture
+
+    Rule emit_signal:
+        When State(active):
+            Release pulse Of signal
+
+    Rule clear_debris:
+        Observe:
+            target = Nearest([debris_cell, resident], 10 um)
+
+        When target exists:
+            Chance Min(1, capture_probability):
+                Remove target
+
+CELL scavenger:
+    Diameter = 8 um
+
+    Chemotaxis:
+        Field = signal
+        MovementPerStep = 100 nm
+
+    Interaction:
+        # The scavenger clears damaged cells and models baseline resident turnover.
+        TargetTypes = [debris_cell, resident]
+        Radius = 8 um
+        KillProbability = 0.01
+        ModulatedBy signal:
+            Gain = 0.1 1/uM
+            MaxMultiplier = 2
+
+    Rule use_nutrient:
+        Take uptake From nutrient
+
+CELL resident:
+    Diameter = 8 um
+
+    Interaction:
+        TargetType = debris_cell
+        Radius = 8 um
+        KillProbability = 0.01
+
+CELL debris_cell:
+    Diameter = 4 um
+
+POPULATION repair_front OF repair_cell:
+    Count = 24
+    Center = [0, 0, 0] um
+    Radius = 20 um
+    Region = wound
+
+POPULATION mature_tissue OF mature_cell:
+    Count = 12
+    Center = [35, 0, 0] um
+    Radius = 10 um
+    Region = tissue
+
+POPULATION collectors OF collector:
+    Count = 8
+    Center = [-50, 0, 0] um
+    Radius = 8 um
+    Region = feeder
+
+POPULATION scavengers OF scavenger:
+    Count = 4
+    Center = [-25, 0, 0] um
+    Radius = 6 um
+    Region = tissue
+
+POPULATION residents OF resident:
+    Count = 4
+    Center = [15, 0, 0] um
+    Radius = 6 um
+    Region = wound
+
+POPULATION tracers OF tracer:
+    Count = 12
+    Center = [-35, 0, 0] um
+    Radius = 10 um
+    Region = tissue
+
+POPULATION damaged_cells OF debris_cell:
+    Count = 12
+    Center = [0, 0, 0] um
+    Radius = 12 um
+    Region = wound
+
+EXPERIMENT:
+    Seed = 42
+    Threads = 1
+    TimeStep = 30 s
+    Steps = 240
+    SnapshotInterval = sampling_interval
+
+    SphericalMechanics:
+        InteractionMargin = 1.5 um
+        Repulsion = 2 pN/nm
+        Attraction = 1 nN/um
+        Adherence = 0 nN
+        MaxDisplacement = 250 nm
+
+    Delivery feeder_delivery:
+        In feeder:
+            Weight = 1
+
+    Schedule signal_pulses:
+        Field = signal
+        Start = 5 min
+        Duration = 5 min
+        RepeatEvery = 30 min
+        Repetitions = 3
+        TotalRate = 0.1 uM/min
+
+    Recruitment collector_entry:
+        Population = collectors
+        In = feeder
+        Start = 0 min
+        End = 120 min
+        Interval = 30 min
+        Count = 1
+
+CONDITION recruited:
+    For nutrient:
+        Initial = 10 uM
+        Boundary = 10 umol/L
+        In wound:
+            Initial = 5 uM
+        In feeder:
+            Source = 0.1 uM/min
+    For signal:
+        Initial = 0 uM
+    Apply signal_pulses:
+        Delivery = feeder_delivery
+
+CONDITION resident_only:
+    For nutrient:
+        Initial = 10 uM
+        Boundary = 10 umol/L
+        In wound:
+            Initial = 5 uM
+        In feeder:
+            Source = 0.1 uM/min
+    For signal:
+        Initial = 0 uM
+    Apply signal_pulses:
+        Delivery = feeder_delivery
+    Disable = collector_entry
+
+# This comparison changes just the initial location of the same collector population.
+CONDITION relocated:
+    For nutrient:
+        Initial = 10 uM
+        Boundary = 10 umol/L
+        In wound:
+            Initial = 5 uM
+        In feeder:
+            Source = 0.1 uM/min
+    For signal:
+        Initial = 0 uM
+    Apply signal_pulses:
+        Delivery = feeder_delivery
+    SeedPopulation collectors:
+        Center = [-50, 0, 8] um
+        Radius = 6 um
+
+MEASUREMENTS:
+    Count repair_front In Environment
+    Count mature_cell In wound
+    Count collector In wound Where State(active)
+    Count tracer In Contents(collector)
+    Count tracer In Environment Where State(released)
+    Mean nutrient In wound
+    Mean signal In feeder

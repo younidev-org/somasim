@@ -10,7 +10,9 @@ document       = { declaration } ;
 declaration    = parameters | environment | agent | cell | population | experiment | condition | measurements ;
 parameters     = "PARAMETERS", ":", NEWLINE, INDENT, { binding }, DEDENT ;
 binding        = name, "=", expression, NEWLINE ;
-agent          = "AGENT", name, [ "EXTENDS", name ], ":", NEWLINE, INDENT, { cell_item }, DEDENT ;
+agent          = "AGENT", name, [ "EXTENDS", name ], ":", NEWLINE, INDENT, { agent_item }, DEDENT ;
+agent_item     = ("Diameter" | "MovementPerStep"), "=", expression, NEWLINE
+               | state | rule | "Abstract", "=", boolean, NEWLINE ;
 
 environment    = "ENVIRONMENT", ":", NEWLINE, INDENT, { bounds | field | region }, DEDENT ;
 bounds         = "Bounds", "=", pair, length, NEWLINE ;
@@ -20,31 +22,40 @@ field_item     = "Resolution", "=", expression, NEWLINE
                | "Decay", "=", expression, NEWLINE
                | "Boundary", "=", boundary_policy, NEWLINE ;
 boundary_policy = "@FixedConcentration" | "@ZeroFlux" ;
-region         = "Region", name, "=", (box | sphere) ;
+region         = "Region", name, "=", (box | sphere | cylinder) ;
 box            = "Box", ":", NEWLINE, INDENT, { box_item }, DEDENT ;
 sphere         = "Sphere", ":", NEWLINE, INDENT, { sphere_item }, DEDENT ;
+cylinder       = "Cylinder", ":", NEWLINE, INDENT, { cylinder_item }, DEDENT ;
+cylinder_item  = ("Start" | "End"), "=", vector, length, NEWLINE
+               | "Radius", "=", expression, NEWLINE ;
 box_item       = ("Min" | "Max"), "=", vector, length, NEWLINE ;
 sphere_item    = "Center", "=", vector, length, NEWLINE
                | "Radius", "=", expression, NEWLINE ;
 
 cell           = "CELL", name, [ "EXTENDS", name ], ":", NEWLINE, INDENT, { cell_item }, DEDENT ;
-cell_item      = ("Diameter" | "MovementPerStep" | "DivideAt"), "=", expression, NEWLINE
-               | "Growth", "=", expression, NEWLINE
+cell_item      = agent_item
+               | ("DivideAt" | "Growth"), "=", expression, NEWLINE
                | division | chemotaxis | interaction | field_rule
-               | field_hazard | division_transition | state | rule
-               | "Abstract", "=", boolean, NEWLINE ;
+               | field_hazard | division_transition ;
 state          = "State", ":", NEWLINE, INDENT, { binding }, DEDENT ;
-rule           = "Rule", name, ":", NEWLINE, INDENT, [ observe ], statements, DEDENT ;
+rule           = "Rule", name, ":", NEWLINE, INDENT, (rule_body | lifecycle), DEDENT ;
+rule_body      = [ observe ], statements ;
+lifecycle      = "On", ("Division" | "Creation" | "Release"), ":", NEWLINE,
+                 INDENT, rule_body, DEDENT ;
 observe        = "Observe", ":", NEWLINE, INDENT, { binding }, DEDENT ;
 statements     = statement, { statement } ;
 statement      = action, NEWLINE
                | "When", expression, ":", NEWLINE, INDENT, statements, DEDENT
-               | ("Chance" | "Rate"), expression, ":", NEWLINE, INDENT, statements, DEDENT ;
+               | ("Chance" | "Rate"), expression, ":", NEWLINE, INDENT, guarded_body, DEDENT ;
+guarded_body   = guarded_item, { guarded_item } ;
+guarded_item   = action, NEWLINE
+               | "When", expression, ":", NEWLINE, INDENT, guarded_body, DEDENT ;
 action         = "Set", state_access, "=", expression
                | "Take", expression, "From", name, [ "Into", state_access ]
                | "Release", expression, [ "Of", name ]
                | "Capture", name
                | "Create", name, "In", "Contents"
+               | "Move", expression, "Along", expression
                | "Remove", [ name ]
                | "Rupture" ;
 division       = "Division", ":", NEWLINE, INDENT, { division_item }, DEDENT ;
@@ -81,9 +92,9 @@ experiment_item = ("Seed" | "Threads" | "Steps" | "SnapshotInterval"), "=", expr
                 | "TimeStep", "=", expression, NEWLINE
                 | mechanics | delivery | schedule | recruitment ;
 (* Mechanics dimensions: InteractionMargin and MaxDisplacement are lengths,
-   Repulsion and Attraction are force/length in nN/um or nN/µm, and Adherence
-   is force in nN. Expressions may refer to parameters with these dimensions.
-   Physical nN integration requires the planned mobility/drag contract. *)
+   Repulsion and Attraction are newtons per unit length, and Adherence is
+   measured in newtons. Expressions may refer to parameters with these dimensions.
+   Physical integration requires the planned mobility/drag contract. *)
 mechanics      = "SphericalMechanics", ":", NEWLINE, INDENT, { mechanics_item }, DEDENT ;
 mechanics_item = ("InteractionMargin" | "MaxDisplacement"), "=", expression, NEWLINE
                | ("Repulsion" | "Attraction"), "=", expression, NEWLINE
@@ -115,31 +126,21 @@ seed_override  = "SeedPopulation", name, ":", NEWLINE, INDENT, { sphere_item }, 
 
 disable        = "Disable", "=", name, NEWLINE ;
 measurements   = "MEASUREMENTS", ":", NEWLINE, INDENT, { measurement }, DEDENT ;
-measurement    = ("Count" | "Mean"), name, "In", scope, [ "Where", expression ], NEWLINE ;
-scope          = "Environment" | "Contents", "(", name, ")" | name ;
+measurement    = "Count", name, "In", count_scope, [ "Where", expression ], NEWLINE
+               | "Mean", name, "In", name, NEWLINE ;
+count_scope    = "Environment" | "Contents", "(", name, ")" | name ;
 
 pair           = "[", expression, ",", expression, "]" ;
 vector         = "[", expression, ",", expression, ",", expression, "]" ;
 name           = lower_letter, { id_char } ;
 id_char        = lower_letter | digit | "_" | "-" ;
 unsigned       = digit, { digit } ;
-number         = [ sign ], (unsigned, [ ".", unsigned ] | ".", unsigned),
+number         = (unsigned, [ ".", unsigned ] | ".", unsigned),
                  [ ("e" | "E"), [ sign ], unsigned ] ;
 sign           = "+" | "-" ;
 digit          = "0" | nonzero ;
 nonzero        = "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9" ;
 lower_letter   = ? ASCII letter a-z ? ;
-length         = "um" | "µm" ;
-concentration  = "uM" | "µM" ;
-diffusivity    = "um2/min" | "µm2/min" ;
-volume_rate    = "um3/min" | "µm3/min" ;
-concentration_rate = "uM/min" | "µM/min" ;
-exchange_rate  = concentration_rate | "fmol/min" ;
-force          = "nN" ;
-force_per_length = "nN/um" | "nN/µm" ;
-inverse_time   = "1/min" ;
-inverse_concentration = "1/uM" | "1/µM" ;
-inverse_concentration_time = "1/(uM*min)" | "1/(µM*min)" ;
 
 (* Typed expressions. Semantic validation checks quantity dimensions, references,
    integer requirements, state assignment types and allowed built-in query signatures.
@@ -157,15 +158,31 @@ primary        = quantity | boolean | name | state_access | field_access
 state_access   = "State", "(", name, ")" ;
 field_access   = "Field", "(", name, ")" ;
 query          = "Nearest", "(", (name | list), ",", expression, ")"
-               | "FirstContained", "(", name, ")"
+               | "Contained", "(", name, ")"
+               | "Inside", "(", [ name ], ")"
+               | "Gradient", "(", name, ")"
                | "Min", "(", expression, ",", expression, ")" ;
 list           = "[", [ expression, { ",", expression } ], "]" ;
 boolean        = "true" | "false" ;
-(* A quantity's unit requires separating whitespace after the number.
-   Match a complete unit spelling before treating / or * as arithmetic.
-   Example: 0.001 1/(uM*min) is one quantity, whereas a / b is arithmetic. *)
+(* Tokenize whole identifiers before checking reserved words such as true, false
+   and exists. Identifiers retain hyphens, so use spaces around binary minus.
+   Unary signs may touch the number. Units starting with letters may also touch
+   the number. Units starting with 1 require a separating space.
+   After a number, match the longest complete unit at a token boundary before
+   treating / or * as arithmetic. *)
 quantity       = number, [ unit ] ;
-unit           = length | concentration | diffusivity | volume_rate
-               | concentration_rate | exchange_rate | force_per_length
-               | "min" | "fmol" | force | inverse_time
-               | inverse_concentration | inverse_concentration_time ;
+unit           = unit_product, [ "/", unit_denominator ]
+               | "1", "/", unit_denominator ;
+unit_denominator = unit_factor | "(", unit_product, ")" ;
+unit_product   = unit_factor, { "*", unit_factor } ;
+unit_factor    = unit_symbol, [ nonzero, { digit } ] ;
+unit_symbol    = length | liters | concentration | amount | newtons | time ;
+length         = [ si_prefix ], "m" ;
+liters         = [ si_prefix ], "L" ;
+concentration  = [ si_prefix ], "M" ;
+amount         = [ si_prefix ], "mol" ;
+newtons        = [ si_prefix ], "N" ;
+time           = [ si_prefix ], "s" | "min" | "h" | "d" ;
+si_prefix      = "Q" | "R" | "Y" | "Z" | "E" | "P" | "T" | "G" | "M" | "k"
+               | "h" | "da" | "d" | "c" | "m" | "u" | "µ" | "n" | "p" | "f"
+               | "a" | "z" | "y" | "r" | "q" ;

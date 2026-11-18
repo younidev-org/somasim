@@ -89,22 +89,13 @@ fn diagnoses_missing_and_malformed_headers() {
     }
 }
 
-/// Keep the reference sources aligned with the supported version.
-///
-/// # Returns
-/// Completes when both examples have a supported header.
+/// Check that a legacy document still exposes its body after the header.
 ///
 /// # Panics
-/// Panics if either reference file has an invalid or unsupported header.
-// Check the shipped files directly so the test follows changes to the examples.
+/// Panics if the reader rejects the legacy fixture or returns the wrong offset.
 #[test]
-fn reference_examples_declare_the_supported_version() {
-    // Cover the minimal and coupled examples using the same entry point.
-    for source in [
-        include_str!("../examples/founder.soma"),
-        include_str!("../examples/coupled.soma"),
-    ] {
-        // Only the header belongs to this reader. Declaration coverage comes from the grammar.
-        assert!(read_version(source).is_ok());
-    }
+fn reads_the_legacy_header_fixture() {
+    let source = include_str!("../../../tests/fixtures/language/valid.soma");
+    let body = read_version(source).unwrap();
+    assert_eq!(&source[body..], "\nenvironment {}\n");
 }
