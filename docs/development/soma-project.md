@@ -47,3 +47,5 @@ Insertion copies the definition and its version comment into the model and valid
 | `oxygen-response-v1` | `oxygen_sensitive_cell` | Uptake, arrest, and death values from the [oxygen spheroid example](../../models/oxygen-spheroid/cells.yaml). Requires an `oxygen` field and supply. |
 
 `Diameter` and `DivideAt` are in µm, and `Growth` is in µm³/min. In the oxygen rules, `Consume` is a local concentration change in µM/min, and the arrest and death thresholds are in µM. These are illustrative parameters for the bundled mechanisms.
+
+See the [bundled example projects](../../examples/projects/README.md) for runnable archives and their modeling assumptions.

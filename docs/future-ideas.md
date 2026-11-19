@@ -1,5 +1,19 @@
 # Future ideas
 
+## Extend cell behaviors and tissue mechanics
+
+The core already has gradient-directed chemotaxis, random movement, growth, division, field-dependent arrest and death, contact removal, and scalar field exchange. The [core implementation plan](development/soma-core-implementation-plan.md) already covers typed state, authored rules, lifecycle events, and containment. Build the following extensions on those primitives after they pass their isolated and coupled tests.
+
+| Priority | Mechanism | Proposed core behavior and first check |
+| --- | --- | --- |
+| First | Persistent motility and multiple cues | Add a direction that persists across steps and compose it with attraction, repulsion, and concentration-dependent speed. Make response strengths and motion limits model parameters. Verify motion in a flat field, opposing gradients, and repeatability with a fixed seed. |
+| First | Reversible cell states and crowding response | Use typed state and local observations to distinguish cycling, quiescent, and differentiated cells. Gate growth and division on authored transitions, including recovery from reversible arrest. Verify that two cells with the same lineage respond independently and that a dividing cell passes on only the documented state. |
+| First | Staged death and clearance | Represent shrinking or inert dead cells for models in which remnants affect mechanics or clearance. Reuse lifecycle and containment effects for clearance by nearby scavengers. Verify that dead cells stop living behaviors, clearance happens once, and cell and remnant counts balance. |
+| Later | Selective adhesion and substrate-guided motion | Extend the shared contact law with symmetric type-pair adhesion parameters. Add guidance from an authored substrate only when a tissue fixture needs it. First verify pair symmetry, then test sorting in a sterile mixed-cell aggregate. |
+| Later | Generic uptake and host response | Exercise capture, retained cargo, and clearance with inert tracers. Verify that internalized objects keep stable identities and that host state changes follow the scheduler's visibility rules. |
+
+Use the pinned [BioDynaMo behavior and division reference](research/biodynamo.md#3-behaviors-and-division) and [mechanics reference](research/biodynamo.md#4-environment-neighbors-and-mechanics) for shared mechanisms. For new mechanisms, specify the local observation, units, staged effect, commit phase, and seeded draw order. Keep the first implementations in reusable rules and add language syntax only when an example needs an operation the existing rules cannot express. [BioDynaMo platform paper](https://pmc.ncbi.nlm.nih.gov/articles/PMC8723141/)
+
 ## Connect tissue to its surroundings
 
 Simulate individual cells and chemical fields in a local tissue patch. Represent nearby structures spatially where their position changes what cells experience. Represent the rest of the body with a few compartments that track concentrations and cell counts over time.

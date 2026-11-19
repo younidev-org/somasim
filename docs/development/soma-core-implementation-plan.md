@@ -112,6 +112,10 @@ Across all tasks, preserve existing YAML scientific outputs and the fixed solver
 - [ ] Parse and lower all examples through the production parser. Run founder and coupled parity fixtures, then run the sterile tissue repair case and compare its conditions. Add isolated controlled tests for each mechanism because a stochastic run may leave some rule branches inactive. The parser, validator, runtime, and engine must all pass before describing an example as executable.
 - [ ] Apply the multicore gate after the sequential reference passes. Preserve stable event and RNG assignment, staged commits, and numerical reduction order. Require identical IDs, events, counts, and times across supported worker counts. Test numerical outputs against the declared equivalence policy and benchmark the release builds. [Scientific output and multicore roadmap](../MVP_CHECKLIST.md#v090--multicore-cpu-and-release-candidate)
 
+## Follow-on biology
+
+The [future behavior and mechanics plan](../future-ideas.md#extend-cell-behaviors-and-tissue-mechanics) builds on this work with persistent motility, reversible cell states, staged clearance, and selective adhesion.
+
 ## Verification and completion
 
 Use the [verification guide](../verification.md) for the full release, frozen-output, and export checks. The core task gate is:

@@ -3,35 +3,65 @@
 use serde_json::Value;
 use std::{fs, path::Path, process::Command};
 
-/// Exercise the ordinary CLI and capture an archived run's resolved inputs.
+/// Exercise an actual edit before relocation. Reopening the same archive at a
+/// new path must preserve its resolved inputs and every completed output.
 #[test]
-fn founder_archive_survives_relocation_and_matches_standalone_source() {
+fn edited_founder_project_reopens_and_runs_identically_after_relocation() {
     let temp = tempfile::tempdir().unwrap();
     let founder = Path::new(env!("CARGO_MANIFEST_DIR")).join("../language/examples/founder.soma");
     let project = temp.path().join("founder.somaproj");
     run(&["project", "pack", path(&founder), path(&project)]);
-    let moved = temp.path().join("moved.somaproj");
-    fs::rename(project, &moved).unwrap();
-    run(&["validate", path(&moved)]);
-    for (model, dest) in [(&founder, "standalone"), (&moved, "archive")] {
-        run(&["run", path(model), path(&temp.path().join(dest))]);
-    }
-    for relative in [
-        "resolved.json",
-        "results/index.json",
-        "vtk/cells-120.vtp",
-        "vtk/field-oxygen-120.vti",
-    ] {
-        assert_eq!(
-            fs::read(temp.path().join("standalone").join(relative)).unwrap(),
-            fs::read(temp.path().join("archive").join(relative)).unwrap(),
-            "{relative}"
-        );
-    }
+    let original = run(&["project", "source", path(&project)]);
+    let edited = original.replace("Growth = 16 um3/min", "Growth = 20 um3/min");
+    assert_ne!(edited, original);
+    let edit = temp.path().join("edited.soma");
+    fs::write(&edit, &edited).unwrap();
+    run(&["project", "update", path(&project), path(&edit)]);
+    assert_eq!(run(&["project", "source", path(&project)]), edited);
+    run(&["validate", path(&project)]);
+    let before = temp.path().join("before");
+    run(&["run", path(&project), path(&before)]);
     assert_eq!(
-        run(&["project", "source", path(&moved)]),
-        fs::read_to_string(founder).unwrap()
+        read_json(&before.join("resolved.json"))["populations"][0]["growth_um3_per_step"],
+        20.0
     );
+
+    // Move the edited archive to another directory and remove the external edit
+    // from the workflow. The archive contains everything required for a repeat run.
+    fs::remove_file(edit).unwrap();
+    let destination = temp.path().join("relocated");
+    fs::create_dir(&destination).unwrap();
+    let moved = destination.join("moved.somaproj");
+    fs::rename(project, &moved).unwrap();
+    assert_eq!(run(&["project", "source", path(&moved)]), edited);
+    run(&["validate", path(&moved)]);
+    let after = temp.path().join("after");
+    run(&["run", path(&moved), path(&after)]);
+
+    assert_eq!(
+        fs::read(before.join("resolved.json")).unwrap(),
+        fs::read(after.join("resolved.json")).unwrap()
+    );
+    for directory in ["results", "vtk"] {
+        let from = before.join(directory);
+        let to = after.join(directory);
+        let names = |directory: &Path| {
+            fs::read_dir(directory)
+                .unwrap()
+                .map(|entry| entry.unwrap().file_name())
+                .collect::<std::collections::BTreeSet<_>>()
+        };
+        let expected = names(&from);
+        assert!(!expected.is_empty());
+        assert_eq!(expected, names(&to));
+        for name in expected {
+            assert_eq!(
+                fs::read(from.join(&name)).unwrap(),
+                fs::read(to.join(&name)).unwrap(),
+                "{directory}/{name:?}"
+            );
+        }
+    }
 }
 
 /// Insert each bundled definition and verify an edit to a seeded template
@@ -95,6 +125,8 @@ fn template_parameter_edits_reach_resolved_model() {
 fn run(args: &[&str]) -> String {
     let result = Command::new(env!("CARGO_BIN_EXE_somasim"))
         .args(args)
+        // The archive and engine run in-process without external command helpers.
+        .env("PATH", "")
         .output()
         .unwrap();
     assert!(
@@ -108,4 +140,74 @@ fn run(args: &[&str]) -> String {
 /// Convert the UTF-8 test fixture path for the CLI argument list.
 fn path(path: &Path) -> &str {
     path.to_str().unwrap()
+}
+
+/// Verify that the packaged projects run and produce their documented controls.
+#[test]
+fn bundled_projects_match_sources_and_exercise_their_controls() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/projects");
+    let template = include_str!("../../../library/cells/tumor.soma");
+    for (name, conditions) in [
+        ("cell-division", &["standard"][..]),
+        ("mixed-populations", &["standard"][..]),
+        ("oxygen-limited-growth", &["normal", "reduced"][..]),
+        ("tumor-lung", &["supplied", "unsupplied"][..]),
+        ("bacteria-kidney", &["supplied", "unsupplied"][..]),
+    ] {
+        let directory = root.join(name);
+        let archive = directory.join(format!("{name}.somaproj"));
+        let source = run(&["project", "source", path(&archive)]);
+        // A checked-in archive may be regenerated from this editable source.
+        assert_eq!(
+            source,
+            fs::read_to_string(directory.join("model.soma")).unwrap()
+        );
+        if matches!(name, "oxygen-limited-growth" | "tumor-lung") {
+            // The environments differ while the complete template definition stays verbatim.
+            assert!(source.contains(template));
+        }
+        run(&["validate", path(&archive)]);
+        let counts: Vec<_> = conditions
+            .iter()
+            .map(|condition| {
+                let output = temp.path().join(format!("{name}-{condition}"));
+                run(&[
+                    "run",
+                    path(&archive),
+                    path(&output),
+                    "--condition",
+                    condition,
+                ]);
+                let index = read_json(&output.join("results/index.json"));
+                let last = index["snapshots"].as_array().unwrap().last().unwrap();
+                last["counts"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .map(|count| count.as_u64().unwrap())
+                    .collect::<Vec<_>>()
+            })
+            .collect();
+        match name {
+            "cell-division" => assert_eq!(counts[0], [128]),
+            "mixed-populations" => assert_eq!(counts[0], [4, 0, 4]),
+            // For each supply comparison, the first condition supports more growth.
+            _ => assert!(counts[0][0] > counts[1][0], "{name}: {counts:?}"),
+        }
+    }
+}
+
+/// Decode a saved result or resolved configuration for assertions.
+///
+/// # Parameters
+/// - `path`: File emitted by a completed run.
+///
+/// # Returns
+/// The decoded run artifact.
+///
+/// # Panics
+/// Panics if the artifact is missing or malformed.
+fn read_json(path: &Path) -> Value {
+    serde_json::from_slice(&fs::read(path).unwrap()).unwrap()
 }

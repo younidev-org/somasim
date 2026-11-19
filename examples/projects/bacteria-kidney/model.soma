@@ -1,0 +1,47 @@
+# Generic spherical bacteria in an idealized kidney region with nutrient-gated growth.
+
+ENVIRONMENT:
+    Bounds = [-16, 16] um
+
+    Field nutrient:
+        Resolution = 17
+        Diffusion = 0.25 um2/min
+        Decay = 0 1/min
+        Boundary = @ZeroFlux
+
+    Region kidney_tissue = Box:
+        Min = [-10, -10, -10] um
+        Max = [10, 10, 10] um
+
+# Template bacterium-v1. Generic spherical bacterial growth for teaching.
+# The growth and size values come from the kidney fixture.
+CELL bacterium:
+    Diameter = 1 um
+    Growth = 0.2 um3/min
+    DivideAt = 1.3 um
+    FieldRule nutrient:
+        Consume = 0.06 uM/min
+        ArrestBelow = 1 uM
+
+POPULATION colony OF bacterium:
+    Count = 24
+    Center = [0, 0, 0] um
+    Radius = 4 um
+    Region = kidney_tissue
+
+EXPERIMENT:
+    Seed = 42
+    Threads = 1
+    TimeStep = 1 min
+    Steps = 12
+    SnapshotInterval = 2
+
+CONDITION supplied:
+    For nutrient:
+        Initial = 0.3 uM
+        In kidney_tissue:
+            Source = 3 uM/min
+
+CONDITION unsupplied:
+    For nutrient:
+        Initial = 0.3 uM
