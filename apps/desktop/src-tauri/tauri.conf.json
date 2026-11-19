@@ -10,7 +10,7 @@
     "frontendDist": "../dist"
   },
   "app": {
-    "windows": [{ "label": "main", "title": "SomaSim Studio", "width": 1440, "height": 920, "minWidth": 720, "minHeight": 620 }],
+    "windows": [{ "label": "main", "title": "SomaSim Studio", "width": 1440, "height": 920, "minWidth": 720, "minHeight": 620, "visible": false }],
     "security": {
       "csp": "default-src 'self'; connect-src 'self' ipc: http://ipc.localhost; style-src 'self' 'unsafe-inline'; img-src 'self' data:"
     }

@@ -32,7 +32,7 @@ pnpm --dir apps/desktop install --frozen-lockfile
 pnpm --dir apps/desktop tauri dev
 ```
 
-Choose **Cell division**, **Oxygen-limited growth**, or another bundled Soma example. Select a condition when available, then choose **Run model** and **Play**. Drag to orbit, scroll to zoom, and use **Fit cells** to center the colony. Use **Model editor** to open, edit, or save a copy of a `.soma` model or `.somaproj` project. Use **Run files** to reopen a saved run or open its exports.
+Choose **Cell division**, **Oxygen-limited growth**, or another bundled Soma example. Select a condition when available, then use the green **Run model** button at the right of the toolbar or press **Ctrl+Enter** (**⌘+Enter** on macOS). Use **Play** to start playback. Drag to orbit, scroll to zoom, and use **Fit cells** to center the colony. The toolbar opens **Model editor** and **Run files**. Studio remembers your chosen light or dark theme and applies it to the window title bar.
 
 For ParaView, open `vtk/cells.pvd` and, on active-oxygen runs, `vtk/field-oxygen.pvd`. ParaView is an optional analysis tool. See [verification and packaging](docs/verification.md) for tests and build commands.
 

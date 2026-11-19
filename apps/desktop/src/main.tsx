@@ -1,11 +1,12 @@
 // Studio's Soma editing, run supervision, and saved-result workflow.
 
 import { invoke } from "@tauri-apps/api/core";
-import { useEffect, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { CellViewer } from "./CellViewer";
 import { Counts } from "./Counts";
-import type { Frame, Inspection, Results, Status } from "./types";
+import { Icon } from "./Icon";
+import type { Frame, Inspection, Results, Status, Theme } from "./types";
 import "./style.css";
 
 const examples = [
@@ -22,8 +23,32 @@ const examples = [
 ] as const;
 
 const finished = (status: Status) => ["succeeded", "failed", "cancelled"].includes(status);
+const themeKey = "somasim.theme";
+
+// Start with the desktop preference until the user picks a theme in Studio.
+function initialTheme(): Theme {
+  try {
+    const saved = localStorage.getItem(themeKey);
+    if (saved === "light" || saved === "dark") return saved;
+  } catch {
+    // Storage can be unavailable in a restricted webview.
+  }
+  return matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
+}
+
+function toggleDock(panel: HTMLDetailsElement | null) {
+  if (!panel) return;
+  panel.open = !panel.open;
+  if (panel.open) panel.querySelector("input")?.focus();
+}
 
 function App() {
+  const [theme, setTheme] = useState(initialTheme);
+  const [editorOpen, setEditorOpen] = useState(false);
+  const [filesOpen, setFilesOpen] = useState(false);
+  const editor = useRef<HTMLDetailsElement>(null);
+  const files = useRef<HTMLDetailsElement>(null);
+  const runButton = useRef<HTMLButtonElement>(null);
   const [source, setSource] = useState("");
   const [exampleId, setExampleId] = useState<string>(examples[0].id);
   const [speed, setSpeed] = useState(1);
@@ -75,6 +100,36 @@ function App() {
       setBusy(false);
     }
   }
+
+  useLayoutEffect(() => {
+    document.documentElement.dataset.theme = theme;
+    // Match the native title bar on startup and when the saved preference changes.
+    void invoke("set_window_theme", { theme }).catch(error => {
+      console.warn("Could not update the native window theme:", error);
+    });
+  }, [theme]);
+
+  function toggleTheme() {
+    const next = theme === "dark" ? "light" : "dark";
+    setTheme(next);
+    try {
+      localStorage.setItem(themeKey, next);
+    } catch {
+      // The current window still uses the selected theme when persistence is unavailable.
+    }
+  }
+
+  useEffect(() => {
+    function runShortcut(event: KeyboardEvent) {
+      // Route the shortcut through the button so validation and busy-state checks agree.
+      if (event.key !== "Enter" || !(event.ctrlKey || event.metaKey) || event.altKey
+        || event.isComposing || event.repeat || !runButton.current || runButton.current.disabled) return;
+      event.preventDefault();
+      runButton.current.click();
+    }
+    window.addEventListener("keydown", runShortcut);
+    return () => window.removeEventListener("keydown", runShortcut);
+  }, []);
 
   useEffect(() => {
     void action(() => loadExample(examples[0].id));
@@ -158,16 +213,46 @@ function App() {
   const progress = inspection?.log.match(/SomaSim step (\d+)\/(\d+)/g)?.at(-1)?.match(/(\d+)\/(\d+)/);
   const example = examples.find(item => item.id === exampleId);
   const duration = results?.snapshots.at(-1)?.time_min;
+  const playback = playing ? "Pause" : selected && index === lastIndex && lastIndex > 0 ? "Replay" : "Play";
   return (
-    <>
-      <header className="app-header">
-        <div className="brand"><span className="brand-mark" aria-hidden="true" /><h1>SomaSim Studio</h1></div>
-        {status && <span role="status" className={`status ${status}`}>{status}</span>}
+    <div className="studio">
+      <header className="app-toolbar">
+        <h1>SomaSim Studio</h1>
+        <div className="toolbar-docks" role="group" aria-label="Workspace panels">
+          <button aria-label="Model editor" title="Model editor" aria-controls="model-editor"
+            aria-expanded={editorOpen} onClick={() => toggleDock(editor.current)}>
+            <Icon name="code" /><span>Model editor</span>
+          </button>
+          <button aria-label="Run files" title="Run files" aria-controls="run-files"
+            aria-expanded={filesOpen} onClick={() => toggleDock(files.current)}>
+            <Icon name="files" /><span>Run files</span>
+          </button>
+        </div>
+        {active && <progress aria-label="Simulation steps" value={progress ? Number(progress[1]) : undefined} max={progress ? Number(progress[2]) : undefined} />}
+        <button className="theme-toggle" type="button" aria-label="Dark theme" aria-pressed={theme === "dark"}
+          title={theme === "dark" ? "Switch to light theme" : "Switch to dark theme"} onClick={toggleTheme}>
+          <Icon name={theme === "dark" ? "sun" : "moon"} /><span>{theme === "dark" ? "Light" : "Dark"}</span>
+        </button>
+        <div className="run-actions" role="group" aria-label="Simulation commands">
+          <button className="stop-command" aria-label="Stop run" title="Stop run"
+            disabled={busy || status !== "running"} onClick={() => void action(async () => {
+            await invoke("stop", { path: runPath });
+            setNotice("Stopping run.");
+          })}><Icon name="stop" /><span>Stop run</span></button>
+          <button ref={runButton} className="run-command" aria-keyshortcuts="Control+Enter Meta+Enter"
+            title={!validated ? "Validate the model to enable running" : "Run model (Ctrl/⌘ + Enter)"}
+            disabled={busy || active || !validated} onClick={() => void action(async () => {
+            const path = await invoke<string>("launch", { source, condition });
+            showRun(path);
+            setActive(true);
+            setNotice("");
+          })}><Icon name="play" />Run model</button>
+        </div>
       </header>
-      <main>
+      <main className="workbench">
         <aside className="sidebar" aria-label="Simulation controls">
           <section className="panel experiment">
-            <h2>Experiment</h2>
+            <h2 className="pane-heading">Experiment</h2>
             <label htmlFor="example">Built-in example</label>
             <select id="example" value={exampleId} disabled={busy || active} onChange={event => {
               const model = event.target.value;
@@ -184,25 +269,12 @@ function App() {
                 {conditions.map(name => <option key={name}>{name}</option>)}
               </select>
             </label>}
-            <div className="run-actions">
-              <button className="primary" disabled={busy || active || !validated} onClick={() => void action(async () => {
-                const path = await invoke<string>("launch", { source, condition });
-                showRun(path);
-                setActive(true);
-                setNotice("");
-              })}>Run model</button>
-              {active && <button disabled={busy || status !== "running"} onClick={() => void action(async () => {
-                await invoke("stop", { path: runPath });
-                setNotice("Stopping run.");
-              })}>Stop run</button>}
-            </div>
-            {active && <progress aria-label="Simulation steps" value={progress ? Number(progress[1]) : undefined} max={progress ? Number(progress[2]) : undefined} />}
             {!validated && !busy && <p className="description">Validate the model before running it.</p>}
             {notice && <p className="notice" role="status">{notice}</p>}
             {error && <p className="error" role="alert">{error}</p>}
           </section>
 
-          <details className="panel editor">
+          <details id="model-editor" ref={editor} className="panel editor" onToggle={event => setEditorOpen(event.currentTarget.open)}>
             <summary>Model editor</summary>
             <label htmlFor="model-path">Model file</label>
             <input id="model-path" value={modelPath} onChange={event => setModelPath(event.target.value)} placeholder="/path/to/model.soma or project.somaproj" />
@@ -210,11 +282,11 @@ function App() {
               <button disabled={busy || !modelPath.trim()} onClick={() => void action(async () => {
                 load(await invoke<string>("open_model", { path: modelPath }));
                 setExampleId("");
-              })}>Open</button>
+              })}><Icon name="folder" />Open</button>
               <button disabled={busy || !modelPath.trim()} onClick={() => void action(async () => {
                 await invoke("save_copy", { path: modelPath, source });
                 setNotice("Model copy saved.");
-              })}>Save as new copy</button>
+              })}><Icon name="copy" />Save as new copy</button>
             </div>
             <textarea aria-label="Soma source" spellCheck={false} disabled={busy} value={source} onChange={event => {
               setSource(event.target.value);
@@ -225,12 +297,12 @@ function App() {
               <button disabled={busy} onClick={() => void action(async () => {
                 await validateSource(source);
                 setNotice("Model validated.");
-              })}>Validate</button>
+              })}><Icon name="check" />Validate</button>
               {example && <button disabled={busy} onClick={() => void action(() => loadExample(example.id))}>Reset example</button>}
             </div>
           </details>
 
-          <details className="panel run-details">
+          <details id="run-files" ref={files} className="panel run-details" onToggle={event => setFilesOpen(event.currentTarget.open)}>
             <summary>Run files</summary>
             <label htmlFor="run-path">Saved run directory</label>
             <input id="run-path" value={openPath} onChange={event => setOpenPath(event.target.value)} placeholder="/path/to/run" />
@@ -238,10 +310,10 @@ function App() {
               <button disabled={busy || active || !openPath.trim()} onClick={() => void action(async () => {
                 await invoke("inspect", { path: openPath });
                 showRun(openPath);
-              })}>Open run</button>
+              })}><Icon name="folder" />Open run</button>
               {status === "succeeded" && <button onClick={() => void action(async () => {
                 await invoke("open_exports", { path: runPath });
-              })}>Open VTK exports</button>}
+              })}><Icon name="export" />Open VTK exports</button>}
             </div>
             {runPath && <p className="path">{runPath}</p>}
             {inspection?.timing_report && <details><summary>Timing report</summary><pre>{inspection.timing_report}</pre></details>}
@@ -250,29 +322,39 @@ function App() {
         </aside>
 
         <section className="workspace" aria-labelledby="viewer-heading">
-          <div className="workspace-heading">
+          <div className="pane-heading">
             <h2 id="viewer-heading">Cell viewer</h2>
-            {inspection && <span className="viewer-condition">{inspection.record.condition}</span>}
+            <span className="view-units" title="Position and diameter in micrometers">XYZ · µm</span>
           </div>
           <CellViewer key={runPath} frame={frame} active={active} />
-          {selected && results && (
-            <>
-              <div className="timeline">
-                <button aria-label="Previous frame" title="Previous frame" disabled={index === 0} onClick={() => seek(index - 1)}>‹</button>
-                <button className="play" onClick={togglePlayback}>{playing ? "Pause" : index === lastIndex ? "Replay" : "Play"}</button>
-                <button aria-label="Next frame" title="Next frame" disabled={index === lastIndex} onClick={() => seek(index + 1)}>›</button>
-                <input aria-label="Snapshot timeline" type="range" min={0} max={lastIndex} value={index} onChange={event => seek(Number(event.target.value))} />
-                <output>{selected.time_min.toLocaleString()} / {duration?.toLocaleString()} min</output>
-                <select aria-label="Playback speed" value={speed} onChange={event => setSpeed(Number(event.target.value))}>
-                  <option value={0.5}>0.5×</option><option value={1}>1×</option><option value={2}>2×</option>
-                </select>
-              </div>
-              <Counts data={results} selected={selected} />
-            </>
-          )}
+          <div className="timeline" role="group" aria-label="Playback controls">
+            <button aria-label="Previous frame" title="Previous frame" disabled={!selected || index === 0} onClick={() => seek(index - 1)}><Icon name="previous" /></button>
+            <button className="play" disabled={!selected || lastIndex < 1} onClick={togglePlayback}>
+              <Icon name={playback === "Pause" ? "pause" : playback === "Replay" ? "replay" : "play"} />{playback}
+            </button>
+            <button aria-label="Next frame" title="Next frame" disabled={!selected || index === lastIndex} onClick={() => seek(index + 1)}><Icon name="next" /></button>
+            <input aria-label="Snapshot timeline" type="range" min={0} max={lastIndex} value={index} disabled={!selected || lastIndex < 1} onChange={event => seek(Number(event.target.value))} />
+            <output>{selected ? `${selected.time_min.toLocaleString()} / ${duration?.toLocaleString()} min` : "— min"}</output>
+            <select aria-label="Playback speed" value={speed} disabled={!selected} onChange={event => setSpeed(Number(event.target.value))}>
+              <option value={0.5}>0.5×</option><option value={1}>1×</option><option value={2}>2×</option>
+            </select>
+          </div>
         </section>
+        <aside className="result-dock" aria-label="Simulation results">
+          {selected && results
+            ? <Counts data={results} selected={selected} theme={theme} />
+            : <section>
+                <h2 className="pane-heading">Cell counts</h2>
+                <p className="no-samples">No sampled results.</p>
+              </section>}
+        </aside>
       </main>
-    </>
+      <footer className="status-bar">
+        <span role="status" className={`status ${status ?? ""}`}>{status ?? (active ? "starting" : "ready")}</span>
+        {inspection && <span title="Run condition">{inspection.record.condition}</span>}
+        {selected && <span className="step-readout">Step {selected.step.toLocaleString()}</span>}
+      </footer>
+    </div>
   );
 }
 

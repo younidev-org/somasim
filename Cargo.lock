@@ -3634,6 +3634,7 @@ version = "0.7.0"
 dependencies = [
  "anyhow",
  "dunce",
+ "gtk",
  "serde",
  "somasim-project",
  "somasim-runtime",

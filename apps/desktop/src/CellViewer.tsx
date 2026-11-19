@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import * as THREE from "three";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
+import { Icon } from "./Icon";
 import type { Frame } from "./types";
 
 const palette = ["#51cbbf", "#eeb37b", "#a8adff", "#f09eae", "#9bd083"];
@@ -128,14 +129,13 @@ export function CellViewer({ frame, active }: { frame: Frame | null; active: boo
       <div className="canvas-host" ref={mount} role="img" aria-label="3D view of cell positions" />
       {error && <p className="viewport-message">{error}</p>}
       {!error && !frame?.cells.length && (
-        <div className="viewport-message">
-          <strong>{frame ? "No cells at this step" : active ? "Preparing snapshots" : "Ready to simulate"}</strong>
-          {!frame && <p>{active ? "Playback opens when this run finishes." : "Run the selected experiment or open a saved run."}</p>}
-        </div>
+        <p className="viewport-message">
+          {frame ? "No cells at this step." : active ? "Preparing snapshots…" : "Run a model or open a saved run."}
+        </p>
       )}
       {frame && frame.cells.length > 0 && !error && <div className="viewport-tools">
         <span>Drag to orbit · Scroll to zoom</span>
-        <button onClick={() => { autoFit.current = true; fitCells(); }}>Fit cells</button>
+        <button onClick={() => { autoFit.current = true; fitCells(); }}><Icon name="fit" />Fit cells</button>
       </div>}
     </div>
   );

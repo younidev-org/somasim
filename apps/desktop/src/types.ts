@@ -1,5 +1,6 @@
 // Run and model payloads returned by the shared Rust services.
 
+export type Theme = "light" | "dark";
 
 export type Status = "prepared" | "building" | "built" | "running" | "converting" | "succeeded" | "failed" | "cancelled";
 

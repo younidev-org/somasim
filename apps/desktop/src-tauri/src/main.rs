@@ -1,5 +1,9 @@
 //! Desktop IPC. Model and execution semantics live in the shared Rust crates.
 
+// GTK supplies the themed window decoration on Linux.
+#[cfg(target_os = "linux")]
+mod title_bar;
+
 use anyhow::{Context, Result, ensure};
 use serde::Serialize;
 use somasim_project::{EXTENSION, Project};
@@ -16,7 +20,7 @@ use std::{
     },
     time::{SystemTime, UNIX_EPOCH},
 };
-use tauri::{AppHandle, Manager, State};
+use tauri::{AppHandle, Manager, State, Theme, WebviewWindow};
 
 type Ipc<T> = std::result::Result<T, String>;
 
@@ -24,6 +28,39 @@ type Ipc<T> = std::result::Result<T, String>;
 /// the string so the UI can show both the failing operation and its underlying cause.
 fn ipc<T>(result: Result<T>) -> Ipc<T> {
     result.map_err(|error| format!("{error:#}"))
+}
+
+/// Apply Studio's appearance to the native window as well as the webview.
+///
+/// # Parameters
+/// - `window`: Studio window that requested the appearance change.
+/// - `theme`: Current light or dark theme selected in Studio.
+///
+/// # Returns
+/// Success once the desktop runtime accepts the theme.
+///
+/// # Errors
+/// Reports a failure to communicate with the native window.
+#[tauri::command]
+fn set_window_theme(window: WebviewWindow, theme: Theme) -> Ipc<()> {
+    ipc((|| {
+        // Keep native controls and system widgets aligned with the selected appearance.
+        window
+            .set_theme(Some(theme))
+            .context("setting the native window theme")?;
+        // Some Linux decorations follow the desktop theme even after a theme request.
+        // Style the installed GTK header on the UI thread so its palette still matches.
+        #[cfg(target_os = "linux")]
+        {
+            let native = window.clone();
+            window.run_on_main_thread(move || {
+                if let Err(error) = title_bar::apply(&native, theme) {
+                    eprintln!("Could not update the Studio title bar: {error:#}");
+                }
+            })?;
+        }
+        Ok(())
+    })())
 }
 
 /// Load the authored source for a bundled example. Embed standalone models and
@@ -275,7 +312,19 @@ fn open_exports(path: PathBuf) -> Ipc<()> {
 fn main() {
     tauri::Builder::default()
         .manage(Active::default())
+        .setup(|app| {
+            // GTK requires the header to be installed while the main window is still hidden.
+            let window = app
+                .get_webview_window("main")
+                .context("finding the Studio window")?;
+            #[cfg(target_os = "linux")]
+            title_bar::install(&window)?;
+            // Show the main window once the platform decoration is ready.
+            window.show()?;
+            Ok(())
+        })
         .invoke_handler(tauri::generate_handler![
+            set_window_theme,
             example,
             open_model,
             save_copy,

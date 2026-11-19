@@ -123,10 +123,37 @@ try:
     assert run("return document.querySelector('#example').value") == "cell-division"
     assert run("return !document.querySelector('[aria-label=Backend]')"), "Studio still offers backend selection"
     wait(lambda: enabled("Run model"))
+    for theme in ("light", "dark"):
+        changed = run("return document.documentElement.dataset.theme") != theme
+        if changed:
+            assert click("Dark theme")
+        wait(lambda: run("return document.documentElement.dataset.theme === arguments[0]", theme))
+        if changed:
+            assert run("return localStorage.getItem('somasim.theme') === arguments[0]", theme)
+        assert run(r"""
+            const button = document.querySelector('.run-command');
+            const [red, green, blue] = getComputedStyle(button).backgroundColor.match(/\d+/g).map(Number);
+            const right = document.querySelector('.app-toolbar').getBoundingClientRect().right;
+            return green > red && green > blue && right - button.getBoundingClientRect().right < 14
+                && button.querySelector('svg[aria-hidden=true]') !== null;
+        """)
+    for label, panel, input_id in (
+        ("Model editor", "model-editor", "model-path"),
+        ("Run files", "run-files", "run-path"),
+    ):
+        assert click(label)
+        wait(lambda: run("""
+            return document.getElementById(arguments[0]).open
+                && document.activeElement.id === arguments[1]
+                && document.querySelector(`button[aria-controls="${arguments[0]}"]`)
+                    .getAttribute('aria-expanded') === 'true';
+        """, panel, input_id))
+        assert click(label)
+        wait(lambda: run("return !document.getElementById(arguments[0]).open", panel))
     select("#example", "tumor-lung")
     wait(lambda: enabled("Run model") and conditions() == ["supplied", "unsupplied"])
     if full:
-        assert click("Run model")
+        run("window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', ctrlKey: true, cancelable: true }));")
         finish()
         wait(lambda: "".join(filter(str.isdecimal, text(".counts strong"))) == "24")
         check_rust_run("supplied")
@@ -151,6 +178,11 @@ try:
     assert click("Open")
     wait(lambda: enabled("Open") and run("return document.querySelector('#example').value === ''"))
     assert not enabled("Run model")
+    assert run("""
+        return window.dispatchEvent(new KeyboardEvent('keydown', {
+            key: 'Enter', ctrlKey: true, cancelable: true
+        }));
+    """), "Run shortcut handled an unvalidated model"
     initial = run("return document.querySelector('textarea').value")
     assert "Count = 1" in initial
     fill("textarea", initial.replace("Count = 1", "Count = 2"))
