@@ -5,6 +5,7 @@
    Each block begins on a new logical line and contains one or more indented items.
    EBNF describes spelling and nesting. Semantic validation requires one ENVIRONMENT
    and EXPERIMENT, resolves declarations, checks units, and enforces required properties.
+   Model-level names share one namespace across declaration kinds.
    This contract includes mechanisms awaiting engine implementation. *)
 document       = { declaration } ;
 declaration    = parameters | environment | agent | cell | population | experiment | condition | measurements ;

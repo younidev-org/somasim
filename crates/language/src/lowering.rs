@@ -25,9 +25,9 @@ use crate::{
     syntax::{symbol, word},
 };
 // Delegate cell mechanisms and founder placement to their lowerers.
-use cells::{cell, population};
+use cells::{cell, population, population_header};
 // Delegate domain geometry and per-condition field settings to their lowerers.
-use environment::{condition, environment};
+use environment::{condition, environment, region_header};
 // Keep top-level dispatch and diagnostics consistent with nested declarations.
 use section::{Section, at, keyword, unsupported, value};
 // Emit the shared model so both input formats reach the same validator.
@@ -110,6 +110,40 @@ pub fn parse_model_with_diagnostics(source: &str) -> Result<SpannedModel, Vec<Di
     lower(&nodes, source.len()).map_err(|diagnostic| vec![diagnostic])
 }
 
+/// Check the model-wide namespace before resolving any references. Scan in authored order
+/// so a cross-kind collision labels the later declaration and points to the original.
+///
+/// # Parameters
+/// - `nodes`: Top-level declarations in source order.
+///
+/// # Returns
+/// Success once all model-level declaration names are unique.
+///
+/// # Errors
+/// Reports an invalid declaration header or an identifier already declared in the model.
+fn check_declaration_names(nodes: &[Node]) -> Result<(), Diagnostic> {
+    let mut seen = DeclarationSpans::new();
+    for node in nodes {
+        // Only definition sites reserve names. Field rules, supplies, and OF are references.
+        match keyword(node) {
+            word::CELL | word::CONDITION => unique(node, &mut seen, named(node)?)?,
+            word::POPULATION => unique(node, &mut seen, population_header(node)?.0)?,
+            word::ENVIRONMENT if node.head == word::ENVIRONMENT => {
+                // Fields and regions are model-level names declared inside the environment.
+                for item in Section::body(node)? {
+                    match keyword(item) {
+                        word::FIELD => unique(item, &mut seen, named(item)?)?,
+                        word::REGION => unique(item, &mut seen, region_header(item)?.0)?,
+                        _ => {}
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    Ok(())
+}
+
 /// Lower a complete source tree and retain the time step value for the shared validator.
 ///
 /// # Parameters
@@ -125,6 +159,8 @@ pub fn parse_model_with_diagnostics(source: &str) -> Result<SpannedModel, Vec<Di
 fn lower(nodes: &[Node], source_end: usize) -> Result<SpannedModel, Diagnostic> {
     // Use the same end-of-source offset for every missing top-level declaration.
     let singleton = |name| singleton(nodes, name, source_end);
+    // Register declarations in source order before resolving typed references.
+    check_declaration_names(nodes)?;
     // Resolve fields and regions first so their users can precede them in the document.
     let environment = environment(singleton(word::ENVIRONMENT)?)?;
     // Treat omitted field storage as an empty namespace during reference checks.
@@ -139,12 +175,10 @@ fn lower(nodes: &[Node], source_end: usize) -> Result<SpannedModel, Diagnostic> 
     let mut seen_types = DeclarationSpans::new();
     // Keep population identity separate from cell type names.
     let mut seen_populations = DeclarationSpans::new();
-    // Keep condition identity separate from the cell and population namespaces.
-    let mut seen_conditions = DeclarationSpans::new();
     // Index type names before lowering so a contact target may refer forward.
     for node in nodes.iter().filter(|node| keyword(node) == word::CELL) {
-        // Reject ambiguous type identity before resolving any interaction against it.
-        unique(node, &mut seen_types, named(node)?)?;
+        // Keep a typed lookup for references after the global uniqueness check.
+        seen_types.insert(named(node)?.into(), node.span.clone());
     }
     // Traverse the parsed declarations in order so vector slots follow the source.
     for node in nodes {
@@ -159,8 +193,8 @@ fn lower(nodes: &[Node], source_end: usize) -> Result<SpannedModel, Diagnostic> 
             word::POPULATION => {
                 // Lower placement against the resolved geometry before checking type references.
                 let population = population(node, &environment.regions)?;
-                // Require an unambiguous population for measurements and runtime IDs.
-                unique(node, &mut seen_populations, &population.id)?;
+                // Keep a typed lookup for measurements.
+                seen_populations.insert(population.id.clone(), node.span.clone());
                 // Save the use-site node until the separate reference pass.
                 populations.push((node, population));
             }
@@ -168,8 +202,6 @@ fn lower(nodes: &[Node], source_end: usize) -> Result<SpannedModel, Diagnostic> 
             word::CONDITION => {
                 // Read the condition ID from its own declaration header.
                 let name = named(node)?;
-                // Reject duplicate run names before storing their settings.
-                unique(node, &mut seen_conditions, name)?;
                 // Keep condition order while converting field supply settings.
                 conditions.push(condition(node, name, fields, &environment.regions)?);
             }

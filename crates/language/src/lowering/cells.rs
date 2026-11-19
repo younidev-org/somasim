@@ -337,20 +337,7 @@ fn field_rule(node: &Node, field: &str, fields: &[Field]) -> Result<FieldRespons
 /// # Errors
 /// Reports malformed headers, unknown regions, and invalid settings.
 pub(super) fn population(node: &Node, regions: &[Region]) -> Result<Population, Diagnostic> {
-    // A bounded header form identifies the population and the type shared by its founders.
-    let words: Vec<_> = node.head.split_whitespace().collect();
-    // Require both names and the connector, with no additional header clauses.
-    let [word::POPULATION, id, word::OF, cell_type] = words.as_slice() else {
-        // Report the shape failure on the header before checking properties.
-        return Err(at(
-            // The malformed head occupies the declaration's source line.
-            node,
-            // Identify the population-specific header error.
-            "INVALID_POPULATION",
-            // Render the accepted form using the shared grammar keywords.
-            format!("expected {} name {} cell_type", word::POPULATION, word::OF),
-        ));
-    };
+    let (id, cell_type) = population_header(node)?;
     // Accept only the literal seed geometry, founder count, and optional region reference.
     let scope = Section::checked(
         // Missing seed settings are labeled on the population block.
@@ -378,9 +365,9 @@ pub(super) fn population(node: &Node, regions: &[Region]) -> Result<Population, 
     // Keep the seed description for shared validation and the runtime's seeded sampler.
     Ok(Population {
         // Validate the population namespace spelling before handing it back to the caller.
-        id: name(node, id)?.into(),
+        id: id.into(),
         // Validate the spelling now so the caller can resolve the type after all declarations.
-        cell_type: name(node, cell_type)?.into(),
+        cell_type: cell_type.into(),
         // Read an exact founder count so no fractional setting can be truncated.
         count: scope.integer(word::COUNT)?,
         // Keep the center in world x, y, z order, measured in µm.
@@ -390,4 +377,33 @@ pub(super) fn population(node: &Node, regions: &[Region]) -> Result<Population, 
         // When present, add the region containment check in shared validation.
         region,
     })
+}
+
+/// Read a population's declaration name and referenced type for name checks and lowering.
+///
+/// # Parameters
+/// - `node`: Parsed population declaration.
+///
+/// # Returns
+/// The population name and its cell type reference.
+///
+/// # Errors
+/// Reports a malformed header or invalid identifier.
+pub(super) fn population_header(node: &Node) -> Result<(&str, &str), Diagnostic> {
+    // A bounded header form identifies the population and the type shared by its founders.
+    let words: Vec<_> = node.head.split_whitespace().collect();
+    // Require both names and the connector, with no additional header clauses.
+    let [word::POPULATION, id, word::OF, cell_type] = words.as_slice() else {
+        // Report the shape failure on the header before checking properties.
+        return Err(at(
+            // The malformed head occupies the declaration's source line.
+            node,
+            // Identify the population-specific header error.
+            "INVALID_POPULATION",
+            // Render the accepted form using the shared grammar keywords.
+            format!("expected {} name {} cell_type", word::POPULATION, word::OF),
+        ));
+    };
+    // Validate both names with the shared lowercase identifier contract.
+    Ok((name(node, id)?, name(node, cell_type)?))
 }

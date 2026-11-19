@@ -275,6 +275,21 @@ fn duplicate_declarations_retain_primary_and_related_byte_ranges() {
     // Cover a named declaration, a singleton, and a field rule with alternate spacing.
     for (source, first, duplicate) in [
         (
+            founder.replace("POPULATION colony", "POPULATION founder"),
+            "CELL founder:",
+            "POPULATION founder OF founder:",
+        ),
+        (
+            format!("CONDITION oxygen:\n    For oxygen:\n        Initial = 0 uM\n        Boundary = 0 uM\n\n{founder}"),
+            "CONDITION oxygen:",
+            "Field oxygen:",
+        ),
+        (
+            founder.replace("CELL founder:", "    Region oxygen = Sphere:\n        Center = [0, 0, 0] um\n        Radius = 1 um\n\nCELL founder:"),
+            "Field oxygen:",
+            "Region oxygen = Sphere:",
+        ),
+        (
             // Repeat the type before its population refers to it.
             founder.replace("POPULATION colony", "CELL founder:\n    Diameter = 8 um\n\nPOPULATION colony"),
             // Both declarations use the same header bytes at distinct offsets.

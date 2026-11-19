@@ -63,10 +63,6 @@ pub(super) fn environment(node: &Node) -> Result<Environment, Diagnostic> {
     let mut fields = Vec::new();
     // Retain the order used when validation resolves region indices.
     let mut regions = Vec::new();
-    // Enforce unique grid names independently of region names.
-    let mut field_names = DeclarationSpans::new();
-    // Allow a field and region to reuse a name across their separate namespaces.
-    let mut region_names = DeclarationSpans::new();
     // Traverse the checked source slice directly to keep both declaration orders.
     for item in scope.items {
         // The first word dispatches declarations that also carry names.
@@ -75,8 +71,6 @@ pub(super) fn environment(node: &Node) -> Result<Environment, Diagnostic> {
             word::FIELD => {
                 // Require exactly one valid grid identifier in the head.
                 let name = named(item)?;
-                // Reject duplicates before adding a grid slot.
-                unique(item, &mut field_names, name)?;
                 // Append only a complete field so indices follow the source.
                 fields.push(field(item, name)?);
             }
@@ -84,8 +78,6 @@ pub(super) fn environment(node: &Node) -> Result<Environment, Diagnostic> {
             word::REGION => {
                 // Parse the constructor and its properties to obtain the region and name.
                 let region = region(item)?;
-                // Check the name independently of the constructor selected.
-                unique(item, &mut region_names, region.name())?;
                 // Append the declared geometry for later containment and membership checks.
                 regions.push(region);
             }
@@ -198,38 +190,9 @@ fn field(node: &Node, name: &str) -> Result<Field, Diagnostic> {
 /// Reports a malformed region head or name, unsupported shape, or missing,
 /// duplicate, or invalid property.
 fn region(node: &Node) -> Result<Region, Diagnostic> {
-    // Isolate the part of the declaration that describes the geometry.
-    let (_, head) = node
-        // Use the complete header because a region includes a constructor.
-        .head
-        // Drop the keyword already recognized by the environment's dispatcher.
-        .split_once(char::is_whitespace)
-        // Let the constructor check label a keyword with no remaining header.
-        .unwrap_or_default();
-    // Separate the identifier from the constructor required by the region grammar.
-    let (id, shape) = head.split_once(symbol::ASSIGN).ok_or_else(|| {
-        // Report a missing assignment as a declaration error before inspecting geometry.
-        at(
-            // Label the region header and its malformed constructor syntax.
-            node,
-            // Distinguish the malformed header from invalid shape properties.
-            "INVALID_REGION",
-            // Keep the expected header consistent with the grammar constants.
-            format!(
-                "expected {} name {} {} or {}",
-                // The declaration starts with the region keyword.
-                word::REGION,
-                // The separator connects the name to its constructor.
-                symbol::ASSIGN,
-                // One supported constructor accepts opposing corners.
-                word::BOX,
-                // The other accepts a center and radius.
-                word::SPHERE
-            ),
-        )
-    })?;
-    // Trim spacing around the separator and own the checked name for later lookups.
-    let id = name(node, id.trim())?.into();
+    let (id, shape) = region_header(node)?;
+    // Preserve the declared name for region lookups.
+    let id = id.to_owned();
     // Select the shared geometry from the complete constructor name.
     match shape.trim() {
         // A box is defined by opposite axis-aligned corners.
@@ -450,4 +413,49 @@ fn supply(node: &Node, field: &Field, regions: &[Region]) -> Result<FieldSupply,
         // Carry the ordered regional configuration for the runtime's grid setup.
         regions: localized,
     })
+}
+
+/// Read the region declaration name and shape before resolving its geometry.
+///
+/// # Parameters
+/// - `node`: Parsed region with its constructor in the header.
+///
+/// # Returns
+/// The lowercase name and the shape spelling.
+///
+/// # Errors
+/// Reports a missing constructor separator or invalid identifier.
+pub(super) fn region_header(node: &Node) -> Result<(&str, &str), Diagnostic> {
+    // Isolate the part of the declaration that describes the geometry.
+    let (_, head) = node
+        // Use the complete header because a region includes a constructor.
+        .head
+        // Drop the keyword already recognized by the environment's dispatcher.
+        .split_once(char::is_whitespace)
+        // Let the constructor check label a keyword with no remaining header.
+        .unwrap_or_default();
+    // Separate the identifier from the constructor required by the region grammar.
+    let (id, shape) = head.split_once(symbol::ASSIGN).ok_or_else(|| {
+        // Report a missing assignment as a declaration error before inspecting geometry.
+        at(
+            // Label the region header and its malformed constructor syntax.
+            node,
+            // Distinguish the malformed header from invalid shape properties.
+            "INVALID_REGION",
+            // Keep the expected header consistent with the grammar constants.
+            format!(
+                "expected {} name {} {} or {}",
+                // The declaration starts with the region keyword.
+                word::REGION,
+                // The separator connects the name to its constructor.
+                symbol::ASSIGN,
+                // One supported constructor accepts opposing corners.
+                word::BOX,
+                // The other accepts a center and radius.
+                word::SPHERE
+            ),
+        )
+    })?;
+    // Both name registration and geometry lowering use the same header grammar.
+    Ok((name(node, id.trim())?, shape.trim()))
 }

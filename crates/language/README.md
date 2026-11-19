@@ -32,8 +32,12 @@ and contain up to 64 lowercase letters, digits, underscores, or hyphens.
 Names are case-sensitive. Reserved words such as `true`, `false`, and `exists`
 match whole tokens. `growth-rate` is one name. Use spaces on both sides of
 binary minus, as in `growth - rate`. Forward references are allowed.
-Duplicate declarations in the same namespace and ambiguous references fail
-validation.
+Model-level declaration names are unique across kinds. A field, region, cell
+type, population, or condition reserves its lowercase name for the entire model.
+For example, `POPULATION tumor_cells OF tumor` declares `tumor_cells` and refers
+to the existing `CELL tumor`. Reusing a declared name is an error that points to
+both declarations. References can appear wherever their declaration kind is
+accepted.
 
 `AGENT` is the common agent declaration. `CELL` adds native cell mechanisms.
 Use cell declarations for growth, division, chemotaxis, field response, and

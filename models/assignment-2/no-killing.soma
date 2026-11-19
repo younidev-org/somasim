@@ -28,12 +28,12 @@ CELL immune:
         Radius = 10 um
         KillProbability = 0
 
-POPULATION tumor OF tumor:
+POPULATION tumor_cells OF tumor:
     Count = 1000
     Center = [0, 0, 0] um
     Radius = 48 um
 
-POPULATION immune OF immune:
+POPULATION immune_cells OF immune:
     Count = 100
     Center = [0, 0, 0] um
     Radius = 68 um

@@ -18,7 +18,7 @@ CELL tumor:
         ArrestBelow = 15 uM
         DieBelow = 2 uM
 
-POPULATION tumor OF tumor:
+POPULATION tumor_cells OF tumor:
     Count = 12
     Center = [0, 0, 0] um
     Radius = 12 um
