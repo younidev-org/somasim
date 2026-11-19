@@ -5,7 +5,7 @@ The working YAML path stays available while the language and project layers are 
 ```text
 crates/
   language/src/             .soma grammar, tokens, AST, parser, and model lowering
-  project/src/              Project manifest, single model loading, and templates
+  project/src/              .somaproj archive, single model loading, and templates
   model/src/                Typed cells, microenvironment regions, units, and experiments
   validator/src/            Cross-reference, unit, and numerical validation
   core/src/                 Agent storage, step schedule, biology, mechanics, and fields
@@ -28,7 +28,7 @@ docs/
   MVP_CHECKLIST.md          Release milestones and acceptance checks
 ```
 
-`language` lowers a `.soma` document into `model`. The `project` crate will open the model identified by the project manifest and provide bundled templates for editing that document. The validator resolves rules and checks inputs before the runtime constructs the engine. Both entry points use the runtime to execute runs. The runtime writes results from the core's typed snapshots. Studio uses those results for playback and comparison.
+`language` lowers a `.soma` document into `model`. The `project` crate will open the single model identified by the manifest inside a `.somaproj` ZIP archive and provide bundled templates for editing that document. The validator resolves rules and checks inputs before the runtime constructs the engine. Both entry points use the runtime to execute runs. The runtime writes results from the core's typed snapshots. Studio uses those results for playback and comparison.
 
 ## Biological engine design
 

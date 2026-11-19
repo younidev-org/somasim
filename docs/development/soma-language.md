@@ -58,7 +58,7 @@ The interface between layers is **source → tokens → spanned AST → shared M
 
 ## Extension points
 
-Portable manifests and bundled templates belong to v0.6. The manifest identifies one model document. Insert template declarations into that document at authoring time so the project contains everything needed to validate and run its model. When type inheritance is added, resolve a hierarchy such as `Cell → ImmuneCell → Macrophage` before engine construction. Specify cycle detection, override precedence, and whether targeting can include descendants. An inherited definition and an equivalent explicit definition should produce the same resolved rules and seeded results. Keep this type-level reuse separate from the division rules that determine what a daughter inherits during a run.
+Portable `.somaproj` archives and bundled templates belong to v0.6. Each archive contains a manifest and one model document. Insert template declarations into that document at authoring time so the project contains everything needed to validate and run its model. When type inheritance is added, resolve a hierarchy such as `Cell → ImmuneCell → Macrophage` before engine construction. Specify cycle detection, override precedence, and whether targeting can include descendants. An inherited definition and an equivalent explicit definition should produce the same resolved rules and seeded results. Keep this type-level reuse separate from the division rules that determine what a daughter inherits during a run.
 
 ## Proposed lung cancer treatment mechanisms
 
