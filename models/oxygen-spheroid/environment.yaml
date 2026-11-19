@@ -1,8 +1,0 @@
-# All coordinates are in micrometers. Oxygen concentrations are in micromolar.
-schema_version: 1
-bounds_um: [-100, 100]
-field:
-  name: oxygen
-  resolution: 18
-  diffusion_um2_per_min: 20
-  decay_per_min: 0.005

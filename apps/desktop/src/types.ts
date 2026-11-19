@@ -1,6 +1,5 @@
 // Run and model payloads returned by the shared Rust services.
 
-export type Sources = Record<"environment" | "cells" | "experiment", string>;
 
 export type Status = "prepared" | "building" | "built" | "running" | "converting" | "succeeded" | "failed" | "cancelled";
 

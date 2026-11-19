@@ -1,13 +1,12 @@
-//! Load standalone Soma and legacy YAML at the shared runtime boundary. Keep
+//! Load standalone Soma and project archives at the shared runtime boundary. Keep
 //! source text until validation and archiving have both used the same bytes.
 
-use crate::{validate_model, validate_sources};
-use anyhow::{Context, Result};
+use crate::validate_model;
+use anyhow::{Context, Result, bail};
 // Match the solver's stable category while keeping source locations out of the core.
 use somasim_core::diagnostic::{Diagnostic as EngineDiagnostic, DiagnosticCode};
 // Reuse the language's byte-span and compact rendering conventions.
 use somasim_language::Diagnostic;
-use somasim_model::Sources;
 // Load portable project entries before passing source to the ordinary Soma parser.
 use somasim_project::{EXTENSION, Project};
 use somasim_validator::ValidatedModel;
@@ -62,57 +61,42 @@ impl fmt::Display for SomaSourceError {
 impl std::error::Error for SomaSourceError {}
 
 /// Authored standalone source selected by the runtime's path entry point.
-pub enum ModelInput {
-    /// Existing directory model with three verbatim documents.
-    Yaml(Sources),
-    /// Standalone Soma document captured before validation or archiving.
-    Soma {
-        /// Verbatim authored UTF-8 text.
-        source: String,
-        /// File name used in diagnostics, without a machine-specific path.
-        label: String,
-    },
+pub struct ModelInput {
+    /// Verbatim UTF-8 model text.
+    pub source: String,
+    /// Display name used when reporting a source error.
+    pub label: String,
 }
 
 impl ModelInput {
     /// Read one source input so checking and preparation consume the same text.
     ///
     /// # Parameters
-    /// - `path`: A `.somaproj` archive, standalone `.soma` file, or legacy YAML model directory.
+    /// - `path`: A `.somaproj` archive or standalone `.soma` file.
     ///
     /// # Returns
-    /// Owned source documents for shared validation.
+    /// One owned source document for shared validation.
     ///
     /// # Errors
-    /// Returns file read errors, including invalid UTF-8.
+    /// Returns an error for unsupported extensions, invalid project archives, and source
+    /// read failures such as invalid UTF-8.
     pub fn read(path: &Path) -> Result<Self> {
-        // A project is a source container. Execution still consumes ordinary Soma text.
-        if !path.is_dir()
-            && path
-                .extension()
-                .is_some_and(|extension| extension == EXTENSION)
-        {
-            let project = Project::open(path)?;
-            // Cite the model entry without coupling the diagnostic to an absolute path.
-            let label = format!(
-                "{}/{}",
-                path.file_name().unwrap_or_default().to_string_lossy(),
-                project.model_name()
-            );
-            return Ok(Self::Soma {
-                source: project.model,
-                label,
-            });
-        }
-        // Existing directories keep their YAML semantics even with a .soma suffix.
-        if !path.is_dir()
-            && path
-                .extension()
-                .is_some_and(|extension| extension == "soma")
-        {
-            Self::read_soma(path)
-        } else {
-            Ok(Self::Yaml(Sources::read(path)?))
+        // Route extensions before reading any model data. Directories are no longer model inputs.
+        match path.extension().and_then(|extension| extension.to_str()) {
+            Some(EXTENSION) => {
+                let project = Project::open(path)?;
+                let label = format!(
+                    "{}/{}",
+                    path.file_name().unwrap_or_default().to_string_lossy(),
+                    project.model_name()
+                );
+                Ok(Self {
+                    source: project.model,
+                    label,
+                })
+            }
+            Some("soma") => Self::read_soma(path),
+            _ => bail!("expected a .soma source file or .somaproj project archive"),
         }
     }
 
@@ -135,13 +119,13 @@ impl ModelInput {
             || SOMA_SOURCE_FILE.into(),
             |name| name.to_string_lossy().into_owned(),
         );
-        Ok(Self::Soma { source, label })
+        Ok(Self { source, label })
     }
 
     /// Use identical model and engine limits once the input has been decoded.
     ///
     /// # Parameters
-    /// - `self`: Authored documents previously loaded or captured by a caller.
+    /// - `self`: Authored document previously loaded or captured by a caller.
     ///
     /// # Returns
     /// The validated shared model for world construction.
@@ -149,55 +133,49 @@ impl ModelInput {
     /// # Errors
     /// Returns source diagnostics or shared schema and numerical validation errors.
     pub fn validate(&self) -> Result<ValidatedModel> {
-        // Both source formats eventually use the same numerical and capacity checks.
-        match self {
-            // YAML already identifies its model properties in shared validation messages.
-            Self::Yaml(sources) => validate_sources(sources),
-            // Keep the source span while lowering the model into canonical units.
-            Self::Soma { source, label } => {
-                // Snapshot the document only when an error needs to outlive this input.
-                let source_error = |diagnostics| SomaSourceError {
-                    // Keep recovered parser errors and related labels structured until presentation.
-                    diagnostics,
-                    // Retain the exact source bytes used to construct these ranges.
-                    source: source.clone(),
-                    // Report the filename without embedding a machine-specific path.
-                    label: label.clone(),
-                };
-                // Keep every recovered parser diagnostic before rejecting the source.
-                let parsed = somasim_language::parse_model_with_diagnostics(source)
-                    // Keep syntax and lowering errors in the same report format as mapped solver errors.
-                    .map_err(source_error)?;
-                // Map only solver errors whose source span is known.
-                validate_model(parsed.model).map_err(|error| {
-                    // Use the typed code so changes to YAML paths or messages cannot break the mapping.
-                    if let Some(diagnostic) = error.downcast_ref::<EngineDiagnostic>()
-                        // The explicit transport solver checks diffusion, decay, and timestep together.
-                        && diagnostic.code == DiagnosticCode::UnstableTransport
-                    {
-                        // Send the source label and exact range to the caller without a YAML path.
-                        return source_error(vec![
-                            // Preserve the engine's stable identifier and describe the Soma constraint.
-                            Diagnostic {
-                                // Expose the same code as the numerical check.
-                                code: diagnostic.code.as_str(),
-                                // Label the authored quantity rather than the entire experiment.
-                                span: parsed.time_step_span,
-                                // Explain a joint constraint rather than assigning blame to one coefficient.
-                                message: "The time step makes explicit field transport unstable at the configured diffusion, decay, and grid resolution.".into(),
-                                // This mapping identifies the timestep and has no field declaration span.
-                                related: Vec::new(),
-                                // Suggest a correction that preserves the model's other settings.
-                                help: Some("Reduce the time step for the current fields and grid."),
-                            },
-                        ])
-                        // Leave presentation to the caller handling this error.
-                        .into();
-                    }
-                    // Keep underlying detail for checks without an authored span mapping.
-                    error.context(format!("validating {label}"))
-                })
+        // Use the same bindings for files, projects, and unsaved editor text.
+        let Self { source, label } = self;
+        // Snapshot the document only when an error needs to outlive this input.
+        let source_error = |diagnostics| SomaSourceError {
+            // Keep recovered parser errors and related labels structured until presentation.
+            diagnostics,
+            // Retain the exact source bytes used to construct these ranges.
+            source: source.clone(),
+            // Report the filename without embedding a machine-specific path.
+            label: label.clone(),
+        };
+        // Keep every recovered parser diagnostic before rejecting the source.
+        let parsed = somasim_language::parse_model_with_diagnostics(source)
+            // Keep syntax and lowering errors in the same report format as mapped solver errors.
+            .map_err(source_error)?;
+        // Map only solver errors whose source span is known.
+        validate_model(parsed.model).map_err(|error| {
+            // Use the typed code so changes to shared model paths or messages cannot break the mapping.
+            if let Some(diagnostic) = error.downcast_ref::<EngineDiagnostic>()
+                // The explicit transport solver checks diffusion, decay, and timestep together.
+                && diagnostic.code == DiagnosticCode::UnstableTransport
+            {
+                // Send the source label and exact range to the caller without a typed property path.
+                return source_error(vec![
+                    // Preserve the engine's stable identifier and describe the Soma constraint.
+                    Diagnostic {
+                        // Expose the same code as the numerical check.
+                        code: diagnostic.code.as_str(),
+                        // Label the authored quantity rather than the entire experiment.
+                        span: parsed.time_step_span,
+                        // Explain a joint constraint rather than assigning blame to one coefficient.
+                        message: "The time step makes explicit field transport unstable at the configured diffusion, decay, and grid resolution.".into(),
+                        // This mapping identifies the timestep and has no field declaration span.
+                        related: Vec::new(),
+                        // Suggest a correction that preserves the model's other settings.
+                        help: Some("Reduce the time step for the current fields and grid."),
+                    },
+                ])
+                // Leave presentation to the caller handling this error.
+                .into();
             }
-        }
+            // Keep underlying detail for checks without an authored span mapping.
+            error.context(format!("validating {label}"))
+        })
     }
 }

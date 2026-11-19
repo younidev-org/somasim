@@ -1,7 +1,7 @@
 //! Expose project authoring operations without coupling archive handling to the CLI.
 //! Validation and execution still go through the shared runtime.
 
-use anyhow::{Context, Result};
+use anyhow::{Context, Result, ensure};
 use clap::Subcommand;
 use somasim_project::Project;
 use somasim_runtime::ModelInput;
@@ -71,7 +71,7 @@ impl Action {
                 let mut archive = Project::open(&project)?;
                 archive.insert_template(&template)?;
                 // A conflicting declaration or missing field should leave the original project intact.
-                ModelInput::Soma {
+                ModelInput {
                     source: archive.model.clone(),
                     label: archive.model_name().into(),
                 }
@@ -93,5 +93,9 @@ impl Action {
 /// # Errors
 /// Reports file access and encoding failures.
 fn read_source(path: &Path) -> Result<String> {
+    ensure!(
+        path.extension().is_some_and(|ext| ext == "soma"),
+        "expected a .soma source file"
+    );
     fs::read_to_string(path).with_context(|| format!("reading model {}", path.display()))
 }

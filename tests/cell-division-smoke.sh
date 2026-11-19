@@ -4,7 +4,7 @@ set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
 cli="$(realpath "${1:-target/debug/somasim}")"
 work="$(mktemp -d)"
-"$cli" run models/cell-division "$work/run" --condition standard
+"$cli" run examples/projects/cell-division/model.soma "$work/run" --condition standard
 python3 - "$work/run" <<'PY'
 import json
 import sys

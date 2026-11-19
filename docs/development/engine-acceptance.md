@@ -1,6 +1,6 @@
 # Sequential engine acceptance
 
-This check covers the v0.3 mechanics and transport milestone. The [frozen baseline](baseline.md) guards existing configurations. The [coupled fixture](../../tests/fixtures/engine/coupled-acceptance) exercises spherical forces, mixed radii, sealed diffusion, amount-based secretion, and field-gated growth in one seeded run.
+This check covers the v0.3 mechanics and transport milestone. The [Soma replay check](baseline.md) verifies repeatability on the same build. The [coupled Soma fixture](../../tests/fixtures/language/coupled.soma) combines positional contact, mixed radii, sealed diffusion, amount-based secretion, and field-gated growth in one seeded run.
 
 ## Reproduce
 
@@ -11,13 +11,13 @@ tests/baseline.sh target/release/somasim
 python3 tests/engine-sensitivity.py target/release/somasim
 ```
 
-The [mechanics tests](../../crates/core/tests/unit/mechanics.rs) check empty, sparse, and dense worlds with mixed diameters, including a 96-cell coincident start. They check stable IDs, full-sphere confinement, and exact replay across six steps. Isolated force tests compare the pinned pair vectors, the analytic interaction cutoff, indexed forces against all pairs, and adherence and displacement limits. The [transport tests](../../crates/core/tests/unit/field.rs) independently check fixed face values, a sealed corner impulse, nonnegative concentrations, and amount conservation. The [CLI replay test](../../crates/cli/tests/rust_run.rs) checks that the receiver starts arrested, responds at step four, and grows, while both cells move under the force law. Its two invocations compare every file in the inputs, results, and VTK directories byte for byte.
+The [mechanics tests](../../crates/core/tests/unit/mechanics.rs) check empty, sparse, and dense worlds with mixed diameters, including a 96-cell coincident start. They check stable IDs, full-sphere confinement, and exact replay across six steps. Isolated force tests compare the pinned pair vectors, the analytic interaction cutoff, indexed forces against all pairs, and adherence and displacement limits. The [transport tests](../../crates/core/tests/unit/field.rs) independently check fixed face values, a sealed corner impulse, nonnegative concentrations, and amount conservation. The [Runtime replay test](../../crates/runtime/tests/scientific.rs) checks that the receiver starts arrested and later responds and grows. Its two invocations compare every file in the inputs, results, and VTK directories byte for byte.
 
 ## Contact and field signaling
 
-The CLI acceptance test `contact_and_field_signaling_survive_model_reuse` adapts the coupled fixture. Spherical contact moves the arrested receiver on step one. The sender's secretion diffuses before the receiver senses it, and the receiver first resumes growth on step four. With an initially permissive field and a guaranteed contact kill, the receiver is marked from starting-position neighbor observations and skips sensing and uptake. The scheduler removes it during the exchange and fate commit. The sender still secretes. Interaction targets resolve to population IDs and field rules to declaration slots before stepping. This exercises SomaSim's fixed phase order for staged removal and exchange. [BioDynaMo scheduling reference](../research/biodynamo.md#2-scheduling-and-visibility)
+The runtime acceptance test `contact_and_field_signaling_survive_model_reuse` adapts the coupled fixture. The sender's secretion diffuses before the receiver senses it, and the receiver later resumes growth. With an initially permissive field and a guaranteed contact kill, the receiver is marked from starting-position neighbor observations and skips sensing and uptake. The scheduler removes it during the exchange and fate commit. The sender still secretes. Interaction targets resolve to population IDs and field rules to declaration slots before stepping. This exercises SomaSim's fixed phase order for staged removal and exchange. [BioDynaMo scheduling reference](../research/biodynamo.md#2-scheduling-and-visibility)
 
-Renaming the field, cell types, and populations while adding an unrelated field and population preserves the original trajectories and signal ranges. Append the independent population to keep the original founder draw order. The test also checks the renamed target with killing enabled, rejects broken references and a missing interaction radius, and verifies that an experiment override of the bundled mechanics preset changes the trajectory and appears in the run record. [CLI acceptance test](../../crates/cli/tests/rust_run.rs)
+Renaming the field, cell types, and populations while adding an unrelated field and population preserves the original trajectories and signal ranges. The test also checks the renamed target with killing enabled and rejects broken references and a missing interaction radius. [Runtime acceptance test](../../crates/runtime/tests/scientific.rs)
 
 ## Biological fixture acceptance and release measurements
 
@@ -30,10 +30,10 @@ python3 tests/engine-acceptance.py target/release/somasim
 
 | Fixture | Illustrative assumptions |
 | --- | --- |
-| [Founder division](../../models/cell-division) | One 8 µm spherical founder grows at 16 µm³/min and divides at 10 µm. Equal splitting and a uniform unused oxygen field isolate a 120-minute growth trajectory. |
-| [Mixed populations](../../tests/fixtures/engine/mixed-interactions) | Three groups of four 2 µm spherical cells. The attacker has a 5 µm encounter radius and unit kill probability for its target type. The near group is within reach at step one and the far group is 20 µm from the attackers' seed center. |
-| [Lung tumor](../../tests/fixtures/engine/lung-tumor) | An 80 µm wide box seeds 24 spherical tumor cells. The named tissue box supplies oxygen at 12 µM/min per mutable node in the supplied condition. Cells take up oxygen and arrest below 15 µM. The box and source approximate a supplied tissue region. |
-| [Kidney bacteria](../../tests/fixtures/engine/kidney-bacteria) | A 20 µm wide box seeds 24 spherical bacterial agents. The supplied condition adds a generic nutrient at 3 µM/min per mutable node inside the box. Cells take up nutrient and arrest below 1 µM. The geometry and rates provide a controlled colony-growth example. |
+| [Founder division](../../examples/projects/cell-division/model.soma) | One 8 µm spherical founder grows at 16 µm³/min and divides at 10 µm. Equal splitting and a uniform unused oxygen field isolate a 120-minute growth trajectory. |
+| [Mixed populations](../../examples/projects/mixed-populations/model.soma) | Three groups of four 2 µm spherical cells. The attacker has a 5 µm encounter radius and unit kill probability for its target type. The near group is within reach at step one and the far group is 20 µm from the attackers' seed center. |
+| [Lung tumor](../../examples/projects/tumor-lung/model.soma) | An 80 µm wide box seeds 24 spherical tumor cells. The named tissue box supplies oxygen at 12 µM/min per mutable node in the supplied condition. Cells take up oxygen and arrest below 15 µM. The box and source approximate a supplied tissue region. |
+| [Kidney bacteria](../../examples/projects/bacteria-kidney/model.soma) | A 20 µm wide box seeds 24 spherical bacterial agents. The supplied condition adds a generic nutrient at 3 µM/min per mutable node inside the box. Cells take up nutrient and arrest below 1 µM. The geometry and rates provide a controlled colony-growth example. |
 
 All four use the existing positional contact solver and seed 42. The tissue cases run for 12 minutes with 17 nodes per axis and sealed outer faces. Tissue boxes constrain initial placement and regional supply. World walls govern subsequent motion. These are illustrative agent models with no organ anatomy, flow, vascular transport, or calibrated proliferation rates.
 
@@ -52,7 +52,7 @@ Increasing founders inside the same seed region changes crowding and contact wor
 
 ## Measured sensitivity
 
-These release CLI results use Rust 1.99.0, seed 42, one thread, and four simulated minutes in a 16 µm cube. The first four rows vary the timestep on one grid. The last three rows share the same timestep across grid resolutions. First active time is the first completed step at which the receiver is no longer arrested. Step zero precedes fate evaluation.
+These historical release CLI results use the spherical-force fixture, Rust 1.99.0, seed 42, one thread, and four simulated minutes in a 16 µm cube. The current script applies the same sweep to the [authored coupled fixture](../../tests/fixtures/language/coupled.soma), which uses positional relaxation and adds a fixed nutrient reservoir. The first four rows vary the timestep on one grid. The last three rows share the same timestep across grid resolutions. First active time is the first completed step at which the receiver is no longer arrested. Step zero precedes fate evaluation.
 
 | Nodes per axis | Δt (min) | First active (min) | Final separation (µm) | Final receiver diameter (µm) | Final peak (µM) |
 | ---: | ---: | ---: | ---: | ---: | ---: |
@@ -69,7 +69,7 @@ All six VTK grids contained finite nonnegative values and conserved the expected
 
 - Field resolution accepts 3–256 nodes per axis with an aggregate limit of 256³ nodes across fields. For spacing `h = width/(n − 1)`, the transport solver requires `0 ≤ DΔt/h² < 1/6`, `λΔt ≥ 0`, and `6DΔt/h² + λΔt ≤ 1`. The fixture uses diffusivity 0.1 µm²/min and zero decay. The finest tested grid uses `h = 0.5 µm` and `DΔt/h² = 0.05`.
 - Domain bounds must be increasing within ±1,000,000 µm. Initial cell diameter accepts 0.01 µm through the domain width, and the engine limits live agents to 250,000. Force settings accept a margin from 0 to 1,000,000 µm, repulsion and attraction from 0 to 10¹² model force units per µm, finite nonnegative adherence, and a finite positive normal displacement cap. These validation limits describe accepted inputs. The measured fixture and isolated tests establish the tested numerical behavior. See the [transition contract](world-transition.md) for boundary, exchange, and force semantics.
-- The frozen models retain positional relaxation and fixed concentration and match their saved SHA-256 manifests. Opting into forces changes position trajectories. Opting into zero flux changes face values and allows the field total to evolve without an exterior reservoir. In the coupled fixture at 0.5 min and nine nodes per axis, positional relaxation ended at 2.886092 µm separation and spherical forces at 4.828108 µm. Zero flux allows every face to evolve, while a fixed-zero condition holds those faces at zero.
+- The authored spheroid cases use positional relaxation and fixed concentration. Opting into forces changes position trajectories. Opting into zero flux changes face values and allows the field total to evolve without an exterior reservoir. In the coupled fixture at 0.5 min and nine nodes per axis, positional relaxation ended at 2.886092 µm separation and spherical forces at 4.828108 µm. Zero flux allows every face to evolve, while a fixed-zero condition holds those faces at zero.
 - Keep the existing solver, sampling, and boundary defaults. Before any default change, establish acceptable error for a representative model under timestep and grid refinement, including the threshold timing and peak concentration that drive biological responses.
 
 ## Per-run timing report
@@ -78,7 +78,7 @@ Open `timing.json` at the run root for elapsed wall time in seconds. It records 
 
 In Studio, click **Run model**, then expand **Run files → Timing report** after the run finishes. Studio displays the JSON saved in the run directory.
 
-The report records completed steps, simulated minutes, and successfully exported snapshots. A run that fails or is cancelled after entering the simulation runtime attempts to write a partial report. Setup is null if it did not finish. Phase totals include completed work from any interrupted or rejected step. Use release builds when comparing timings. Timing reports are outside the frozen scientific output directories because wall time varies across runs. See the [benchmark instructions](../verification.md).
+The report records completed steps, simulated minutes, and successfully exported snapshots. A run that fails or is cancelled after entering the simulation runtime attempts to write a partial report. Setup is null if it did not finish. Phase totals include completed work from any interrupted or rejected step. Use release builds when comparing timings. Timing reports are outside the scientific outputs compared during replay because wall time varies across runs. See the [benchmark instructions](../verification.md).
 
 ## Mechanics profiling
 
@@ -88,7 +88,7 @@ To reproduce, build the release CLI and use a fresh output directory.
 
 ```sh
 cargo build --locked --release -p somasim-cli
-perf record -o /tmp/somasim-perf.data -e task-clock:u -- target/release/somasim run models/tumor-spheroid /tmp/somasim-profile-run --condition normal
+perf record -o /tmp/somasim-perf.data -e task-clock:u -- target/release/somasim run models/tumor-spheroid/model.soma /tmp/somasim-profile-run --condition normal
 perf report -i /tmp/somasim-perf.data --stdio --no-children
 ```
 
@@ -132,4 +132,4 @@ python3 tests/studio-smoke.py target/release/somasim-studio --full --compare-cli
 
 Direct VTK XML readback agreed with the reopened JSON for all nine sparse and seven dense snapshots, including collection times, stable IDs, population indices, positions, diameters, arrest flags, and field extrema. The runtime acceptance test also reopens the coupled run through `Run::open` and checks its metadata and indexed frames.
 
-The completion checks passed with 73 workspace Nextest tests, private-item Rustdoc, formatting, frozen release output manifests, the biological acceptance suite, and the coupled time-step and grid sweeps. The lung endpoint changes across the tested time steps, and the coupled receiver response depends on grid resolution. Tissue geometry, resource supply, and spherical agents remain illustrative approximations. Dense force scaling and multicore execution are tracked for v0.9. The locked VTK dependency chain still emits future compatibility warnings for `nom 3.2.1` and `quick-xml 0.22.0`. ParaView application readback remains a release check.
+The completion checks passed with 73 workspace Nextest tests, private-item Rustdoc, formatting, historical release output comparisons, the biological acceptance suite, and the coupled time-step and grid sweeps. The lung endpoint changes across the tested time steps, and the coupled receiver response depends on grid resolution. Tissue geometry, resource supply, and spherical agents remain illustrative approximations. Dense force scaling and multicore execution are tracked for v0.9. The locked VTK dependency chain still emits future compatibility warnings for `nom 3.2.1` and `quick-xml 0.22.0`. ParaView application readback remains a release check.

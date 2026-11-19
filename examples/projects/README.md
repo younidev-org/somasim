@@ -15,6 +15,6 @@ target/release/somasim run examples/projects/cell-division/cell-division.somapro
 | [Tumor in lung tissue](tumor-lung/tumor-lung.somaproj) | `supplied`, `unsupplied` | A box constrains seeding and defines a regional oxygen source in the supplied condition. The domain has sealed faces. The model uses the same verbatim `tumor-v1` definition as oxygen-limited growth. |
 | [Bacteria in kidney tissue](bacteria-kidney/bacteria-kidney.somaproj) | `supplied`, `unsupplied` | Generic spherical bacteria use the bundled size and growth values with a local nutrient rule. A box constrains seeding and defines the supplied condition's nutrient source. |
 
-The tissue boxes are idealized regions. Their shape and sources are illustrative, and the examples have no anatomical structures or blood flow. The mixed-population rule comes from the [engine contact fixture](../../tests/fixtures/engine/mixed-interactions). The tissue settings come from the [lung](../../tests/fixtures/engine/lung-tumor) and [kidney](../../tests/fixtures/engine/kidney-bacteria) engine fixtures.
+The tissue boxes are idealized regions. Their shape and sources are illustrative, and the examples have no anatomical structures or blood flow.
 
 Use `project update` to refresh an archive after editing its adjacent model. See the [portable project guide](../../docs/development/soma-project.md) for archive editing and template units and provenance.

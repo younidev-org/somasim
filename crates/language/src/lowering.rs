@@ -1,4 +1,4 @@
-//! Lower a standalone Soma source into the typed model shared with YAML projects.
+//! Lower standalone Soma source into the shared typed model.
 //!
 //! Parsing reconstructs ordered declarations and source spans. Lowering checks each block
 //! against the fixed execution subset, converts literals to canonical units, and resolves
@@ -376,7 +376,7 @@ fn capabilities(cells: &Cells) -> Vec<String> {
     .filter(|(_, enabled)| *enabled)
     // Give the shared model owned names independent of this lookup table.
     .map(|(name, _)| name.into())
-    // Store the filtered names in the same shape as the YAML model.
+    // Store the filtered names as required by the shared validator.
     .collect()
 }
 

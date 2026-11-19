@@ -1,0 +1,45 @@
+# A corner impulse can evolve in the sealed grid. Fixed faces retain their prescribed value.
+ENVIRONMENT:
+    Bounds = [0, 4] um
+
+    Field sealed:
+        Resolution = 5
+        Diffusion = 0.125 um2/min
+        Decay = 0 1/min
+        Boundary = @ZeroFlux
+
+    Field fixed:
+        Resolution = 5
+        Diffusion = 0.125 um2/min
+        Decay = 0 1/min
+        Boundary = @FixedConcentration
+
+    Region corner = Box:
+        Min = [0, 0, 0] um
+        Max = [0.1, 0.1, 0.1] um
+
+CELL cell:
+    Diameter = 1 um
+
+POPULATION founder OF cell:
+    Count = 1
+    Center = [2, 2, 2] um
+    Radius = 0 um
+
+EXPERIMENT:
+    Seed = 42
+    Threads = 1
+    TimeStep = 1 min
+    Steps = 1
+    SnapshotInterval = 1
+
+CONDITION standard:
+    For sealed:
+        Initial = 0 uM
+        In corner:
+            Initial = 8 uM
+    For fixed:
+        Initial = 0 uM
+        Boundary = 10 uM
+        In corner:
+            Initial = 8 uM

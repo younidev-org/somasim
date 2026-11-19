@@ -126,7 +126,7 @@ Field buffers use `ndarray::Array3<f64>` in contiguous `(z, y, x)` order. The st
 
 [Colony unit tests](../../crates/core/tests/unit/colony.rs) cover neighbor selection, contact, lifecycle timing, conserved division volume, and seeded movement. [Field unit tests](../../crates/core/tests/unit/field.rs) cover diffusion, exchange, and boundary values. The engine includes these files as test-only child modules so they can inspect private state without expanding the public API.
 
-[World integration tests](../../crates/core/tests/world_transition.rs) use the public API. They check that secretion is visible in the completed field immediately, the growth response first changes on the following step, and a rejected step preserves cells, field values, and the index. The [frozen baseline](baseline.md) checks complete simulation outputs after structural changes.
+[World integration tests](../../crates/core/tests/world_transition.rs) use the public API. They check that secretion is visible in the completed field immediately, the growth response first changes on the following step, and a rejected step preserves cells, field values, and the index. The [seeded Soma replay check](baseline.md) checks complete simulation outputs after structural changes.
 
 | Mechanism | Isolated Nextest evidence |
 | --- | --- |

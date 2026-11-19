@@ -100,7 +100,7 @@ def check_rust_run(condition):
         cli = Path(sys.argv[sys.argv.index("--compare-cli") + 1]).resolve()
         replay = work / f"cli-{path.name}"
         subprocess.run(
-            [cli, "run", path / "inputs", replay, "--condition", condition],
+            [cli, "run", path / "inputs/model.soma", replay, "--condition", condition],
             check=True,
         )
         for subdirectory in ("inputs", "results", "vtk"):
@@ -119,18 +119,18 @@ def conditions():
 
 
 try:
-    wait(lambda: run("return document.querySelector('textarea')?.value.includes('bounds_um')"))
+    wait(lambda: run("return document.querySelector('textarea')?.value.includes('ENVIRONMENT:')"))
     assert run("return document.querySelector('#example').value") == "cell-division"
     assert run("return !document.querySelector('[aria-label=Backend]')"), "Studio still offers backend selection"
     wait(lambda: enabled("Run model"))
-    select("#example", "tumor-spheroid")
-    wait(lambda: enabled("Run model") and conditions() == ["normal", "reduced"])
+    select("#example", "tumor-lung")
+    wait(lambda: enabled("Run model") and conditions() == ["supplied", "unsupplied"])
     if full:
         assert click("Run model")
         finish()
-        wait(lambda: "".join(filter(str.isdecimal, text(".counts strong"))) == "1100")
-        check_rust_run("normal")
-    select("#example", "oxygen-spheroid")
+        wait(lambda: "".join(filter(str.isdecimal, text(".counts strong"))) == "24")
+        check_rust_run("supplied")
+    select("#example", "oxygen-limited-growth")
     wait(lambda: enabled("Run model") and conditions() == ["normal", "reduced"])
     if full:
         select(".condition select", "reduced")
@@ -139,22 +139,21 @@ try:
         wait(lambda: text(".counts strong") == "12 total")
         assert click("Next frame")
         wait(lambda: text(".counts tbody tr td:last-child") == "12")
-        assert "Oxygen range" in text(".counts")
+        assert "oxygen range" in text(".counts").lower()
         oxygen_path = check_rust_run("reduced")
     select("#example", "cell-division")
     wait(lambda: enabled("Run model") and not conditions())
     run("document.querySelector('.editor').open = true")
-    fill("#model-path", str(work / "copied-model"))
+    fill("#model-path", str(work / "copied-model.somaproj"))
     wait(lambda: click("Save as new copy"))
     wait(lambda: "copy saved" in text(".notice"))
-    assert (work / "copied-model/cells.yaml").exists()
+    assert (work / "copied-model.somaproj").exists()
     assert click("Open")
     wait(lambda: enabled("Open") and run("return document.querySelector('#example').value === ''"))
     assert not enabled("Run model")
-    assert click("cells.yaml")
     initial = run("return document.querySelector('textarea').value")
-    assert "count: 1" in initial
-    fill("textarea", initial.replace("count: 1", "count: 2"))
+    assert "Count = 1" in initial
+    fill("textarea", initial.replace("Count = 1", "Count = 2"))
     wait(lambda: click("Validate"))
     wait(lambda: "validated" in text(".notice"))
     if full:
@@ -180,12 +179,11 @@ try:
         wait(lambda: click("Open run"))
         wait(lambda: text(".path") == path and text(".counts strong") == "2 total")
         assert run("return document.querySelector('.canvas-host canvas') !== null")
-        assert click("cells.yaml")
-        cells = run("return document.querySelector('textarea').value")
-        fill("textarea", cells.replace("growth_um3_per_min: 16", "growth_um3_per_min: 0").replace("    divide_at_um: 10\n", ""))
-        assert click("experiment.yaml")
-        experiment = run("return document.querySelector('textarea').value")
-        fill("textarea", experiment.replace("steps: 120", "steps: 100000000").replace("snapshot_interval: 2", "snapshot_interval: 100000000"))
+        source = run("return document.querySelector('textarea').value")
+        fill("textarea", source.replace("Growth = 16 um3/min", "Growth = 0 um3/min")
+             .replace("    DivideAt = 10 um\n", "")
+             .replace("Steps = 120", "Steps = 100000000")
+             .replace("SnapshotInterval = 2", "SnapshotInterval = 100000000"))
         wait(lambda: click("Validate"))
         wait(lambda: click("Run model"))
         wait(lambda: click("Stop run"), 20)

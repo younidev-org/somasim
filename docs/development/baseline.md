@@ -1,6 +1,6 @@
-# Frozen engine baseline
+# Seeded Soma replay and release measurements
 
-This baseline records the engine at source revision `7c04feba741292440f04aa3ff8927d38bc3d2a39`. The [fixture directory](../../tests/fixtures/baseline) contains exact YAML input copies and SHA-256 manifests of the input and output files. The full generated run directories stay local. The manifests contain relative paths and cover every input YAML, viewer JSON, counts CSV, VTK dataset, and VTK time-series index.
+The replay check runs the authored [founder project](../../examples/projects/cell-division/model.soma) and both conditions of the [tumor spheroid model](../../models/tumor-spheroid/model.soma). Compare the archived Soma source, resolved settings, viewer snapshots, counts CSV, and VTK datasets and indexes across two invocations of the same release build.
 
 ## Reproduce and check
 
@@ -12,7 +12,7 @@ tests/baseline.sh target/release/somasim
 tests/benchmark.sh target/release/somasim
 ```
 
-The baseline checker runs the frozen input copies in temporary directories. The benchmark times the working tumor example, whose inputs matched the frozen copies at capture. For timings against the reference revision, run the benchmark with its unchanged model inputs.
+The script generates hashes in a temporary directory and compares the two runs. The table below records historical measurements at revision `7c04feba741292440f04aa3ff8927d38bc3d2a39`. Use that revision and its original inputs when comparing measurements.
 
 | Fixture | Seed | Snapshots | Final time (min) | Initial cells | Final cells | Final arrested |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
@@ -22,8 +22,8 @@ The baseline checker runs the frozen input copies in temporary directories. The 
 
 ## Repeatability criteria
 
-- **Behavior-preserving changes:** Require an exact file set and byte-for-byte content on the recorded build platform and toolchain. The tolerance is zero. This covers every sampled time, cell count, position, field value, and export representation. Run metadata and logs are excluded because they describe the execution rather than the scientific results.
-- **Numerical changes:** Define an independent expected result and tolerance before changing the algorithm. Use the [division and contact tests](../engine/cell-division.md) and [oxygen tests](../engine/oxygen.md) as starting points. Document any intended differences from the frozen outputs. Cross-platform byte equality has no verification coverage.
+- **Behavior-preserving changes:** Require an exact file set and byte-for-byte content across repeated runs on the same build. The tolerance is zero. This covers every sampled time, cell count, position, field value, and export representation. Run metadata and logs are excluded because they describe the execution rather than the scientific results.
+- **Numerical changes:** Define an independent expected result and tolerance before changing the algorithm. Use the [division and contact tests](../engine/cell-division.md) and [oxygen tests](../engine/oxygen.md) as starting points. Document any intended differences from the prior measurements. Cross-platform byte equality has no verification coverage.
 - **Performance:** Treat wall time and peak RSS as descriptive measurements. Compare runs using the same revision, inputs, release profile, and host configuration.
 
 ## Recorded benchmark configuration

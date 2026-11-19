@@ -1,0 +1,546 @@
+//! Exercise scientific behavior through the same Soma loader, runtime, and exports as the CLI.
+
+use serde_json::Value;
+use somasim_runtime::{ModelInput, Run};
+use std::{fs, path::Path, sync::atomic::AtomicBool};
+
+/// Run the bundled founder model through the Rust runtime and inspect its saved outputs. This
+/// exercises the normal source execution path and division timeline.
+#[test]
+fn runs_the_division_example_without_external_commands() {
+    let tmp = tempfile::tempdir().unwrap();
+    let output = tmp.path().join("division");
+    let model = include_str!("../../../examples/projects/cell-division/model.soma");
+    run_soma(model, output.as_ref(), None);
+    let json = |file: &str| -> Value {
+        serde_json::from_slice(&fs::read(output.join(file)).unwrap()).unwrap()
+    };
+    assert_eq!(json("run.json")["engine"], "rust");
+    assert_eq!(json("run.json")["status"], "succeeded");
+    let index = json("results/index.json");
+    let snapshots = index["snapshots"].as_array().unwrap();
+    assert_eq!(snapshots.len(), 61);
+    assert_eq!(snapshots[0]["total"], 1);
+    assert_eq!(snapshots[60]["time_min"], 120.0);
+    assert_eq!(snapshots[60]["total"], 128);
+    assert_eq!(json("results/0.json")["cells"][0]["id"], 1);
+    assert!(
+        fs::read_to_string(output.join("vtk/cells.pvd"))
+            .unwrap()
+            .contains("file=\"cells-120.vtp\"")
+    );
+    assert!(output.join("results/counts.csv").is_file());
+}
+
+/// Execute the mixed-population model and read back its metrics. The fixture exercises
+/// interacting populations through validation, stepping, and export.
+#[test]
+fn runs_the_tumor_and_immune_model() {
+    let tmp = tempfile::tempdir().unwrap();
+    let output = tmp.path().join("tumor");
+    let model = include_str!("../../../models/tumor-spheroid/model.soma");
+    run_soma(model, output.as_ref(), Some("reduced"));
+    let index: Value =
+        serde_json::from_slice(&fs::read(output.join("results/index.json")).unwrap()).unwrap();
+    let snapshots = index["snapshots"].as_array().unwrap();
+    assert_eq!(snapshots[0]["counts"], serde_json::json!([1000, 100]));
+    let last = &snapshots[6];
+    assert_eq!(last["time_min"], 30.0);
+    assert_eq!(last["counts"][1], 100);
+    assert!(last["counts"][0].as_u64().unwrap() < 1000);
+    assert_eq!(last["arrested"][0], last["counts"][0]);
+}
+
+/// Run both conditions from the same model and check field exports and their biological
+/// outcomes. The shared inputs isolate the effect of the configured oxygen supply.
+#[test]
+fn runs_both_oxygen_supplies_and_exports_the_field() {
+    let tmp = tempfile::tempdir().unwrap();
+    let model = include_str!("../../../models/oxygen-spheroid/model.soma");
+    for (condition, supply) in [("normal", 40.0), ("reduced", 8.0)] {
+        let output = tmp.path().join(condition);
+        run_soma(model, output.as_ref(), Some(condition));
+        let index: Value =
+            serde_json::from_slice(&fs::read(output.join("results/index.json")).unwrap()).unwrap();
+        let snapshots = index["snapshots"].as_array().unwrap();
+        assert_eq!(snapshots.len(), 7);
+        assert_eq!(snapshots[0]["total"], 12);
+        assert_eq!(
+            snapshots[0]["field_ranges_um"]["oxygen"],
+            serde_json::json!([supply, supply])
+        );
+        let last = &snapshots[6];
+        assert!(last["field_ranges_um"]["oxygen"][0].as_f64().unwrap() < supply);
+        assert_eq!(last["field_ranges_um"]["oxygen"][1], supply);
+        if condition == "normal" {
+            assert!(last["total"].as_u64().unwrap() > 12);
+            assert_eq!(last["arrested"], serde_json::json!([0]));
+        } else {
+            assert_eq!(last["total"], 12);
+            assert_eq!(last["arrested"], serde_json::json!([12]));
+        }
+        assert!(output.join("vtk/field-oxygen.pvd").is_file());
+        assert!(output.join("vtk/field-oxygen-30.vti").is_file());
+    }
+}
+
+/// Execute the same model twice with a final step outside the sampling interval. Compare
+/// artifacts and require both step zero and the final step in the timeline.
+#[test]
+fn records_initial_and_off_interval_final_frames_reproducibly() {
+    let tmp = tempfile::tempdir().unwrap();
+    let model = include_str!("../../../examples/projects/cell-division/model.soma")
+        .replace("Steps = 120", "Steps = 21");
+    let first = tmp.path().join("first");
+    let second = tmp.path().join("second");
+    for output in [&first, &second] {
+        run_soma(&model, output, None);
+    }
+
+    for directory in ["results", "vtk"] {
+        for entry in fs::read_dir(first.join(directory)).unwrap() {
+            let entry = entry.unwrap();
+            assert_eq!(
+                fs::read(entry.path()).unwrap(),
+                fs::read(second.join(directory).join(entry.file_name())).unwrap(),
+                "{directory}/{}",
+                entry.file_name().to_string_lossy(),
+            );
+        }
+    }
+    let index: Value =
+        serde_json::from_slice(&fs::read(first.join("results/index.json")).unwrap()).unwrap();
+    let times: Vec<_> = index["snapshots"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|frame| frame["time_min"].as_f64().unwrap())
+        .collect();
+    assert_eq!(
+        times,
+        [
+            0.0, 2.0, 4.0, 6.0, 8.0, 10.0, 12.0, 14.0, 16.0, 18.0, 20.0, 21.0
+        ]
+    );
+}
+
+/// Run the two-field signaling fixture through the runtime. The saved frames show when the
+/// receiver first responds and that the other field still has its own update rules.
+#[test]
+fn named_fields_deliver_a_signal_on_the_next_step() {
+    let tmp = tempfile::tempdir().unwrap();
+    let output = tmp.path().join("run");
+    let model = include_str!("../../../tests/fixtures/language/signaling.soma");
+    run_soma(model, output.as_ref(), None);
+
+    let index: Value =
+        serde_json::from_slice(&fs::read(output.join("results/index.json")).unwrap()).unwrap();
+    let frames = index["snapshots"].as_array().unwrap();
+    assert_eq!(frames[1]["arrested"], serde_json::json!([0, 1]));
+    assert_eq!(frames[2]["arrested"], serde_json::json!([0, 0]));
+    assert_eq!(
+        frames[1]["field_ranges_um"],
+        serde_json::json!({"cue": [0.0, 2.0], "nutrient": [4.5, 10.0]})
+    );
+    assert_eq!(
+        frames[2]["field_ranges_um"],
+        serde_json::json!({"cue": [0.0, 4.0], "nutrient": [1.75, 10.0]})
+    );
+    for field in ["cue", "nutrient"] {
+        assert!(output.join(format!("vtk/field-{field}.pvd")).is_file());
+        assert!(output.join(format!("vtk/field-{field}-2.vti")).is_file());
+    }
+    let csv = fs::read_to_string(output.join("results/counts.csv")).unwrap();
+    assert!(
+        csv.lines()
+            .next()
+            .unwrap()
+            .ends_with("min_cue_um,max_cue_um,min_nutrient_um,max_nutrient_um")
+    );
+    assert!(csv.lines().last().unwrap().ends_with(",0,4,1.75,10"));
+}
+
+/// Compare supplied and unsupplied conditions with the same seed and population. Changes in
+/// saved cell fate and field values trace the effect to regional supply.
+#[test]
+fn regional_supply_changes_cell_response_in_the_same_model() {
+    let tmp = tempfile::tempdir().unwrap();
+    let model = include_str!("../../../tests/fixtures/language/regional-fields.soma");
+    for (condition, expected_max, expected_arrest) in [
+        ("supplied", [2.0, 4.0, 6.0], 0),
+        ("unsupplied", [2.0, 2.0, 2.0], 1),
+    ] {
+        let output = tmp.path().join(condition);
+        run_soma(model, output.as_ref(), Some(condition));
+        let index: Value =
+            serde_json::from_slice(&fs::read(output.join("results/index.json")).unwrap()).unwrap();
+        for (frame, maximum) in index["snapshots"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .zip(expected_max)
+        {
+            assert_eq!(
+                frame["field_ranges_um"]["nutrient"],
+                serde_json::json!([0.0, maximum])
+            );
+        }
+        assert_eq!(index["snapshots"][1]["arrested"], serde_json::json!([1]));
+        assert_eq!(
+            index["snapshots"][2]["arrested"],
+            serde_json::json!([expected_arrest])
+        );
+    }
+}
+
+/// Run the Studio preset and verify that local supply and local killing affect different cells.
+#[test]
+fn renal_tumor_example_combines_regional_supply_and_immune_killing() {
+    let tmp = tempfile::tempdir().unwrap();
+    let model = include_str!("../../../models/renal-tumor/model.soma");
+    for (condition, near_arrested) in [("supplied", false), ("unsupplied", true)] {
+        let output = tmp.path().join(condition);
+        run_soma(model, output.as_ref(), Some(condition));
+        let frame = |step| -> Value {
+            serde_json::from_slice(&fs::read(output.join(format!("results/{step}.json"))).unwrap())
+                .unwrap()
+        };
+        assert_eq!(frame(0)["cells"].as_array().unwrap().len(), 4);
+        let early = frame(1);
+        let survivors = early["cells"].as_array().unwrap();
+        let ids: Vec<_> = survivors
+            .iter()
+            .map(|cell| cell["id"].as_u64().unwrap())
+            .collect();
+        assert_eq!(ids, [1, 2, 4]);
+        assert_eq!(survivors[0]["arrested"], true);
+        let later = frame(2);
+        assert_eq!(later["cells"][0]["arrested"], near_arrested);
+        assert_eq!(later["cells"][1]["arrested"], true);
+        let first_diameter = survivors[0]["diameter_um"].as_f64().unwrap();
+        let later_diameter = later["cells"][0]["diameter_um"].as_f64().unwrap();
+        assert_eq!(later_diameter > first_diameter, !near_arrested);
+    }
+}
+
+/// Run equivalent amount-based exchange on two grids. Convert the observed concentration
+/// changes back to amount to verify resolution scaling and available-uptake limits.
+#[test]
+fn amount_exchange_balances_across_grid_resolutions() {
+    let tmp = tempfile::tempdir().unwrap();
+    let source = include_str!("../../../tests/fixtures/language/signaling.soma")
+        .replace("Secrete = 2 uM/min", "Secrete = 0.001 fmol/min")
+        .replace("Consume = 1 uM/min", "Consume = 0.001 fmol/min")
+        .replace("Decay = 0.5 1/min", "Decay = 0 1/min");
+
+    for (resolution, volume_um3, cue_max, nutrient_min) in
+        [(5, 1000.0, 1.0, 9.0), (9, 125.0, 8.0, 2.0)]
+    {
+        let model = source.replace("Resolution = 5", &format!("Resolution = {resolution}"));
+        let output = tmp.path().join(format!("run-{resolution}"));
+        run_soma(&model, &output, None);
+        let index: Value =
+            serde_json::from_slice(&fs::read(output.join("results/index.json")).unwrap()).unwrap();
+        let frames = index["snapshots"].as_array().unwrap();
+        let after = &frames[1]["field_ranges_um"];
+        assert_eq!(after["cue"], serde_json::json!([0.0, cue_max]));
+        assert_eq!(after["nutrient"], serde_json::json!([nutrient_min, 10.0]));
+        assert!((after["cue"][1].as_f64().unwrap() * volume_um3 * 1e-6 - 0.001).abs() < 1e-12);
+        assert!(
+            ((10.0 - after["nutrient"][0].as_f64().unwrap()) * volume_um3 * 1e-6 - 0.001).abs()
+                < 1e-12
+        );
+        let expected_remaining = if resolution == 5 { 8.0 } else { 0.0 };
+        assert_eq!(
+            frames[2]["field_ranges_um"]["nutrient"],
+            serde_json::json!([expected_remaining, 10.0])
+        );
+    }
+}
+
+/// Run sealed and fixed fields in the same world to check that boundary settings
+/// affect initialization, transport, and exported concentrations per field.
+#[test]
+fn field_boundary_policies_are_applied_per_field() {
+    let tmp = tempfile::tempdir().unwrap();
+    let model = include_str!("../../../tests/fixtures/language/boundary-policies.soma");
+    let run = tmp.path().join("run");
+    run_soma(model, run.as_ref(), None);
+    for (step, sealed_max) in [(0, 8.0), (1, 5.0)] {
+        let frame: Value =
+            serde_json::from_slice(&fs::read(run.join(format!("results/{step}.json"))).unwrap())
+                .unwrap();
+        assert_eq!(
+            frame["field_ranges_um"]["sealed"],
+            serde_json::json!([0.0, sealed_max])
+        );
+        assert_eq!(
+            frame["field_ranges_um"]["fixed"],
+            serde_json::json!([0.0, 10.0])
+        );
+    }
+    assert!(run.join("vtk/field-sealed-1.vti").is_file());
+
+    // Check both sides of the authored supply contract.
+    let sealed = model.replace(
+        "For sealed:\n        Initial = 0 uM",
+        "For sealed:\n        Initial = 0 uM\n        Boundary = 10 uM",
+    );
+    let fixed = model.replace("        Boundary = 10 uM\n", "");
+    rejects_soma(&sealed, "Boundary");
+    rejects_soma(&fixed, "Boundary");
+}
+
+/// Run the coupled field and population model twice through the runtime.
+/// Check the receiver's delayed response and the same-build scientific artifacts.
+///
+/// # Panics
+/// Panics if the fixture fails, coupling is lost, or any output differs on replay.
+#[test]
+fn coupled_soma_replays_exactly() {
+    let work = tempfile::tempdir().unwrap();
+    let model = include_str!("../../../tests/fixtures/language/coupled.soma");
+    let first = work.path().join("first");
+    let replay = work.path().join("replay");
+    for path in [&first, &replay] {
+        run_soma(model, path.as_ref(), None);
+    }
+
+    // The receiver starts arrested and responds after transport delivers the signal.
+    let frame = |step| -> Value {
+        serde_json::from_slice(&fs::read(first.join(format!("results/{step}.json"))).unwrap())
+            .unwrap()
+    };
+    assert_eq!(frame(1)["cells"][1]["id"], 2);
+    assert_eq!(frame(1)["cells"][1]["arrested"], true);
+    assert_eq!(frame(8)["cells"][1]["arrested"], false);
+    assert!(frame(8)["cells"][1]["diameter_um"].as_f64().unwrap() > 3.0);
+
+    // Timings describe each invocation and are checked separately from replay bytes.
+    for run in [&first, &replay] {
+        let report: Value =
+            serde_json::from_slice(&fs::read(run.join("timing.json")).unwrap()).unwrap();
+        assert_eq!(report["schema_version"], 1);
+        assert_eq!(report["completed_steps"], 8);
+        assert_eq!(report["exported_snapshots"], 9);
+        assert_eq!(report["simulated_time_min"], 4.0);
+        for phase in [
+            "validation",
+            "local_interactions",
+            "field_sensing",
+            "capacity_check",
+            "exchange_and_removal",
+            "movement_growth_division",
+            "mechanics",
+        ] {
+            assert!(report["phase_seconds"][phase].as_f64().unwrap() >= 0.0);
+        }
+        for field in ["cue", "nutrient"] {
+            assert!(
+                report["field_transport_seconds_by_name"][field]
+                    .as_f64()
+                    .unwrap()
+                    >= 0.0
+            );
+        }
+        assert!(report["field_transport_seconds"].as_f64().unwrap() >= 0.0);
+        for category in ["setup", "simulation", "snapshot_and_export", "total"] {
+            assert!(report["wall_seconds"][category].as_f64().unwrap() >= 0.0);
+        }
+    }
+
+    // Verify both file sets and bytes. Logs and metadata describe the invocation.
+    for directory in ["inputs", "results", "vtk"] {
+        let names = |run: &Path| {
+            let mut files: Vec<_> = fs::read_dir(run.join(directory))
+                .unwrap()
+                .map(|entry| entry.unwrap().file_name())
+                .collect();
+            files.sort_unstable();
+            files
+        };
+        let files = names(&first);
+        assert!(!files.is_empty());
+        assert_eq!(files, names(&replay));
+        for file in files {
+            let relative = Path::new(directory).join(file);
+            assert_eq!(
+                fs::read(first.join(&relative)).unwrap(),
+                fs::read(replay.join(&relative)).unwrap(),
+                "{}",
+                relative.display()
+            );
+        }
+    }
+}
+
+/// A flat gradient adds no motion to an authored division along a fixed axis.
+#[test]
+fn runs_authored_division_and_resolves_chemotaxis_field() {
+    let work = tempfile::tempdir().unwrap();
+    let model = include_str!("../../../examples/projects/cell-division/model.soma")
+        .replace(
+            "DivideAt = 10 um",
+            "DivideAt = 8 um\n    Division:\n        DaughterToParentRatio = 3\n        Axis = [2, 0, 0]\n    Chemotaxis:\n        Field = oxygen\n        MovementPerStep = 1 um",
+        )
+        .replace("Steps = 120", "Steps = 1")
+        .replace("SnapshotInterval = 2", "SnapshotInterval = 1");
+
+    let run = work.path().join("run");
+    run_soma(&model, &run, None);
+    let frame: Value =
+        serde_json::from_slice(&fs::read(run.join("results/1.json")).unwrap()).unwrap();
+    let parent = &frame["cells"][0];
+    let daughter = &frame["cells"][1];
+    assert_eq!(parent["id"], 1);
+    assert_eq!(daughter["id"], 2);
+    assert!(parent["position_um"][0].as_f64().unwrap() < 0.0);
+    assert!(daughter["position_um"][0].as_f64().unwrap() > 0.0);
+    for cell in [parent, daughter] {
+        assert_eq!(cell["position_um"][1], 0.0);
+        assert_eq!(cell["position_um"][2], 0.0);
+    }
+    let diameter = |cell: &Value| cell["diameter_um"].as_f64().unwrap();
+    assert!((diameter(daughter).powi(3) / diameter(parent).powi(3) - 3.0).abs() < 1e-12);
+
+    rejects_soma(
+        &model.replace("Field = oxygen", "Field = unknown"),
+        "unknown field",
+    );
+    rejects_soma(
+        &model.replace("DaughterToParentRatio = 3", "DaughterToParentRatio = 0"),
+        "daughter_to_parent_ratio",
+    );
+}
+
+/// Exercise contact and signaling against the same receiver, including when attack wins
+/// over field uptake. Renaming references and adding unrelated declarations preserves the
+/// original agents' trajectories and field values.
+#[test]
+fn contact_and_field_signaling_survive_model_reuse() {
+    let work = tempfile::tempdir().unwrap();
+    let model = include_str!("../../../tests/fixtures/language/coupled.soma")
+        .replace(
+            "CELL receiver:",
+            "    Interaction:\n        TargetType = receiver\n        Radius = 8 um\n        KillProbability = 0\n\nCELL receiver:",
+        )
+        .replace("ArrestBelow = 0.001 uM", "ArrestBelow = 0.001 uM\n        Consume = 0.001 uM/min");
+    let run = |source: &str, name: &str| {
+        let directory = work.path().join(name);
+        run_soma(source, &directory, None);
+        directory
+    };
+    let frame = |directory: &Path, step: u32| -> Value {
+        serde_json::from_slice(&fs::read(directory.join(format!("results/{step}.json"))).unwrap())
+            .unwrap()
+    };
+
+    let control = run(&model, "control");
+    assert_eq!(frame(&control, 1)["cells"][1]["arrested"], true);
+    assert_eq!(frame(&control, 8)["cells"][1]["arrested"], false);
+
+    // A permissive cue would enable the receiver. Contact removal must still prevent uptake.
+    let permissive = model.replace("Initial = 0 uM", "Initial = 1 uM");
+    let surviving = frame(&run(&permissive, "permissive"), 1);
+    assert_eq!(surviving["cells"][1]["arrested"], false);
+    assert!(surviving["field_ranges_um"]["cue"][0].as_f64().unwrap() < 1.0);
+    let lethal = permissive.replace("KillProbability = 0", "KillProbability = 1");
+    let killed = frame(&run(&lethal, "killed"), 1);
+    assert_eq!(killed["cells"].as_array().unwrap().len(), 1);
+    assert_eq!(killed["cells"][0]["id"], 1);
+    assert_eq!(killed["field_ranges_um"]["cue"][0], 1.0);
+    assert!(killed["field_ranges_um"]["cue"][1].as_f64().unwrap() > 1.0);
+
+    let rename = |source: &str| {
+        source
+            .replace("sender", "emitter")
+            .replace("receiver", "responder")
+            .replace("cue", "signal")
+    };
+    let extend = |source: &str| {
+        rename(source)
+            .replace(
+                "CELL emitter:",
+                "    Field control_field:\n        Resolution = 3\n        Diffusion = 0 um2/min\n        Decay = 0 1/min\n        Boundary = @ZeroFlux\n\nCELL emitter:",
+            )
+            .replace(
+                "EXPERIMENT:",
+                "CELL bystander:\n    Diameter = 1 um\n\nPOPULATION distant OF bystander:\n    Count = 1\n    Center = [0, 6, 6] um\n    Radius = 0 um\n\nEXPERIMENT:",
+            )
+            .replace(
+                "MEASUREMENTS:",
+                "    For control_field:\n        Initial = 7 uM\n\nMEASUREMENTS:",
+            )
+    };
+    let renamed = extend(&model);
+    let reused = run(&renamed, "reused");
+    assert_eq!(
+        Run::open(&reused).unwrap().record().unwrap().populations,
+        ["emitters", "responders", "distant"]
+    );
+    for step in 0..=8 {
+        let original = frame(&control, step);
+        let changed = frame(&reused, step);
+        assert_eq!(
+            original["cells"].as_array().unwrap(),
+            &changed["cells"].as_array().unwrap()[..2]
+        );
+        assert_eq!(
+            original["field_ranges_um"]["cue"],
+            changed["field_ranges_um"]["signal"]
+        );
+        assert_eq!(
+            changed["field_ranges_um"]["control_field"],
+            serde_json::json!([7.0, 7.0])
+        );
+    }
+    let renamed_kill = frame(&run(&extend(&lethal), "renamed-kill"), 1);
+    assert_eq!(renamed_kill["cells"].as_array().unwrap().len(), 2);
+    assert_eq!(killed["cells"][0], renamed_kill["cells"][0]);
+    assert_eq!(renamed_kill["cells"][1]["id"], 3);
+    assert_eq!(
+        killed["field_ranges_um"]["cue"],
+        renamed_kill["field_ranges_um"]["signal"]
+    );
+
+    for (invalid, diagnostic) in [
+        (
+            renamed.replace("TargetType = responder", "TargetType = absent"),
+            "unknown cell type",
+        ),
+        (
+            renamed.replacen("FieldRule signal", "FieldRule absent", 1),
+            "unknown field",
+        ),
+        (renamed.replace("        Radius = 8 um\n", ""), "Radius"),
+    ] {
+        rejects_soma(&invalid, diagnostic);
+    }
+}
+
+/// Run authored source through validation, archiving, and execution.
+///
+/// # Parameters
+/// - `source`: Complete Soma model to archive as the run input.
+/// - `output`: Fresh run directory.
+/// - `condition`: Named condition or omission to select the first one.
+fn run_soma(source: &str, output: &Path, condition: Option<&str>) {
+    Run::prepare_input(output, &model_input(source), condition)
+        .unwrap()
+        .execute(&AtomicBool::new(false))
+        .unwrap();
+}
+
+/// Check that invalid source produces the expected author-facing diagnostic.
+fn rejects_soma(source: &str, expected: &str) {
+    let error = model_input(source).validate().unwrap_err();
+    assert!(format!("{error:#}").contains(expected), "{error:#}");
+}
+
+/// Give inline source variants a stable display name for parser diagnostics.
+fn model_input(source: &str) -> ModelInput {
+    ModelInput {
+        source: source.into(),
+        label: "fixture.soma".into(),
+    }
+}

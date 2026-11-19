@@ -118,9 +118,9 @@ pub fn validate(model: Model) -> Result<ValidatedModel> {
         experiment,
     } = &model;
     for (file, version) in [
-        ("environment.yaml", environment.schema_version),
-        ("cells.yaml", cells.schema_version),
-        ("experiment.yaml", experiment.schema_version),
+        ("environment", environment.schema_version),
+        ("cells", cells.schema_version),
+        ("experiment", experiment.schema_version),
     ] {
         ensure!(
             version == 1,
@@ -130,16 +130,16 @@ pub fn validate(model: Model) -> Result<ValidatedModel> {
     let [min, max] = environment.bounds_um;
     ensure!(
         min < max && min >= -MAX_DOMAIN_COORDINATE_UM && max <= MAX_DOMAIN_COORDINATE_UM,
-        DiagnosticCode::InvalidDomain.error(format_args!("environment.yaml.bounds_um: expected increasing bounds within ±{MAX_DOMAIN_COORDINATE_UM}, got [{min}, {max}]"))
+        DiagnosticCode::InvalidDomain.error(format_args!("environment.bounds_um: expected increasing bounds within ±{MAX_DOMAIN_COORDINATE_UM}, got [{min}, {max}]"))
     );
     let bounds = [f64::from(min), f64::from(max)];
     let width = f64::from(max - min);
     let mut region_names = HashSet::new();
     for region in &environment.regions {
-        unique(&mut region_names, region.name(), "environment.yaml.regions")?;
+        unique(&mut region_names, region.name(), "environment.regions")?;
         ensure!(
             region.fits_domain(bounds),
-            "environment.yaml.regions[{}]: invalid geometry or region outside the domain",
+            "environment.regions[{}]: invalid geometry or region outside the domain",
             region.name()
         );
     }
@@ -152,7 +152,7 @@ pub fn validate(model: Model) -> Result<ValidatedModel> {
     let legacy = environment.field.is_some();
     ensure!(
         legacy != environment.fields.is_some(),
-        "environment.yaml: specify exactly one of field or fields"
+        "environment: specify exactly one of field or fields"
     );
     let fields = environment
         .fields
@@ -160,13 +160,13 @@ pub fn validate(model: Model) -> Result<ValidatedModel> {
         .unwrap_or(environment.field.as_slice());
     ensure!(
         !fields.is_empty(),
-        "environment.yaml.fields: expected at least one field"
+        "environment.fields: expected at least one field"
     );
     number(
         experiment.time_step_min,
         f64::MIN_POSITIVE,
         f64::MAX,
-        "experiment.yaml.time_step_min",
+        "experiment.time_step_min",
     )?;
     let dt = experiment.time_step_min;
     // Validate mechanics before the core receives its infallible step settings.
@@ -176,14 +176,14 @@ pub fn validate(model: Model) -> Result<ValidatedModel> {
             settings.adherence,
             0.0,
             f64::MAX,
-            "experiment.yaml.spherical_mechanics.adherence",
+            "experiment.spherical_mechanics.adherence",
         )?;
         // Require a finite positive displacement cap for every mechanical step.
         number(
             settings.max_displacement_um,
             f64::MIN_POSITIVE,
             f64::MAX,
-            "experiment.yaml.spherical_mechanics.max_displacement_um",
+            "experiment.spherical_mechanics.max_displacement_um",
         )?;
         // Resolve the preset once, then overlay only explicitly authored values.
         let (preset, defaults) = SphericalCoefficients::bundled(settings.preset.as_deref())?;
@@ -215,7 +215,7 @@ pub fn validate(model: Model) -> Result<ValidatedModel> {
                 value,
                 0.0,
                 upper,
-                &format!("experiment.yaml.spherical_mechanics.{key}"),
+                &format!("experiment.spherical_mechanics.{key}"),
             )?;
         }
         // Preserve the selected preset version even for a fully overridden experiment.
@@ -228,9 +228,9 @@ pub fn validate(model: Model) -> Result<ValidatedModel> {
     let mut nodes = 0;
     for field in fields {
         let path = if legacy {
-            "environment.yaml.field".into()
+            "environment.field".into()
         } else {
-            format!("environment.yaml.fields[{}]", field.name)
+            format!("environment.fields[{}]", field.name)
         };
         unique(&mut field_names, &field.name, &path)?;
         // The legacy oxygen supply format always declares a fixed face concentration.
@@ -268,52 +268,52 @@ pub fn validate(model: Model) -> Result<ValidatedModel> {
     const MAX_FIELD_NODES: u64 = (MAX_GRID_RESOLUTION as u64).pow(3);
     ensure!(
         nodes <= MAX_FIELD_NODES,
-        "environment.yaml.fields: at most {MAX_FIELD_NODES} total grid nodes"
+        "environment.fields: at most {MAX_FIELD_NODES} total grid nodes"
     );
     ensure!(
         experiment.seed > 0,
-        "experiment.yaml.seed: expected a positive seed"
+        "experiment.seed: expected a positive seed"
     );
     ensure!(
         experiment.threads == 1,
-        "experiment.yaml.threads: the simulator currently supports one thread"
+        "experiment.threads: the simulator currently supports one thread"
     );
     ensure!(
         experiment.steps > 0
             && (1..=experiment.steps).contains(&experiment.snapshot_interval)
             && (f64::from(experiment.steps) * dt).is_finite(),
-        "experiment.yaml: expected finite positive duration and snapshot_interval between 1 and steps"
+        "experiment: expected finite positive duration and snapshot_interval between 1 and steps"
     );
 
     let mut declared = HashSet::new();
     for capability in &experiment.capabilities {
         ensure!(
             CAPABILITIES.contains(&capability.as_str()),
-            "experiment.yaml.capabilities: unsupported capability {capability}"
+            "experiment.capabilities: unsupported capability {capability}"
         );
         ensure!(
             declared.insert(capability.as_str()),
-            "experiment.yaml.capabilities: duplicate capability {capability}"
+            "experiment.capabilities: duplicate capability {capability}"
         );
     }
     let require = |capability: &str, path: &str| {
         ensure!(
             declared.contains(capability),
-            "{path}: declare capability {capability} in experiment.yaml"
+            "{path}: declare capability {capability} in experiment"
         );
         Ok(())
     };
-    require("mechanics", "environment.yaml.bounds_um")?;
-    require("diffusion", "environment.yaml.field")?;
+    require("mechanics", "environment.bounds_um")?;
+    require("diffusion", "environment.field")?;
 
     let mut ids = HashSet::new();
     ensure!(
         !experiment.conditions.is_empty(),
-        "experiment.yaml.conditions: expected at least one condition"
+        "experiment.conditions: expected at least one condition"
     );
     let mut field_supplies = Vec::new();
     for condition in &experiment.conditions {
-        let path = format!("experiment.yaml.conditions[{}]", condition.id);
+        let path = format!("experiment.conditions[{}]", condition.id);
         unique(&mut ids, &condition.id, &path)?;
         // Keep overrides tied to existing rules so a condition changes only the probability.
         for (cell_type, &probability) in &condition.kill_probability_overrides {
@@ -414,8 +414,8 @@ pub fn validate(model: Model) -> Result<ValidatedModel> {
     let mut field_rules = Vec::new();
     let mut types = HashSet::new();
     for cell in &cells.types {
-        let path = format!("cells.yaml.types[{}]", cell.id);
-        unique(&mut types, &cell.id, "cells.yaml.types")?;
+        let path = format!("cells.types[{}]", cell.id);
+        unique(&mut types, &cell.id, "cells.types")?;
         let number_at =
             |value, min, max, key: &str| number(value, min, max, &format!("{path}.{key}"));
         number_at(cell.diameter_um, MIN_CELL_DIAMETER_UM, width, "diameter_um")?;
@@ -585,10 +585,10 @@ pub fn validate(model: Model) -> Result<ValidatedModel> {
     ids.clear();
     ensure!(
         !cells.populations.is_empty(),
-        "cells.yaml.populations: expected at least one population"
+        "cells.populations: expected at least one population"
     );
     for (index, population) in cells.populations.iter().enumerate() {
-        let path = format!("cells.yaml.populations[{index}]");
+        let path = format!("cells.populations[{index}]");
         unique(&mut ids, &population.id, &path)?;
         ensure!(
             types.contains(population.cell_type.as_str()),

@@ -1,0 +1,52 @@
+# The sender and receiver share a cue node. Nutrient uptake tests a separate field.
+ENVIRONMENT:
+    Bounds = [-20, 20] um
+
+    Field cue:
+        Resolution = 5
+        Diffusion = 0 um2/min
+        Decay = 0 1/min
+        Boundary = @FixedConcentration
+
+    Field nutrient:
+        Resolution = 5
+        Diffusion = 0 um2/min
+        Decay = 0.5 1/min
+        Boundary = @FixedConcentration
+
+CELL sender:
+    Diameter = 1 um
+    FieldRule cue:
+        Secrete = 2 uM/min
+    FieldRule nutrient:
+        Consume = 1 uM/min
+
+CELL receiver:
+    Diameter = 1 um
+    FieldRule cue:
+        ArrestBelow = 1 uM
+
+POPULATION senders OF sender:
+    Count = 1
+    Center = [-1, 0, 0] um
+    Radius = 0 um
+
+POPULATION receivers OF receiver:
+    Count = 1
+    Center = [1, 0, 0] um
+    Radius = 0 um
+
+EXPERIMENT:
+    Seed = 42
+    Threads = 1
+    TimeStep = 1 min
+    Steps = 2
+    SnapshotInterval = 1
+
+CONDITION standard:
+    For cue:
+        Initial = 0 uM
+        Boundary = 0 uM
+    For nutrient:
+        Initial = 10 uM
+        Boundary = 10 uM

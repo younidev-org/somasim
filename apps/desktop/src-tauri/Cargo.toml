@@ -10,7 +10,8 @@ tauri-build = { version = "2", features = [] }
 [dependencies]
 anyhow.workspace = true
 serde.workspace = true
-somasim-model.workspace = true
+somasim-project.workspace = true
+tempfile.workspace = true
 somasim-runtime.workspace = true
 tauri = { version = "2", features = [] }
 

@@ -20,7 +20,7 @@ use std::{
 #[derive(Parser)]
 #[command(
     version,
-    about = "Run 3D biological cell simulations from Soma or YAML"
+    about = "Run 3D biological cell simulations from .soma files or .somaproj archives"
 )]
 struct Cli {
     #[command(subcommand)]

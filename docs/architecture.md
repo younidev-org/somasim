@@ -1,6 +1,6 @@
 # Repository layout
 
-The working YAML path stays available while the language and project layers are built. Scaffold files document future ownership. Rust crate scaffolds enter the explicit Cargo workspace when they have buildable targets. Studio scaffolds join the application as their views are implemented.
+New model inputs enter through standalone Soma texts or portable project archives. Scaffold files document future ownership. Rust crate scaffolds enter the explicit Cargo workspace when they have buildable targets. Studio scaffolds join the application as their views are implemented.
 
 ```text
 crates/
@@ -19,8 +19,8 @@ library/
   fields/                   Templates for biological environmental fields
   mechanics/                Versioned defaults for configurable force coefficients
 examples/projects/          Authored .soma project examples
-models/                     Executable YAML fixtures
-schemas/                    YAML model schemas
+models/                     Historical model inputs for provenance
+schemas/                    Historical input schemas
 tests/fixtures/             Parser and independent engine fixtures
 docs/
   engine/                   Numerical behavior and measurements
@@ -97,6 +97,6 @@ Design the force and transport phases with explicit input snapshots and output b
 
 ## Studio and scientific output
 
-Monaco edits the project source and displays diagnostics supplied by the Rust language layer. The project defines populations, named tissue regions, environmental fields, and experiments. A user can reuse a population definition across environments by importing it into a different project or selecting a different configured environment. The engine resolves the same typed geometry and field inputs for CLI and Studio runs.
+Monaco edits the project source and displays diagnostics supplied by the Rust language layer. The project defines populations, named tissue regions, environmental fields, and experiments. A user can reuse a population definition across environments by inserting a template into a different project or selecting a different configured environment. The engine resolves the same typed geometry and field inputs for CLI and Studio runs.
 
 The run index is the common timeline for Studio and scientific exports. vtk.js renders cells, region outlines, and field slices for the selected snapshot. Rust writes full-resolution VTK datasets and time-series indexes for ParaView. The CLI can run and export the project independently of the editor and viewer. Use the [MVP checklist](MVP_CHECKLIST.md) for implementation and acceptance gates.

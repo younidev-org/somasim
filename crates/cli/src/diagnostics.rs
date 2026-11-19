@@ -25,7 +25,7 @@ pub(super) fn print(error: anyhow::Error) {
     let source_error = match error.downcast::<SomaSourceError>() {
         // Only source errors with a verified value location get an annotated report.
         Ok(error) => error,
-        // Preserve existing output for I/O, YAML, and other unannotated failures.
+        // Preserve existing output for I/O and other unannotated failures.
         Err(error) => {
             // Include the cause chain as before.
             eprintln!("Error: {error:?}");

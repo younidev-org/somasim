@@ -1,0 +1,54 @@
+# Overlapping initial values and a local source exercise regional precedence.
+ENVIRONMENT:
+    Bounds = [-20, 20] um
+
+    Field nutrient:
+        Resolution = 5
+        Diffusion = 0 um2/min
+        Decay = 0 1/min
+        Boundary = @FixedConcentration
+
+    Region tissue = Box:
+        Min = [-12, -12, -12] um
+        Max = [12, 12, 12] um
+
+    Region niche = Sphere:
+        Center = [0, 0, 0] um
+        Radius = 4 um
+
+CELL cell:
+    Diameter = 1 um
+    FieldRule nutrient:
+        ArrestBelow = 3 uM
+
+POPULATION colony OF cell:
+    Count = 1
+    Center = [0, 0, 0] um
+    Radius = 0 um
+    Region = niche
+
+EXPERIMENT:
+    Seed = 42
+    Threads = 1
+    TimeStep = 1 min
+    Steps = 2
+    SnapshotInterval = 1
+
+CONDITION supplied:
+    For nutrient:
+        Initial = 0 uM
+        Boundary = 0 uM
+        In tissue:
+            Initial = 1 uM
+        In niche:
+            Initial = 2 uM
+            Source = 2 uM/min
+
+CONDITION unsupplied:
+    For nutrient:
+        Initial = 0 uM
+        Boundary = 0 uM
+        In tissue:
+            Initial = 1 uM
+        In niche:
+            Initial = 2 uM

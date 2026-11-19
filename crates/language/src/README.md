@@ -8,4 +8,4 @@ When investigating a diagnostic, trace its byte span back toward the lexer. Prim
 
 `parse_model_with_diagnostics` returns all structural parser errors in source order and skips lowering when the tree is incomplete. The older standalone entry points expose the first diagnostic for callers that accept a single error.
 
-Use the integration tests in `../tests/parse.rs` to check the public source boundary. Use the CLI parity tests to check that equivalent Soma and YAML inputs produce the same simulation artifacts.
+Use the integration tests in `../tests/parse.rs` to check the public source boundary. Use the runtime integration tests to run authored Soma and verify its scientific artifacts.

@@ -6,7 +6,7 @@ mod results;
 mod simulation;
 mod vtk;
 
-/// Runtime source boundary for standalone Soma or YAML directories.
+/// Runtime source boundary for standalone Soma and project archives.
 pub use input::ModelInput;
 /// Source diagnostics with the original model document for annotated reports.
 pub use input::SomaSourceError;
@@ -15,7 +15,8 @@ pub use results::{Frame, Results};
 use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};
 use somasim_core::SphericalMechanics;
-use somasim_model::{Model, Sources, SphericalCoefficients};
+use somasim_model::{Model, SphericalCoefficients};
+
 use somasim_validator::{ValidatedModel, validate};
 use std::{
     fs::{self, File, OpenOptions},
@@ -27,21 +28,13 @@ use std::{
 const STOP_FILE: &str = ".stop";
 const ENGINE: &str = "rust";
 
-/// Use this entry point when checking editor or CLI input before execution. It adds the
-/// engine’s live-cell budget to schema and numerical validation so oversized initial
-/// populations fail before a run directory is created.
-pub fn validate_sources(sources: &Sources) -> Result<ValidatedModel> {
-    // Decode the original YAML through the shared model before checking world limits.
-    validate_model(Model::parse(sources)?)
-}
-
 /// Validate engine-independent values, then apply the runtime's initial cell budget.
 ///
 /// # Parameters
 /// - `model`: A decoded model whose references and numerical ranges still need checking.
 ///
 /// # Returns
-/// The validated inputs that both source formats pass to the engine.
+/// Validated engine inputs independent of the source container.
 ///
 /// # Errors
 /// Reports model validation failures or an initial population beyond the cell budget.
@@ -164,34 +157,11 @@ pub struct Run {
 }
 
 impl Run {
-    /// Prepare a new directory from the exact supplied source text. Omit the condition to
-    /// select the first declaration. The copied inputs make the run independent of subsequent
-    /// edits, and an existing destination is rejected to protect prior results.
-    pub fn prepare(path: &Path, sources: &Sources, condition: Option<&str>) -> Result<Self> {
-        // Keep the editor and existing Rust callers on their original archive format.
-        Self::prepare_model(
-            path,
-            validate_sources(sources)?,
-            condition,
-            None,
-            |inputs| {
-                for (name, content) in [
-                    ("environment.yaml", &sources.environment),
-                    ("cells.yaml", &sources.cells),
-                    ("experiment.yaml", &sources.experiment),
-                ] {
-                    fs::write(inputs.join(name), content)?;
-                }
-                Ok(())
-            },
-        )
-    }
-
     /// Prepare a run from the captured source and persist its exact authored bytes.
     ///
     /// # Parameters
     /// - `path`: New run directory with an existing parent.
-    /// - `input`: Standalone Soma or legacy YAML source input.
+    /// - `input`: Captured Soma source from a file, archive, or editor.
     /// - `condition`: Optional condition name. Omission selects the first declared one.
     ///
     /// # Returns
@@ -200,43 +170,7 @@ impl Run {
     /// # Errors
     /// Returns validation or archive errors. Invalid source does not create a run directory.
     pub fn prepare_input(path: &Path, input: &ModelInput, condition: Option<&str>) -> Result<Self> {
-        match input {
-            ModelInput::Yaml(sources) => Self::prepare(path, sources, condition),
-            ModelInput::Soma { source, .. } => Self::prepare_model(
-                path,
-                input.validate()?,
-                condition,
-                Some(somasim_language::LANGUAGE_VERSION),
-                |inputs| {
-                    // Archive under a fixed name to keep replay independent of source paths.
-                    fs::write(inputs.join(input::SOMA_SOURCE_FILE), source)?;
-                    Ok(())
-                },
-            ),
-        }
-    }
-
-    /// Create the shared run record and populate its input archive after validation.
-    ///
-    /// # Parameters
-    /// - `path`: New directory to own the run.
-    /// - `model`: Validated settings consumed by the run record.
-    /// - `condition`: Optional condition name.
-    /// - `language_version`: Soma version, or `None` for a YAML archive.
-    /// - `archive`: Writer for the exact authored source within the new input directory.
-    ///
-    /// # Returns
-    /// A prepared run, after the input archive is published.
-    ///
-    /// # Errors
-    /// Reports unknown conditions and I/O failures. Archive failures are recorded as failed runs.
-    fn prepare_model(
-        path: &Path,
-        model: ValidatedModel,
-        condition: Option<&str>,
-        language_version: Option<u32>,
-        archive: impl FnOnce(&Path) -> Result<()>,
-    ) -> Result<Self> {
+        let model = input.validate()?;
         let conditions = &model.experiment.conditions;
         let condition = condition.unwrap_or(&conditions[0].id);
         ensure!(
@@ -279,7 +213,7 @@ impl Run {
                 .iter()
                 .map(|population| population.id.clone())
                 .collect(),
-            language_version,
+            language_version: Some(somasim_language::LANGUAGE_VERSION),
             inputs: "inputs".into(),
             native: "vtk".into(),
             logs: "run.log".into(),
@@ -288,8 +222,8 @@ impl Run {
         let prepare_files = || -> Result<()> {
             let inputs = run.root.join("inputs");
             fs::create_dir(&inputs)?;
-            // Defer format-specific writes until the destination is reserved.
-            archive(&inputs)?;
+            // Capture the source independently of its original file or archive path.
+            fs::write(inputs.join(input::SOMA_SOURCE_FILE), &input.source)?;
             File::create(run.root.join("run.log"))?;
             Ok(())
         };
@@ -384,9 +318,11 @@ impl Run {
     /// publish Running before simulation, and persist the final outcome. Pass a shared atomic
     /// flag for cooperative interruption from the entry point.
     pub fn execute(&self, interrupt: &AtomicBool) -> Result<()> {
+        let archived = self.record()?;
+        ensure!(archived.engine == ENGINE, "archived runs are read-only");
         ensure!(
-            self.record()?.engine == ENGINE,
-            "archived runs are read-only"
+            archived.language_version.is_some(),
+            "this historical run is read-only. Start new runs with a .soma or .somaproj model"
         );
         let _lock = self.lock()?;
         // Re-read under the lock so a stale Prepared record cannot start a second worker.
@@ -399,18 +335,16 @@ impl Run {
         record.engine_version = Some(somasim_core::VERSION.into());
         self.transition(&mut record, Status::Running)?;
         let work = (|| {
-            // The record selects the archived format and version, never the original path.
-            let inputs = self.root.join("inputs");
-            let model = match record.language_version {
-                None => validate_sources(&Sources::read(&inputs)?)?,
-                Some(version) => {
-                    ensure!(
-                        version == somasim_language::LANGUAGE_VERSION,
-                        "unsupported archived Soma language version {version}"
-                    );
-                    ModelInput::read_soma(&inputs.join(input::SOMA_SOURCE_FILE))?.validate()?
-                }
-            };
+            // The record selects the archived version, and only the copied source is read.
+            let version = record
+                .language_version
+                .context("missing archived Soma version")?;
+            ensure!(
+                version == somasim_language::LANGUAGE_VERSION,
+                "unsupported archived Soma language version {version}"
+            );
+            let source = self.root.join("inputs").join(input::SOMA_SOURCE_FILE);
+            let model = ModelInput::read_soma(&source)?.validate()?;
             // Reject a mismatch before executing a prepared run with different force settings.
             let mechanics = RecordedSphericalMechanics::from_model(&model);
             ensure!(

@@ -1,36 +1,12 @@
-//! SomaSim YAML documents and their typed, engine-independent representation.
+//! Typed SomaSim inputs shared by the language, validator, and runtime.
 
 mod microenvironment;
 
 pub use microenvironment::Region;
 
-use anyhow::{Context, Result};
-use serde::{Deserialize, Serialize, de::DeserializeOwned};
-use std::{collections::BTreeMap, fs, path::Path};
-
-/// The three source documents, kept verbatim for the run record and desktop editor.
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct Sources {
-    pub environment: String,
-    pub cells: String,
-    pub experiment: String,
-}
-
-impl Sources {
-    /// Read the three source documents from a model directory. Keep their contents verbatim so
-    /// the editor and run archive can preserve comments and original formatting.
-    pub fn read(dir: &Path) -> Result<Self> {
-        let read = |name| {
-            let path = dir.join(name);
-            fs::read_to_string(&path).with_context(|| format!("reading {}", path.display()))
-        };
-        Ok(Self {
-            environment: read("environment.yaml")?,
-            cells: read("cells.yaml")?,
-            experiment: read("experiment.yaml")?,
-        })
-    }
-}
+use anyhow::Result;
+use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 
 /// Parsed model. Pass this through the validator before generating engine code.
 #[derive(Debug)]
@@ -38,24 +14,6 @@ pub struct Model {
     pub environment: Environment,
     pub cells: Cells,
     pub experiment: Experiment,
-}
-
-impl Model {
-    /// Decode YAML into the shared model representation while retaining the document name in
-    /// diagnostics. Pass the parsed model through validation before resolving references or
-    /// constructing engine state.
-    pub fn parse(sources: &Sources) -> Result<Self> {
-        /// Decode one named document and attach its filename to parser errors. Keeping this
-        /// helper local ensures all three YAML documents use the same error context.
-        fn parse<T: DeserializeOwned>(name: &str, input: &str) -> Result<T> {
-            yaml_serde::from_str(input).with_context(|| format!("parsing {name}"))
-        }
-        Ok(Self {
-            environment: parse("environment.yaml", &sources.environment)?,
-            cells: parse("cells.yaml", &sources.cells)?,
-            experiment: parse("experiment.yaml", &sources.experiment)?,
-        })
-    }
 }
 
 /// A cube with the same lower and upper bound on all three axes.
@@ -275,9 +233,9 @@ impl SphericalCoefficients {
                 // Record the canonical version even when the model omitted it.
                 "biodynamo-sphere-v1",
                 // Use the checked-in data as the single source of preset defaults.
-                yaml_serde::from_str(include_str!(
+                toml::from_str(include_str!(
                     // Share the same defaults between CLI and Studio.
-                    "../../../library/mechanics/biodynamo-sphere-v1.yaml"
+                    "../../../library/mechanics/biodynamo-sphere-v1.toml"
                 ))?,
             )),
             // Reject typos and unsupported versions before starting a run.

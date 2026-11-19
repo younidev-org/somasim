@@ -14,7 +14,7 @@ tests/cell-division-smoke.sh target/release/somasim
 tests/benchmark.sh target/release/somasim
 ```
 
-The [frozen engine baseline](development/baseline.md) describes the reference platform and exact-output check.
+The [seeded replay guide](development/baseline.md) describes the release fixtures and byte-for-byte output check.
 
 The Rust tests cover cell division and mechanics, oxygen diffusion and response, spatial candidates, run supervision, and archived viewer data. The benchmark runs the full tumor and immune example under both conditions and reports wall time, peak RSS, and endpoint counts on Linux. The timer includes simulation and export.
 
@@ -26,10 +26,10 @@ On Linux, put `cargo-nextest`, `hyperfine`, `flamegraph`, and `perf` on your PAT
 
 ```sh
 cargo profile-model
-SOMASIM_PROFILE_MODEL=models/tumor-spheroid SOMASIM_PROFILE_CONDITION=normal cargo profile-model
+SOMASIM_PROFILE_MODEL=models/tumor-spheroid/model.soma SOMASIM_PROFILE_CONDITION=normal cargo profile-model
 ```
 
-The default model is `models/cell-division`. Set `SOMASIM_PROFILE_MODEL` to a path relative to the repository root or an absolute path. Omit `SOMASIM_PROFILE_CONDITION` to use the model's first condition. The existing `cargo profile-division` alias still works.
+The default is the bundled founder division `model.soma`. Set `SOMASIM_PROFILE_MODEL` to a model or project path relative to the repository root or an absolute path. Omit `SOMASIM_PROFILE_CONDITION` to use the model's first condition. The existing `cargo profile-division` alias still works.
 
 The command probes user-space perf recording before benchmarking. Hyperfine then runs one warmup and ten measurements with fresh temporary outputs. Its timings include creating a temporary directory and exporting results. Flamegraph profiles one separate simulation. The command prints its report directory under `runs/`, containing `hyperfine.json`, `perf.data`, `flamegraph.svg`, and the profiled `run/`. Open the 10,000-pixel-wide SVG in a browser.
 
@@ -38,7 +38,7 @@ The command probes user-space perf recording before benchmarking. Hyperfine then
 The profiling alias always builds with release optimizations and debug information under `target/profiling/`. On x86-64 GNU/Linux, it passes `--no-rosegment` to the linker to improve stack unwinding with `lld`.
 
 ```sh
-SOMASIM_PROFILE_MODEL=models/tumor-spheroid \
+SOMASIM_PROFILE_MODEL=models/tumor-spheroid/model.soma \
 SOMASIM_PROFILE_CONDITION=normal \
 cargo profile-model
 ```
@@ -88,6 +88,6 @@ pnpm --dir apps/desktop tauri build --bundles rpm
 pnpm --dir apps/desktop tauri build --bundles deb
 ```
 
-The packages contain the Rust simulator. With `tauri-driver` running under a supported Linux desktop display, `python3 tests/studio-smoke.py /usr/bin/somasim-studio --full` exercises a packaged app. The test uses the bundled YAML examples and checks results, playback, reopening, and cancellation.
+The packages contain the Rust simulator. With `tauri-driver` running under a supported Linux desktop display, `python3 tests/studio-smoke.py /usr/bin/somasim-studio --full` exercises a packaged app. The test uses the bundled Soma examples and checks results, playback, reopening, and cancellation.
 
 Inspect a failed run with `somasim inspect RUN_DIR --logs`. Use a fresh output directory when retrying. To reproduce a seeded simulation, use the same engine build, platform, and input files.

@@ -1,7 +1,0 @@
-# Idealized tissue and sealed extracellular grid.
-schema_version: 1
-bounds_um: [-16, 16]
-regions:
-  - {name: kidney_tissue, shape: box, min_um: [-10, -10, -10], max_um: [10, 10, 10]}
-fields:
-  - {name: nutrient, resolution: 17, diffusion_um2_per_min: 0.25, decay_per_min: 0, boundary_policy: zero_flux}

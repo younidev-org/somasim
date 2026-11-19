@@ -13,29 +13,24 @@ import tempfile
 
 
 REPO = Path(__file__).resolve().parent.parent
-FIXTURES = REPO / "tests/fixtures/engine"
+PROJECTS = REPO / "examples/projects"
 
 
 def measure(cli, fixture, condition, time_step, scale, repeats, root):
     """Run one case with a fixed physical duration and snapshot cadence."""
-    model = root / "model"
-    model.mkdir()
-    experiment = (fixture / "experiment.yaml").read_text()
-    original_step, steps, cadence = (
-        float(re.search(rf"^{key}: (\S+)", experiment, re.M)[1])
-        for key in ("time_step_min", "steps", "snapshot_interval")
-    )
+    model = root / "model.soma"
+    source = (fixture / "model.soma").read_text()
+    original_step = float(re.search(r"^    TimeStep = (\S+) min$", source, re.M)[1])
+    steps = int(re.search(r"^    Steps = (\d+)$", source, re.M)[1])
+    cadence = int(re.search(r"^    SnapshotInterval = (\d+)$", source, re.M)[1])
     for key, value in (
-        ("time_step_min", time_step),
-        ("steps", round(original_step * steps / time_step)),
-        ("snapshot_interval", round(original_step * cadence / time_step)),
+        ("TimeStep", f"{time_step} min"),
+        ("Steps", round(original_step * steps / time_step)),
+        ("SnapshotInterval", round(original_step * cadence / time_step)),
     ):
-        experiment = re.sub(rf"^{key}: .*", f"{key}: {value}", experiment, flags=re.M)
-    (model / "experiment.yaml").write_text(experiment)
-    (model / "environment.yaml").write_bytes((fixture / "environment.yaml").read_bytes())
-    cells = (fixture / "cells.yaml").read_text()
-    (model / "cells.yaml").write_text(
-        re.sub(r"\bcount: (\d+)", lambda match: f"count: {int(match[1]) * scale}", cells)
+        source = re.sub(rf"^    {key} = .*", f"    {key} = {value}", source, flags=re.M)
+    model.write_text(
+        re.sub(r"^    Count = (\d+)$", lambda match: f"    Count = {int(match[1]) * scale}", source, flags=re.M)
     )
 
     wall_seconds, rss_kib = [], []
@@ -81,10 +76,10 @@ def main():
         "max_peak_rss_kib",
     ])
     cases = [
-        (REPO / "models/cell-division", "standard"),
-        (FIXTURES / "mixed-interactions", "standard"),
-        (FIXTURES / "lung-tumor", "supplied"),
-        (FIXTURES / "kidney-bacteria", "supplied"),
+        (PROJECTS / "cell-division", "standard"),
+        (PROJECTS / "mixed-populations", "standard"),
+        (PROJECTS / "tumor-lung", "supplied"),
+        (PROJECTS / "bacteria-kidney", "supplied"),
     ]
     for fixture, condition in cases:
         configurations = [(1.0, 1), (0.5, 1), (0.25, 1), (1.0, 4), (1.0, 16)]
@@ -95,7 +90,7 @@ def main():
             with tempfile.TemporaryDirectory(prefix="somasim-acceptance-") as directory:
                 result = measure(cli, fixture, supply, dt, scale, args.repeats, Path(directory))
             initial, final, arrested, wall, phases, rss = result
-            if fixture.name == "mixed-interactions":
+            if fixture.name == "mixed-populations":
                 assert final == [4 * scale, 0, 4 * scale], final
             elif supply == "unsupplied":
                 assert final == initial == arrested, (initial, final, arrested)

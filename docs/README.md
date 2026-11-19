@@ -11,7 +11,7 @@ Use the [extensive Rust documentation standard](development/source-documentation
 - [MVP checklist](MVP_CHECKLIST.md) defines the release sequence and the final `.soma` Studio workflow.
 - [Repository layout](architecture.md) shows which layers own the language, project format, Rust engine, and Studio. It also identifies scaffold files awaiting implementation.
 - [.soma language implementation](development/soma-language.md) specifies the grammar, parser, lowering, diagnostics, and acceptance checks for v0.5.
-- [Model guide](model.md) describes the working YAML development fixtures and their biological rules.
+- [Historical model guide](model.md) documents the original fixture settings and biological rules.
 - [Future ideas](future-ideas.md) describes how a tissue simulation could exchange chemicals and cells with its surroundings.
 
 ## Engine reference

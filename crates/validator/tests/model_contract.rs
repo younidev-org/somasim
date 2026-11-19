@@ -1,192 +1,142 @@
-//! Exercises model loading and validation through the API shared by both entry points.
+//! Check the shared validator using models lowered from authored Soma fixtures.
 
-use somasim_model::{Model, Sources};
+use somasim_language::parse_model;
+use somasim_model::{Model, SphericalMechanics};
 use somasim_validator::validate;
 
-/// Load the checked-in spheroid model as a known-good starting point. Mutation tests change
-/// one part at a time so failures can be tied to the targeted constraint.
-fn example() -> Sources {
-    Sources {
-        environment: include_str!("../../../models/tumor-spheroid/environment.yaml").into(),
-        cells: include_str!("../../../models/tumor-spheroid/cells.yaml").into(),
-        experiment: include_str!("../../../models/tumor-spheroid/experiment.yaml").into(),
-    }
+const TUMOR: &str = include_str!("../../../models/tumor-spheroid/model.soma");
+const SIGNALING: &str = include_str!("../../../tests/fixtures/language/signaling.soma");
+const REGIONAL: &str = include_str!("../../../tests/fixtures/language/regional-fields.soma");
+
+/// Check the shared diagnostic for an invalid numerical or model-level setting.
+fn rejects(model: Model, expected: &str) {
+    let error = validate(model).unwrap_err();
+    assert!(format!("{error:#}").contains(expected), "{error:#}");
 }
 
-/// Validate the baseline spheroid and inspect its configuration. This protects the established
-/// two-condition workflow against validation changes.
+/// Both authored supplies must resolve against the same populations.
 #[test]
 fn accepts_the_two_spheroid_conditions() {
-    let model = validate(Model::parse(&example()).unwrap()).unwrap();
+    let model = validate(parse_model(TUMOR).unwrap()).unwrap();
     assert_eq!(model.cells.populations[0].count, 1000);
     assert_eq!(model.experiment.conditions.len(), 2);
 }
 
-/// Supply a population whose type is absent from the model. The failure should identify the
-/// unresolved reference before runtime can index population rules.
+/// The validator also protects callers that construct or edit a lowered model directly.
 #[test]
-fn rejects_unknown_cell_references() {
-    let mut sources = example();
-    sources.cells = sources
-        .cells
-        .replace("cell_type: tumor", "cell_type: missing");
-    let error = validate(Model::parse(&sources).unwrap()).unwrap_err();
-    assert!(error.to_string().contains("populations[0].cell_type"));
+fn rejects_unknown_references_and_missing_supply() {
+    let mut model = parse_model(TUMOR).unwrap();
+    model.cells.populations[0].cell_type = "missing".into();
+    rejects(model, "populations[0].cell_type");
+
+    let mut model = parse_model(SIGNALING).unwrap();
+    model.cells.types[0].field_rules[0].field = "unknown".into();
+    rejects(model, "unknown field unknown");
+
+    let mut model = parse_model(SIGNALING).unwrap();
+    let supplies = model.experiment.conditions[0].fields.as_mut().unwrap();
+    let supply = supplies.remove("nutrient").unwrap();
+    supplies.insert("unknown".into(), supply);
+    rejects(model, "missing nutrient");
 }
 
-/// Pass an unsupported YAML behavior key to parsing. A strict parse prevents misspelled rules
-/// from silently changing the simulation.
-#[test]
-fn rejects_unknown_behavior_fields() {
-    let mut sources = example();
-    sources.cells = sources.cells.replace("movement_um:", "chemotaxis:");
-    let error = Model::parse(&sources).unwrap_err();
-    let message = format!("{error:#}");
-    assert!(message.contains("cells.yaml") && message.contains("chemotaxis"));
-}
-
-/// Use an excessive diffusion coefficient in an otherwise valid model. The validator must
-/// reject it before field allocation or stepping.
+/// Catch an excessive diffusion coefficient and exact equality at the engine's strict limit.
 #[test]
 fn rejects_unstable_diffusion() {
-    let mut sources = example();
-    sources.environment = sources
-        .environment
-        .replace("diffusion_um2_per_min: 20", "diffusion_um2_per_min: 10000");
-    let error = validate(Model::parse(&sources).unwrap()).unwrap_err();
-    assert!(error.to_string().contains("diffusion_um2_per_min"));
+    let excessive = TUMOR.replace("Diffusion = 20 um2/min", "Diffusion = 10000 um2/min");
+    rejects(parse_model(&excessive).unwrap(), "diffusion_um2_per_min");
+
+    let mut model = parse_model(TUMOR).unwrap();
+    model.environment.bounds_um = [-3, 3];
+    let field = &mut model.environment.fields.as_mut().unwrap()[0];
+    field.resolution = 3;
+    field.diffusion_um2_per_min = 1.5;
+    field.decay_per_min = 0.0;
+    rejects(model, "diffusion_um2_per_min");
 }
 
-/// Set diffusion exactly at the engine’s strict limit. This catches disagreement between model
-/// acceptance and the field constructor.
-#[test]
-fn rejects_diffusion_at_the_engines_strict_stability_limit() {
-    let mut sources = example();
-    sources.environment = sources
-        .environment
-        .replace("[-100, 100]", "[-3, 3]")
-        .replace("resolution: 18", "resolution: 3")
-        .replace("diffusion_um2_per_min: 20", "diffusion_um2_per_min: 1.5")
-        .replace("decay_per_min: 0.005", "decay_per_min: 0");
-    sources.cells = sources
-        .cells
-        .replace("diameter_um: 8", "diameter_um: 4")
-        .replace("diameter_um: 7", "diameter_um: 4")
-        .replace("divide_at_um: 10", "divide_at_um: 5")
-        .replace("radius_um: 10", "radius_um: 2")
-        .replace("radius_um: 48", "radius_um: 2")
-        .replace("radius_um: 68", "radius_um: 2");
-    let error = validate(Model::parse(&sources).unwrap()).unwrap_err();
-    assert!(error.to_string().contains("diffusion_um2_per_min"));
-}
-
-/// Break field references and condition coverage in separate cases. Every rule and active
-/// supply must resolve before the engine uses declaration slots.
-#[test]
-fn rejects_unknown_field_rules_and_missing_condition_supplies() {
-    let fixture = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../tests/fixtures/engine/signaling");
-    let mut sources = Sources::read(&fixture).unwrap();
-    sources.cells = sources.cells.replace("field: cue", "field: unknown");
-    let error = validate(Model::parse(&sources).unwrap()).unwrap_err();
-    assert!(error.to_string().contains("unknown field unknown"));
-
-    let mut sources = Sources::read(&fixture).unwrap();
-    sources.experiment = sources.experiment.replace("nutrient:", "unknown:");
-    let error = validate(Model::parse(&sources).unwrap()).unwrap_err();
-    assert!(error.to_string().contains("missing nutrient"));
-}
-
-/// Accept a tangent founder envelope, then reject unresolved names and a protruding seed. The
-/// pair of cases distinguishes closed containment from an unchecked center-only test.
+/// Closed containment accepts tangency and rejects protruding seed envelopes.
 #[test]
 fn rejects_invalid_region_references_and_seed_geometry() {
-    let fixture = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../tests/fixtures/engine/regional-fields");
-    let sources = Sources::read(&fixture).unwrap();
-    // The seed radius plus the founder radius is exactly the region radius.
-    let tangent = Sources {
-        cells: sources.cells.replace("radius_um: 0", "radius_um: 3.5"),
-        environment: sources.environment.clone(),
-        experiment: sources.experiment.clone(),
-    };
-    validate(Model::parse(&tangent).unwrap()).unwrap();
-    for (cells, experiment, expected) in [
-        (
-            sources.cells.replace("region: niche", "region: unknown"),
-            sources.experiment.clone(),
-            "unknown region unknown",
-        ),
-        (
-            sources.cells.replace("radius_um: 0", "radius_um: 4"),
-            sources.experiment.clone(),
-            "seeded sphere plus cell radius",
-        ),
-        (
-            sources.cells.clone(),
-            sources
-                .experiment
-                .replace("region: niche", "region: unknown"),
-            "regions[unknown]: unknown region",
-        ),
-    ] {
-        let input = Sources {
-            environment: sources.environment.clone(),
-            cells,
-            experiment,
-        };
-        let error = validate(Model::parse(&input).unwrap()).unwrap_err();
-        assert!(error.to_string().contains(expected), "{error}");
-    }
+    let tangent = REGIONAL.replace("Radius = 0 um", "Radius = 3.5 um");
+    validate(parse_model(&tangent).unwrap()).unwrap();
+    let protruding = REGIONAL.replace("Radius = 0 um", "Radius = 4 um");
+    rejects(
+        parse_model(&protruding).unwrap(),
+        "seeded sphere plus cell radius",
+    );
+
+    let mut model = parse_model(REGIONAL).unwrap();
+    model.cells.populations[0].region = Some("unknown".into());
+    rejects(model, "unknown region unknown");
+
+    let mut model = parse_model(REGIONAL).unwrap();
+    model.experiment.conditions[0]
+        .fields
+        .as_mut()
+        .unwrap()
+        .get_mut("nutrient")
+        .unwrap()
+        .regions[0]
+        .region = "unknown".into();
+    rejects(model, "regions[unknown]: unknown region");
 }
 
-/// Supply ambiguous rate units or an amount conversion outside the supported numeric range.
-/// Validation must reject both before the runtime constructs per-step exchange rules.
+/// Protect unit conversion for models assembled in Rust and for rates authored in Soma.
 #[test]
 fn rejects_ambiguous_or_unrepresentable_field_exchange_rates() {
-    let fixture = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../tests/fixtures/engine/signaling");
-    for (replacement, expected) in [
+    let mut ambiguous = parse_model(SIGNALING).unwrap();
+    ambiguous.cells.types[0].field_rules[0].secrete_fmol_per_min = Some(0.001);
+    rejects(
+        ambiguous,
+        "use only one of secrete_um_per_min and secrete_fmol_per_min",
+    );
+
+    for (rate, expected) in [
         (
-            "secrete_um_per_min: 0, secrete_fmol_per_min: 0.001",
-            "use only one of secrete_um_per_min and secrete_fmol_per_min",
-        ),
-        (
-            "secrete_fmol_per_min: -1",
+            "-1 fmol/min",
             "secrete_fmol_per_min: expected a finite value",
         ),
         (
-            "secrete_fmol_per_min: 1e308",
+            "1e308 fmol/min",
             "exchange per step must be finite after unit conversion",
         ),
     ] {
-        let mut sources = Sources::read(&fixture).unwrap();
-        sources.cells = sources.cells.replace("secrete_um_per_min: 2", replacement);
-        let error = validate(Model::parse(&sources).unwrap()).unwrap_err();
-        assert!(error.to_string().contains(expected), "{error:#}");
+        let source = SIGNALING.replace("Secrete = 2 uM/min", &format!("Secrete = {rate}"));
+        rejects(parse_model(&source).unwrap(), expected);
     }
 }
 
-/// Reject unsupported preset versions and unsafe coefficients before a simulation starts.
-///
-/// # Panics
-/// Panics if invalid settings are accepted or the error lacks the relevant setting.
+/// The typed engine still validates force settings while Soma uses positional contact.
 #[test]
 fn rejects_invalid_spherical_presets_and_overrides() {
-    for (override_yaml, expected) in [
-        ("preset: unknown-v2", "unknown spherical mechanics preset"),
+    for (preset, margin, repulsion, attraction, expected) in [
         (
-            "interaction_margin_um: -1",
+            Some("unknown-v2"),
+            1.5,
+            2.0,
+            1.0,
+            "unknown spherical mechanics preset",
+        ),
+        (
+            None,
+            -1.0,
+            2.0,
+            1.0,
             "spherical_mechanics.interaction_margin_um",
         ),
-        ("repulsion: .inf", "spherical_mechanics.repulsion"),
-        ("attraction: 1e13", "spherical_mechanics.attraction"),
+        (None, 1.5, -1.0, 1.0, "spherical_mechanics.repulsion"),
+        (None, 1.5, 2.0, 1e13, "spherical_mechanics.attraction"),
     ] {
-        let mut sources = example();
-        sources.experiment.push_str(&format!(
-            "\nspherical_mechanics: {{adherence: 0, max_displacement_um: 0.25, {override_yaml}}}\n"
-        ));
-        let error = validate(Model::parse(&sources).unwrap()).unwrap_err();
-        assert!(error.to_string().contains(expected), "{error}");
+        let mut model = parse_model(TUMOR).unwrap();
+        model.experiment.spherical_mechanics = Some(SphericalMechanics {
+            preset: preset.map(str::to_owned),
+            interaction_margin_um: Some(margin),
+            repulsion: Some(repulsion),
+            attraction: Some(attraction),
+            adherence: 0.0,
+            max_displacement_um: 0.25,
+        });
+        rejects(model, expected);
     }
 }

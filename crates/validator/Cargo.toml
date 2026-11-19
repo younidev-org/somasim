@@ -8,3 +8,6 @@ license.workspace = true
 anyhow.workspace = true
 somasim-model.workspace = true
 somasim-core = { path = "../core" }
+
+[dev-dependencies]
+somasim-language = { path = "../language" }

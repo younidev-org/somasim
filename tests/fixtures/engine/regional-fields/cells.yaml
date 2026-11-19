@@ -1,8 +1,0 @@
-schema_version: 1
-types:
-  - id: cell
-    diameter_um: 1
-    field_rules:
-      - {field: nutrient, arrest_below_um: 3}
-populations:
-  - {id: colony, cell_type: cell, count: 1, center_um: [0, 0, 0], radius_um: 0, region: niche}

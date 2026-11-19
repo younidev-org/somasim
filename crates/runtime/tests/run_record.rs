@@ -1,28 +1,26 @@
 //! The run record must preserve sources and report failures for later inspection.
 
-use somasim_model::Sources;
-use somasim_runtime::{Run, Status};
-use std::{fs, path::Path};
+use somasim_runtime::{ModelInput, Run, Status};
+use std::fs;
 
 /// Prepare a run and check the recorded inputs against the source text. A second attempt at
 /// the same path must fail so existing scientific output cannot be overwritten.
 #[test]
 fn preparation_preserves_inputs_and_never_reuses_a_run_directory() {
-    let model = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../models/tumor-spheroid");
-    let sources = Sources::read(&model).unwrap();
+    let sources = founder_input();
     let tmp = tempfile::tempdir().unwrap();
     let path = tmp.path().join("run");
-    let run = Run::prepare(&path, &sources, Some("normal")).unwrap();
+    let run = Run::prepare_input(&path, &sources, Some("standard")).unwrap();
     let record = run.record().unwrap();
     assert_eq!(record.status, Status::Prepared);
-    assert_eq!(record.condition, "normal");
+    assert_eq!(record.condition, "standard");
     assert_eq!(record.seed, 42);
     assert_eq!(
-        fs::read_to_string(path.join("inputs/cells.yaml")).unwrap(),
-        sources.cells
+        fs::read_to_string(path.join("inputs/model.soma")).unwrap(),
+        sources.source
     );
-    assert!(Run::prepare(&path, &sources, Some("reduced")).is_err());
-    assert_eq!(run.record().unwrap().condition, "normal");
+    assert!(Run::prepare_input(&path, &sources, Some("standard")).is_err());
+    assert_eq!(run.record().unwrap().condition, "standard");
     assert!(run.stop().is_err());
 }
 
@@ -32,13 +30,13 @@ fn preparation_preserves_inputs_and_never_reuses_a_run_directory() {
 fn opens_archived_results_without_an_engine_installation() {
     let tmp = tempfile::tempdir().unwrap();
     let path = tmp.path();
-    let model = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../models/cell-division");
-    let sources = Sources::read(&model).unwrap();
-    let run = Run::prepare(&path.join("run"), &sources, None).unwrap();
+    let sources = founder_input();
+    let run = Run::prepare_input(&path.join("run"), &sources, None).unwrap();
     let path = run.path();
     let mut record = serde_json::to_value(run.record().unwrap()).unwrap();
     record["engine"] = serde_json::json!("container");
     record["status"] = serde_json::json!("succeeded");
+    record.as_object_mut().unwrap().remove("language_version");
     record["native"] = serde_json::json!("untrusted-path");
     fs::write(path.join("run.json"), record.to_string()).unwrap();
     fs::create_dir(path.join("results")).unwrap();
@@ -67,20 +65,14 @@ fn opens_archived_results_without_an_engine_installation() {
 /// supervisor creates a run directory or hands anything to the engine.
 #[test]
 fn invalid_time_step_is_rejected_before_run_preparation() {
-    let model = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../models/cell-division");
-    let mut sources = Sources::read(&model).unwrap();
-    let step_line = sources
-        .experiment
-        .lines()
-        .find(|line| line.starts_with("time_step_min:"))
-        .unwrap();
-    sources.experiment = sources
-        .experiment
-        .replacen(step_line, "time_step_min: 0", 1);
+    let mut sources = founder_input();
+    sources.source = sources
+        .source
+        .replace("TimeStep = 1 min", "TimeStep = 0 min");
     let work = tempfile::tempdir().unwrap();
     let output = work.path().join("run");
 
-    let result = Run::prepare(&output, &sources, None);
+    let result = Run::prepare_input(&output, &sources, None);
 
     assert!(result.is_err_and(|error| format!("{error:#}").contains("time_step_min")));
     assert!(!output.exists());
@@ -90,12 +82,13 @@ fn invalid_time_step_is_rejected_before_run_preparation() {
 /// timestamps, field summaries, stable cell IDs, and population slots.
 #[test]
 fn completed_run_reopens_with_resolved_configuration() {
-    let fixture = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../tests/fixtures/engine/coupled-acceptance");
-    let sources = Sources::read(&fixture).unwrap();
+    let sources = ModelInput {
+        source: include_str!("../../../tests/fixtures/language/coupled.soma").into(),
+        label: "coupled.soma".into(),
+    };
     let work = tempfile::tempdir().unwrap();
     let path = work.path().join("run");
-    let run = Run::prepare(&path, &sources, None).unwrap();
+    let run = Run::prepare_input(&path, &sources, None).unwrap();
     run.execute(&std::sync::atomic::AtomicBool::new(false))
         .unwrap();
 
@@ -130,5 +123,13 @@ fn completed_run_reopens_with_resolved_configuration() {
             assert_eq!(cell.id, Some(slot as u64 + 1));
             assert_eq!(cell.population, slot);
         }
+    }
+}
+
+/// Use the standalone authored founder for supervision and archive compatibility checks.
+fn founder_input() -> ModelInput {
+    ModelInput {
+        source: include_str!("../../language/examples/founder.soma").into(),
+        label: "founder.soma".into(),
     }
 }

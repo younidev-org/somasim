@@ -66,15 +66,19 @@ fn profile_model() -> Result<()> {
     let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let model = match env::var_os("SOMASIM_PROFILE_MODEL") {
         Some(path) => repo.join(path),
-        None => repo.join("models/cell-division"),
+        None => repo.join("examples/projects/cell-division/model.soma"),
     };
     // Resolve before starting either tool because their working directories differ.
     let model = model
         .canonicalize()
-        .with_context(|| format!("opening model directory {}", model.display()))?;
+        .with_context(|| format!("opening Soma model {}", model.display()))?;
     ensure!(
-        model.is_dir(),
-        "expected a model directory, got {}",
+        model.is_file()
+            && matches!(
+                model.extension().and_then(|ext| ext.to_str()),
+                Some("soma" | "somaproj")
+            ),
+        "expected a .soma or .somaproj model, got {}",
         model.display()
     );
     let condition = env::var_os("SOMASIM_PROFILE_CONDITION").filter(|value| !value.is_empty());

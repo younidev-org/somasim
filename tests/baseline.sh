@@ -1,25 +1,29 @@
 #!/usr/bin/env bash
-# Verify frozen inputs and deterministic outputs from the release CLI.
+# Verify exact replay from the release CLI using the authored Soma workloads.
 set -euo pipefail
 export LC_ALL=C
 
 cli="$(realpath "${1:-target/release/somasim}")"
-fixtures="$(cd "$(dirname "${BASH_SOURCE[0]}")/fixtures/baseline" && pwd)"
+repo="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 work="$(mktemp -d)"
 trap 'rm -rf -- "$work"' EXIT
 
 check() {
     local name="$1" model="$2" condition="$3"
-    local run="$work/$name"
-    "$cli" run "$fixtures/$model" "$run" --condition "$condition"
-    (
-        cd "$run"
-        find inputs results vtk -type f -print0 | sort -z | xargs -0 sha256sum
-    ) > "$work/$name.sha256"
-    diff -u "$fixtures/$name.sha256" "$work/$name.sha256"
-    printf '%s: inputs, JSON, CSV, and VTK match the frozen baseline\n' "$name"
+    local trial run
+    for trial in first replay; do
+        run="$work/$name-$trial"
+        "$cli" run "$repo/$model" "$run" --condition "$condition"
+        (
+            cd "$run"
+            find inputs results vtk -type f -print0 | sort -z | xargs -0 sha256sum
+            sha256sum resolved.json
+        ) > "$work/$name-$trial.sha256"
+    done
+    diff -u "$work/$name-first.sha256" "$work/$name-replay.sha256"
+    printf '%s: resolved inputs, JSON, CSV, and VTK match on replay\n' "$name"
 }
 
-check division cell-division standard
-check normal tumor-spheroid normal
-check reduced tumor-spheroid reduced
+check division examples/projects/cell-division/model.soma standard
+check normal models/tumor-spheroid/model.soma normal
+check reduced models/tumor-spheroid/model.soma reduced

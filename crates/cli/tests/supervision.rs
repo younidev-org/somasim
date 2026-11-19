@@ -1,13 +1,40 @@
-//! Exercises cancellation through the CLI and the persistent run record.
+//! Exercise run supervision and compatibility through the production runtime.
 
 use serde_json::Value;
+use somasim_runtime::{ModelInput, Run};
 use std::{
     fs,
     path::Path,
     process::{Command, Stdio},
+    sync::atomic::AtomicBool,
     thread,
     time::{Duration, Instant},
 };
+
+/// A record from before Soma source versioning remains inspectable. Reject starting it
+/// before reserving a lock or changing its recorded status.
+#[test]
+fn historical_rust_run_is_inspectable_and_read_only() {
+    let temp = tempfile::tempdir().unwrap();
+    let path = temp.path().join("run");
+    let input = ModelInput {
+        source: include_str!("../../language/examples/founder.soma").into(),
+        label: "founder.soma".into(),
+    };
+    Run::prepare_input(&path, &input, None).unwrap();
+    let mut legacy = record(&path).unwrap();
+    legacy.as_object_mut().unwrap().remove("language_version");
+    let unchanged = serde_json::to_vec(&legacy).unwrap();
+    let metadata = path.join("run.json");
+    fs::write(&metadata, &unchanged).unwrap();
+
+    assert!(cli().arg("inspect").arg(&path).status().unwrap().success());
+    let run = Run::open(&path).unwrap();
+    let error = run.execute(&AtomicBool::new(false)).unwrap_err();
+    assert!(error.to_string().contains("historical run is read-only"));
+    assert_eq!(fs::read(metadata).unwrap(), unchanged);
+    assert!(!path.join(".lock").exists());
+}
 
 /// Construct a command using Cargo’s compiled CLI path. This lets the supervision test spawn
 /// the exact binary under test regardless of the current working directory.
@@ -27,30 +54,13 @@ fn record(run: &Path) -> Option<Value> {
 fn stop_cancels_a_running_simulation() {
     let tmp = tempfile::tempdir().unwrap();
     let run = tmp.path().join("run");
-    let model = tmp.path().join("model");
-    fs::create_dir(&model).unwrap();
-    let input = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../models/cell-division");
-    fs::copy(
-        input.join("environment.yaml"),
-        model.join("environment.yaml"),
-    )
-    .unwrap();
-    let cells = fs::read_to_string(input.join("cells.yaml")).unwrap();
-    fs::write(
-        model.join("cells.yaml"),
-        cells
-            .replace("growth_um3_per_min: 16", "growth_um3_per_min: 0")
-            .replace("    divide_at_um: 10\n", ""),
-    )
-    .unwrap();
-    let experiment = fs::read_to_string(input.join("experiment.yaml")).unwrap();
-    fs::write(
-        model.join("experiment.yaml"),
-        experiment
-            .replace("steps: 120", "steps: 100000000")
-            .replace("snapshot_interval: 2", "snapshot_interval: 100000000"),
-    )
-    .unwrap();
+    let model = tmp.path().join("model.soma");
+    let source = include_str!("../../language/examples/founder.soma")
+        .replace("Growth = 16 um3/min", "Growth = 0 um3/min")
+        .replace("    DivideAt = 10 um\n", "")
+        .replace("Steps = 120", "Steps = 100000000")
+        .replace("SnapshotInterval = 2", "SnapshotInterval = 100000000");
+    fs::write(&model, source).unwrap();
     let mut child = cli()
         .arg("run")
         .arg(model)

@@ -1,29 +1,32 @@
-// Studio's YAML editing, run supervision, and saved-result workflow.
+// Studio's Soma editing, run supervision, and saved-result workflow.
 
 import { invoke } from "@tauri-apps/api/core";
 import { useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { CellViewer } from "./CellViewer";
 import { Counts } from "./Counts";
-import type { Frame, Inspection, Results, Sources, Status } from "./types";
+import type { Frame, Inspection, Results, Status } from "./types";
 import "./style.css";
 
-const files = ["environment", "cells", "experiment"] as const;
 const examples = [
   { id: "cell-division", name: "Cell division", description: "Follow one cell as it grows and divides over 120 minutes." },
   { id: "oxygen-spheroid", name: "Oxygen-limited spheroid", description: "Compare growth and arrest in a small tumor colony." },
-  { id: "assignment-2", name: "Assignment 2 simulation", description: "Compare normal oxygen, reduced oxygen, and disabled immune killing." },
+  { id: "assignment-2", name: "Assignment 2 simulation", description: "Compare tumor growth under normal and reduced oxygen." },
+  { id: "assignment-2-no-killing", name: "Assignment 2 without killing", description: "Keep the immune population and disable contact killing." },
   { id: "tumor-spheroid", name: "Tumor spheroid", description: "Compare tumor growth and immune interactions under two oxygen supplies." },
-  { id: "renal-tumor", name: "Renal tumor microenvironment", description: "Test local immune killing and compare growth with and without a regional oxygen source." },
+  { id: "renal-tumor", name: "Renal tumor microenvironment", description: "Compare local immune removal and regional oxygen supply." },
+  { id: "oxygen-limited-growth", name: "Oxygen-limited growth", description: "Compare growth under two oxygen supplies." },
+  { id: "mixed-populations", name: "Mixed populations", description: "Compare the fate of nearby and distant target cells." },
+  { id: "tumor-lung", name: "Tumor in lung tissue", description: "Compare growth with and without a regional oxygen source." },
+  { id: "bacteria-kidney", name: "Bacteria in kidney tissue", description: "Compare growth with and without a regional nutrient source." },
 ] as const;
 
 const finished = (status: Status) => ["succeeded", "failed", "cancelled"].includes(status);
 
 function App() {
-  const [sources, setSources] = useState<Sources>({ environment: "", cells: "", experiment: "" });
+  const [source, setSource] = useState("");
   const [exampleId, setExampleId] = useState<string>(examples[0].id);
   const [speed, setSpeed] = useState(1);
-  const [file, setFile] = useState<(typeof files)[number]>("environment");
   const [modelPath, setModelPath] = useState("");
   const [openPath, setOpenPath] = useState("");
   const [runPath, setRunPath] = useState("");
@@ -40,25 +43,25 @@ function App() {
   const [notice, setNotice] = useState("");
   const [error, setError] = useState("");
 
-  function load(sources: Sources) {
-    setSources(sources);
+  function load(source: string) {
+    setSource(source);
     setValidated(false);
     setNotice("");
   }
 
-  async function validateSources(input: Sources) {
+  async function validateSource(input: string) {
     setValidated(false);
     setNotice("");
-    const options = await invoke<string[]>("validate_model", { sources: input });
+    const options = await invoke<string[]>("validate_model", { source: input });
     setConditions(options);
     setCondition(previous => options.includes(previous) ? previous : options[0]);
     setValidated(true);
   }
 
   async function loadExample(model: string) {
-    const input = await invoke<Sources>("example", { model });
+    const input = await invoke<string>("example", { model });
     load(input);
-    await validateSources(input);
+    await validateSource(input);
   }
 
   async function action(task: () => Promise<void>) {
@@ -183,7 +186,7 @@ function App() {
             </label>}
             <div className="run-actions">
               <button className="primary" disabled={busy || active || !validated} onClick={() => void action(async () => {
-                const path = await invoke<string>("launch", { sources, condition });
+                const path = await invoke<string>("launch", { source, condition });
                 showRun(path);
                 setActive(true);
                 setNotice("");
@@ -201,29 +204,26 @@ function App() {
 
           <details className="panel editor">
             <summary>Model editor</summary>
-            <label htmlFor="model-path">Model directory</label>
-            <input id="model-path" value={modelPath} onChange={event => setModelPath(event.target.value)} placeholder="/path/to/model" />
+            <label htmlFor="model-path">Model file</label>
+            <input id="model-path" value={modelPath} onChange={event => setModelPath(event.target.value)} placeholder="/path/to/model.soma or project.somaproj" />
             <div className="button-row">
               <button disabled={busy || !modelPath.trim()} onClick={() => void action(async () => {
-                load(await invoke<Sources>("open_model", { path: modelPath }));
+                load(await invoke<string>("open_model", { path: modelPath }));
                 setExampleId("");
               })}>Open</button>
               <button disabled={busy || !modelPath.trim()} onClick={() => void action(async () => {
-                await invoke("save_copy", { path: modelPath, sources });
+                await invoke("save_copy", { path: modelPath, source });
                 setNotice("Model copy saved.");
               })}>Save as new copy</button>
             </div>
-            <div className="files" aria-label="Model files">
-              {files.map(name => <button key={name} aria-pressed={name === file} onClick={() => setFile(name)}>{name}.yaml</button>)}
-            </div>
-            <textarea aria-label={`${file}.yaml`} spellCheck={false} disabled={busy} value={sources[file]} onChange={event => {
-              setSources({ ...sources, [file]: event.target.value });
+            <textarea aria-label="Soma source" spellCheck={false} disabled={busy} value={source} onChange={event => {
+              setSource(event.target.value);
               setValidated(false);
               setNotice("");
             }} />
             <div className="button-row">
               <button disabled={busy} onClick={() => void action(async () => {
-                await validateSources(sources);
+                await validateSource(source);
                 setNotice("Model validated.");
               })}>Validate</button>
               {example && <button disabled={busy} onClick={() => void action(() => loadExample(example.id))}>Reset example</button>}

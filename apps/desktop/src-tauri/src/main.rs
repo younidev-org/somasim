@@ -2,10 +2,12 @@
 
 use anyhow::{Context, Result, ensure};
 use serde::Serialize;
-use somasim_model::Sources;
-use somasim_runtime::{Frame, Record, Results, Run, validate_sources};
+use somasim_project::{EXTENSION, Project};
+use somasim_runtime::{Frame, ModelInput, Record, Results, Run};
 use std::{
     fs,
+    io::Write,
+    path::Path,
     path::PathBuf,
     process::Command,
     sync::{
@@ -24,77 +26,118 @@ fn ipc<T>(result: Result<T>) -> Ipc<T> {
     result.map_err(|error| format!("{error:#}"))
 }
 
-/// Load an editable model by its bundled example ID. The YAML text is embedded at build time
-/// so examples work in installed copies of Studio without a repository checkout.
+/// Load the authored source for a bundled example. Embed standalone models and
+/// the source of sample archives so Studio works offline in installed builds.
+///
+/// # Parameters
+/// - `model`: Bundled example identifier.
+///
+/// # Returns
+/// Editable Soma source.
+///
+/// # Errors
+/// Reports an unknown example.
 #[tauri::command]
-fn example(model: &str) -> Ipc<Sources> {
-    // Bundle the same editable files used by the CLI and regression tests.
-    let (environment, cells, experiment) = match model {
-        "cell-division" => (
-            include_str!("../../../../models/cell-division/environment.yaml"),
-            include_str!("../../../../models/cell-division/cells.yaml"),
-            include_str!("../../../../models/cell-division/experiment.yaml"),
-        ),
-        "oxygen-spheroid" => (
-            include_str!("../../../../models/oxygen-spheroid/environment.yaml"),
-            include_str!("../../../../models/oxygen-spheroid/cells.yaml"),
-            include_str!("../../../../models/oxygen-spheroid/experiment.yaml"),
-        ),
-        "assignment-2" => (
-            include_str!("../../../../models/assignment-2/environment.yaml"),
-            include_str!("../../../../models/assignment-2/cells.yaml"),
-            include_str!("../../../../models/assignment-2/experiment.yaml"),
-        ),
-        "tumor-spheroid" => (
-            include_str!("../../../../models/tumor-spheroid/environment.yaml"),
-            include_str!("../../../../models/tumor-spheroid/cells.yaml"),
-            include_str!("../../../../models/tumor-spheroid/experiment.yaml"),
-        ),
-        "renal-tumor" => (
-            include_str!("../../../../models/renal-tumor/environment.yaml"),
-            include_str!("../../../../models/renal-tumor/cells.yaml"),
-            include_str!("../../../../models/renal-tumor/experiment.yaml"),
-        ),
-        _ => return Err("Unknown bundled example".into()),
-    };
-    Ok(Sources {
-        environment: environment.into(),
-        cells: cells.into(),
-        experiment: experiment.into(),
-    })
+fn example(model: &str) -> Ipc<&'static str> {
+    // Keep the example IDs synchronized with the Studio selector.
+    match model {
+        "cell-division" => Ok(include_str!(
+            "../../../../examples/projects/cell-division/model.soma"
+        )),
+        "oxygen-spheroid" => Ok(include_str!(
+            "../../../../models/oxygen-spheroid/model.soma"
+        )),
+        "assignment-2" => Ok(include_str!("../../../../models/assignment-2/model.soma")),
+        "assignment-2-no-killing" => Ok(include_str!(
+            "../../../../models/assignment-2/no-killing.soma"
+        )),
+        "tumor-spheroid" => Ok(include_str!("../../../../models/tumor-spheroid/model.soma")),
+        "renal-tumor" => Ok(include_str!("../../../../models/renal-tumor/model.soma")),
+        "oxygen-limited-growth" => Ok(include_str!(
+            "../../../../examples/projects/oxygen-limited-growth/model.soma"
+        )),
+        "mixed-populations" => Ok(include_str!(
+            "../../../../examples/projects/mixed-populations/model.soma"
+        )),
+        "tumor-lung" => Ok(include_str!(
+            "../../../../examples/projects/tumor-lung/model.soma"
+        )),
+        "bacteria-kidney" => Ok(include_str!(
+            "../../../../examples/projects/bacteria-kidney/model.soma"
+        )),
+        _ => Err("Unknown bundled example".into()),
+    }
 }
 
-/// Read the source documents from a model directory selected in Studio. The editor receives
-/// the original text so opening a model preserves comments and lets users repair invalid
-/// input.
+/// Open model text using the same format routing as the CLI. The editor can
+/// display incomplete source so the user can fix it.
+///
+/// # Parameters
+/// - `path`: Standalone .soma file or .somaproj archive.
+///
+/// # Returns
+/// Editable source text from the selected file.
+///
+/// # Errors
+/// Reports file, format, or archive errors.
 #[tauri::command]
-fn open_model(path: PathBuf) -> Ipc<Sources> {
-    ipc(Sources::read(&path))
+fn open_model(path: PathBuf) -> Ipc<String> {
+    ipc(ModelInput::read(&path).map(|input| input.source))
 }
 
-/// Write the current editor buffers to a fresh model directory. Directory creation fails if
-/// the destination exists, which protects an existing project from being overwritten.
+/// Save the current editor as a separate file. Publish only complete copies,
+/// and protect an existing project from being overwritten.
+///
+/// # Parameters
+/// - `path`: New file with a .soma or .somaproj extension.
+/// - `source`: Contents of the current editor.
+///
+/// # Returns
+/// Success once the file is available to open.
+///
+/// # Errors
+/// Reports unsupported formats, invalid destinations, or write failures.
 #[tauri::command]
-fn save_copy(path: PathBuf, sources: Sources) -> Ipc<()> {
+fn save_copy(path: PathBuf, source: String) -> Ipc<()> {
     ipc((|| {
-        fs::create_dir(&path).with_context(|| format!("creating {}", path.display()))?;
-        for (name, content) in [
-            ("environment.yaml", sources.environment),
-            ("cells.yaml", sources.cells),
-            ("experiment.yaml", sources.experiment),
-        ] {
-            fs::write(path.join(name), content)?;
+        match path.extension().and_then(|extension| extension.to_str()) {
+            Some(EXTENSION) => Project::new(source).create(&path),
+            Some("soma") => {
+                // Stage beside the destination so publication can use a single filesystem.
+                let parent = path
+                    .parent()
+                    .filter(|parent| !parent.as_os_str().is_empty())
+                    .unwrap_or(Path::new("."));
+                let mut temp = tempfile::NamedTempFile::new_in(parent)?;
+                temp.write_all(source.as_bytes())?;
+                temp.persist_noclobber(&path).context("saving model copy")?;
+                Ok(())
+            }
+            _ => anyhow::bail!("expected a .soma source file or .somaproj project archive"),
         }
-        Ok(())
     })())
 }
 
-/// Validate the current editor buffers with the same checks used at launch. Return condition
-/// IDs in declaration order so the condition picker reflects the model that passed validation.
+/// Validate the current editor with the same checks used at launch.
+///
+/// # Parameters
+/// - `source`: Standalone Soma source in the editor.
+///
+/// # Returns
+/// Condition IDs in authored order for the selector.
+///
+/// # Errors
+/// Reports source diagnostics or model validation errors.
 #[tauri::command]
-fn validate_model(sources: Sources) -> Ipc<Vec<String>> {
+fn validate_model(source: String) -> Ipc<Vec<String>> {
     ipc((|| {
-        Ok(validate_sources(&sources)?
+        let input = ModelInput {
+            source,
+            label: "model.soma".into(),
+        };
+        // The picker reflects the conditions of the successfully validated document.
+        Ok(input
+            .validate()?
             .experiment
             .conditions
             .iter()
@@ -114,7 +157,7 @@ struct Active(Arc<AtomicBool>);
 fn launch(
     app: AppHandle,
     active: State<'_, Active>,
-    sources: Sources,
+    source: String,
     condition: Option<String>,
 ) -> Ipc<PathBuf> {
     ipc((|| {
@@ -129,7 +172,12 @@ fn launch(
             let runs = app.path().app_data_dir()?.join("runs");
             fs::create_dir_all(&runs)?;
             let id = SystemTime::now().duration_since(UNIX_EPOCH)?.as_nanos();
-            Run::prepare(&runs.join(id.to_string()), &sources, condition.as_deref())
+            // Keep unsaved editor text as the exact archived source for this run.
+            let input = ModelInput {
+                source,
+                label: "model.soma".into(),
+            };
+            Run::prepare_input(&runs.join(id.to_string()), &input, condition.as_deref())
         };
         let run = match prepare() {
             Ok(run) => run,
@@ -248,4 +296,38 @@ fn main() {
         })
         .run(tauri::generate_context!())
         .expect("running SomaSim Studio");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{example, open_model, save_copy, validate_model};
+
+    /// Validate all embedded examples and round-trip a Studio copy in each format.
+    #[test]
+    fn studio_opens_and_saves_soma_models() {
+        let directory = tempfile::tempdir().unwrap();
+        for name in [
+            "cell-division",
+            "oxygen-spheroid",
+            "assignment-2",
+            "assignment-2-no-killing",
+            "tumor-spheroid",
+            "renal-tumor",
+            "oxygen-limited-growth",
+            "mixed-populations",
+            "tumor-lung",
+            "bacteria-kidney",
+        ] {
+            let source = example(name).unwrap();
+            assert!(!validate_model(source.into()).unwrap().is_empty(), "{name}");
+        }
+        let source = example("cell-division").unwrap();
+        for filename in ["copy.soma", "copy.somaproj"] {
+            let path = directory.path().join(filename);
+            save_copy(path.clone(), source.into()).unwrap();
+            assert_eq!(open_model(path.clone()).unwrap(), source);
+            assert!(save_copy(path, "replacement".into()).is_err());
+        }
+        assert!(open_model(directory.path().into()).is_err());
+    }
 }

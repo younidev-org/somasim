@@ -29,7 +29,7 @@ Use the CPU implementation pinned at `1101305846c22f28cbfa5e8f538e76b7a9100f66`.
 
 Use the audit's matched cases for shared mechanisms. Measure pair-force vectors and division geometry with fixed inputs. Compare field updates only after accounting for grid mapping and boundary choices. BioDynaMo's in-place execution, per-thread streams, and pending-agent lookup differ from Soma's start-of-step observations and ordered commit. For authored expressions, atomic groups, containment, scheduling, and physical mobility, define and verify the Soma contract directly. [Cross-engine comparison procedure](../research/biodynamo.md#cross-engine-comparison-procedure)
 
-Across all tasks, preserve existing YAML scientific outputs and the fixed solver's draw order unless an intentional, versioned compatibility change is documented. Apply the repository's [Rust documentation standard](source-documentation.md) and update the transition guide when an observable contract changes. Use checked core construction and stable diagnostic codes. Keep spans and authored names at the model and language boundary. Use ordinary sterile tissue, tracer, and synthetic field fixtures for general engine conformance.
+Across all tasks, preserve existing scientific behavior and the fixed solver's draw order unless an intentional, versioned compatibility change is documented. Apply the repository's [Rust documentation standard](source-documentation.md) and update the transition guide when an observable contract changes. Use checked core construction and stable diagnostic codes. Keep spans and authored names at the model and language boundary. Use ordinary sterile tissue, tracer, and synthetic field fixtures for general engine conformance.
 
 ## Ordered implementation tasks
 
@@ -40,7 +40,7 @@ Across all tasks, preserve existing YAML scientific outputs and the fixed solver
 - [ ] Capture a release baseline for founder division, the coupled acceptance fixture, and the existing engine fixtures. Include IDs, population slots, times, positions, diameters, and field values.
 - [x] Align the standalone entry point with the declaration syntax in the EBNF and record the language version with each run. Keep the historical header reader separate from the executable parser.
 - [ ] Define the resolved inputs for immutable type definitions, population seeding, field slots, state layouts, rule instructions, and condition effects. Reuse typed IDs and add distinct slots for new namespaces where needed. Retain `World::from_resolved` compatibility for current fixed inputs. Feed both formats through the same mechanisms as each task adds support.
-- [ ] Resolve parameter dependency order and reject cycles. Check units, integer-only settings, and expression context before seeding. Convert values to the agreed dimensions in µm, min, µM, fmol, and nN. Core validation still checks numerical ranges, dimensions implied by typed inputs, and resolved references. Address the current YAML model's integer-micrometer bounds at lowering so fractional Soma bounds are either preserved in its resolved input or diagnosed explicitly.
+- [ ] Resolve parameter dependency order and reject cycles. Check units, integer-only settings, and expression context before seeding. Convert values to the agreed dimensions in µm, min, µM, fmol, and nN. Core validation still checks numerical ranges, dimensions implied by typed inputs, and resolved references. Address the shared model's integer-micrometer bounds at lowering so fractional Soma bounds are either preserved in its resolved input or diagnosed explicitly.
 - [ ] Verify that `1 um` and `1000 nm` resolve identically, that length-versus-force assignments fail, and that runtime observations in seeding expressions fail before creating a world. Run the founder and coupled parity checks once the parser is available. For coupled parity, compare the same mechanics mode in both formats. The authored nN case has its own gate in Task 8.
 
 ### 2. Add agent types and typed live state
@@ -118,7 +118,7 @@ The [future behavior and mechanics plan](../future-ideas.md#extend-cell-behavior
 
 ## Verification and completion
 
-Use the [verification guide](../verification.md) for the full release, frozen-output, and export checks. The core task gate is:
+Use the [verification guide](../verification.md) for the full release, seeded replay, and export checks. The core task gate is:
 
 ```sh
 cargo fmt --all --check

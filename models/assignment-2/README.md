@@ -15,16 +15,18 @@ about minute 26. Oxygen arrest can delay division.
 | `reduced` | 8 µM | 0.001 |
 | `no-killing` | 40 µM | 0 |
 
-In Studio, choose **Assignment 2 simulation**, select a condition, and click
-**Run model**. To run all three from the repository root:
+In Studio, choose **Assignment 2 simulation** for the two oxygen conditions or
+**Assignment 2 without killing** for the control. To run all three from the repository root:
 
 ```sh
 mkdir -p runs
-for condition in normal reduced no-killing; do
+for condition in normal reduced; do
   cargo run --locked --release -p somasim-cli -- \
-    run models/assignment-2 "runs/assignment-2-$condition-$(date +%s)" \
+    run models/assignment-2/model.soma "runs/assignment-2-$condition-$(date +%s)" \
     --condition "$condition" || break
 done
+cargo run --locked --release -p somasim-cli -- \
+  run models/assignment-2/no-killing.soma "runs/assignment-2-no-killing-$(date +%s)"
 ```
 
 Use `results/counts.csv` to compare tumor count at matched times and calculate

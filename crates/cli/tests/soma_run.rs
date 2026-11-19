@@ -1,160 +1,6 @@
-//! Check Soma authoring through the same CLI and completed artifacts as YAML.
-//! Compare exact bytes when both formats use the same representation.
+//! Check Soma authoring diagnostics through the public CLI.
 
-use serde_json::{Value, json};
-use std::{fs, path::Path, process::Command};
-
-/// Run the founder in both formats and compare the resolved configuration and
-/// cell trajectory at every sample. The legacy inert field is omitted from its
-/// output, so check Soma's explicit oxygen samples separately.
-#[test]
-fn founder_soma_matches_legacy_scientific_outputs() {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    let source = root.join("crates/language/examples/founder.soma");
-    let workspace = tempfile::tempdir().unwrap();
-    let soma = workspace.path().join("soma");
-    let yaml = workspace.path().join("yaml");
-
-    run(&source, &soma);
-    run(&root.join("models/cell-division"), &yaml);
-    assert_eq!(
-        fs::read(soma.join("inputs/model.soma")).unwrap(),
-        fs::read(source).unwrap()
-    );
-    assert_eq!(read_json(&soma, "run.json")["language_version"], 1);
-    // Compare the settings written by world construction. These authored type names
-    // differ while the seeded population uses the same cell definition.
-    let resolved_soma = read_json(&soma, "resolved.json");
-    let mut resolved_yaml = read_json(&yaml, "resolved.json");
-    assert_eq!(resolved_soma["populations"][0]["cell_type"], "founder");
-    assert_eq!(resolved_yaml["populations"][0]["cell_type"], "cell");
-    resolved_yaml["populations"][0]["cell_type"] = json!("founder");
-    // Normalize only the checked inactive legacy grid flag. Supply and transport
-    // values must still match, and Soma exports the uniform oxygen field.
-    assert_eq!(resolved_soma["fields"][0]["active"], true);
-    assert_eq!(resolved_yaml["fields"][0]["active"], false);
-    resolved_yaml["fields"][0]["active"] = json!(true);
-    assert_eq!(resolved_soma, resolved_yaml);
-    let index = read_json(&yaml, "results/index.json");
-    let soma_index = read_json(&soma, "results/index.json");
-    let snapshots = index["snapshots"].as_array().unwrap();
-    let soma_snapshots = soma_index["snapshots"].as_array().unwrap();
-    assert_eq!(snapshots.len(), 61);
-    assert_eq!(snapshots.len(), soma_snapshots.len());
-    assert_eq!(snapshots.last().unwrap()["total"], 128);
-    for (snapshot, soma_snapshot) in snapshots.iter().zip(soma_snapshots) {
-        let step = snapshot["step"].as_u64().unwrap();
-        // Compare scientific series independently of how the field summary is encoded.
-        for key in ["step", "time_min", "total", "counts", "arrested"] {
-            assert_eq!(soma_snapshot[key], snapshot[key], "step {step}: {key}");
-        }
-        let file = format!("results/{step}.json");
-        let expected = read_json(&yaml, &file);
-        let actual = read_json(&soma, &file);
-        for key in ["step", "time_min", "cells"] {
-            assert_eq!(actual[key], expected[key], "{file}: {key}");
-        }
-        assert_eq!(actual["field_ranges_um"]["oxygen"], json!([40.0, 40.0]));
-        let file = format!("vtk/cells-{step}.vtp");
-        assert_eq!(
-            fs::read(soma.join(&file)).unwrap(),
-            fs::read(yaml.join(&file)).unwrap()
-        );
-    }
-    assert!(soma.join("vtk/field-oxygen-120.vti").is_file());
-}
-
-/// Compare two fields and two populations with YAML using the same positional
-/// mechanics. Rename a field and a population to exercise resolved references.
-#[test]
-fn coupled_soma_matches_yaml_and_resolves_renamed_declarations() {
-    let workspace = tempfile::tempdir().unwrap();
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    let source = root.join("tests/fixtures/language/coupled.soma");
-    let base = root.join("tests/fixtures/engine/coupled-acceptance");
-    let named_yaml = workspace.path().join("named");
-    fs::create_dir(&named_yaml).unwrap();
-
-    let environment = fs::read_to_string(base.join("environment.yaml")).unwrap();
-    fs::write(
-        named_yaml.join("environment.yaml"),
-        format!("{environment}  - {{name: nutrient, resolution: 5, diffusion_um2_per_min: 0, decay_per_min: 0}}\n"),
-    ).unwrap();
-    let cells = fs::read_to_string(base.join("cells.yaml")).unwrap();
-    fs::write(
-        named_yaml.join("cells.yaml"),
-        cells.replace(
-            "populations:",
-            "      - {field: nutrient, consume_um_per_min: 0.1}\npopulations:",
-        ),
-    )
-    .unwrap();
-    let experiment = fs::read_to_string(base.join("experiment.yaml")).unwrap();
-    fs::write(
-        named_yaml.join("experiment.yaml"),
-        format!(
-            "{}      nutrient: {{initial_um: 20, boundary_um: 20}}\n",
-            experiment
-                .lines()
-                .filter(|line| !line.starts_with("spherical_mechanics:"))
-                .collect::<Vec<_>>()
-                .join("\n")
-                + "\n"
-        ),
-    )
-    .unwrap();
-
-    let soma = workspace.path().join("soma");
-    let yaml = workspace.path().join("yaml");
-    run(&source, &soma);
-    run(&named_yaml, &yaml);
-    // Both named-field formats should construct the same world without normalization.
-    assert_eq!(
-        read_json(&soma, "resolved.json"),
-        read_json(&yaml, "resolved.json")
-    );
-    for folder in ["results", "vtk"] {
-        for entry in fs::read_dir(yaml.join(folder)).unwrap() {
-            let entry = entry.unwrap();
-            let matching = soma.join(folder).join(entry.file_name());
-            assert_eq!(
-                fs::read(&matching).unwrap(),
-                fs::read(entry.path()).unwrap(),
-                "{}",
-                matching.display()
-            );
-        }
-    }
-    assert_eq!(
-        read_json(&soma, "results/1.json")["cells"][1]["arrested"],
-        true
-    );
-    let last = read_json(&soma, "results/8.json");
-    assert!(last["field_ranges_um"]["cue"][1].as_f64().unwrap() > 0.0);
-    assert!(last["field_ranges_um"]["nutrient"][0].as_f64().unwrap() < 20.0);
-
-    let renamed_source = workspace.path().join("renamed.soma");
-    fs::write(
-        &renamed_source,
-        fs::read_to_string(source)
-            .unwrap()
-            .replace("cue", "signal")
-            .replace("receivers", "responders"),
-    )
-    .unwrap();
-    let renamed = workspace.path().join("renamed");
-    run(&renamed_source, &renamed);
-    let changed = read_json(&renamed, "results/8.json");
-    assert_eq!(changed["cells"], last["cells"]);
-    assert_eq!(
-        changed["field_ranges_um"]["signal"],
-        last["field_ranges_um"]["cue"]
-    );
-    assert_eq!(
-        read_json(&renamed, "run.json")["populations"],
-        json!(["senders", "responders"])
-    );
-}
+use std::{fs, process::Command};
 
 /// Prove that invalid source reaches the CLI as a use-site diagnostic before
 /// the runtime publishes an output directory.
@@ -192,43 +38,6 @@ fn invalid_soma_input_points_to_source_before_creating_a_run() {
         assert!(error.contains(&format!("invalid.soma:{line}:")), "{error}");
         assert!(error.contains(excerpt), "{error}");
     }
-}
-
-/// Run through the public binary so the tests use the normal source dispatch.
-///
-/// # Parameters
-/// - `input`: Authored model file or directory.
-/// - `output`: New run destination.
-///
-/// # Panics
-/// Panics with CLI diagnostics if the run fails.
-fn run(input: &Path, output: &Path) {
-    let result = Command::new(env!("CARGO_BIN_EXE_somasim"))
-        .args(["run", "--condition", "standard"])
-        .arg(input)
-        .arg(output)
-        .output()
-        .unwrap();
-    assert!(
-        result.status.success(),
-        "{}",
-        String::from_utf8_lossy(&result.stderr)
-    );
-}
-
-/// Read a published artifact from a completed CLI run.
-///
-/// # Parameters
-/// - `run`: Completed run directory.
-/// - `file`: Relative artifact path.
-///
-/// # Returns
-/// The decoded JSON tree for scientific comparison.
-///
-/// # Panics
-/// Panics if the artifact is missing or malformed.
-fn read_json(run: &Path, file: &str) -> Value {
-    serde_json::from_slice(&fs::read(run.join(file)).unwrap()).unwrap()
 }
 
 /// Reject an unstable interval at shared validation and highlight the authored
@@ -399,4 +208,31 @@ fn duplicate_soma_property_reports_the_first_assignment() {
         stderr.contains("Diameter = 8 um") && stderr.contains("Diameter = 9 um"),
         "{stderr}"
     );
+}
+
+/// Reject retired source formats before reserving a run directory.
+#[test]
+fn yaml_files_and_model_directories_are_rejected() {
+    let temp = tempfile::tempdir().unwrap();
+    let source = temp.path().join("model.yaml");
+    fs::write(
+        &source,
+        include_str!("../../language/examples/founder.soma"),
+    )
+    .unwrap();
+    let dest = temp.path().join("run");
+    for input in [source.as_path(), temp.path()] {
+        let result = Command::new(env!("CARGO_BIN_EXE_somasim"))
+            .arg("run")
+            .arg(input)
+            .arg(&dest)
+            .output()
+            .unwrap();
+        assert!(!result.status.success());
+        assert!(
+            String::from_utf8_lossy(&result.stderr)
+                .contains("expected a .soma source file or .somaproj project archive")
+        );
+        assert!(!dest.exists());
+    }
 }

@@ -17,7 +17,7 @@ use crate::{
     quantity::{Unit, quantity},
     syntax::word,
 };
-// Emit the engine-independent structures also used by YAML model input.
+// Emit the shared engine-independent structures.
 use somasim_model::{
     CellType, Chemotaxis, Division, Field, FieldResponse, Interaction, Population, Region,
 };

@@ -4,7 +4,7 @@ Run the existing 120-minute model from the repository root.
 
 ```sh
 mkdir -p runs
-cargo run --locked -p somasim-cli -- run models/cell-division runs/division-rust
+cargo run --locked -p somasim-cli -- run examples/projects/cell-division/cell-division.somaproj runs/division-rust
 ```
 
 In Studio, choose **Cell division**, then **Run model** and **Play**. Under **Run files**, **Open VTK exports** opens the export directory. Open `cells.pvd` in ParaView to load the time series. The comparison below is a reference measurement from an earlier implementation.
@@ -31,7 +31,7 @@ Two Rust runs with the same input produced identical viewer and VTK files. The C
 
 ## Run files
 
-- `inputs/` and `run.json` record the input YAML, selected condition, engine version, seed, time step, thread count, and output paths.
+- `inputs/` and `run.json` record the input Soma source, selected condition, engine version, seed, time step, thread count, and output paths.
 - `results/` contains the viewer index, per-frame JSON, and `counts.csv`. Rust frames have stable cell IDs. Archived frames can omit them.
 - `vtk/cells.pvd` indexes the full-resolution VTK PolyData files by simulated time in minutes. Points use micrometers. Point arrays carry `cell_id`, `diameter_um`, the zero-based `population` index from `run.json`, and the `arrested` flag. The inert field is summarized in the result index.
 - `run.log` records progress. `somasim stop RUN_DIR` requests cancellation at the next step boundary.

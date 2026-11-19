@@ -1,7 +1,0 @@
-# Idealized tissue and sealed extracellular grid.
-schema_version: 1
-bounds_um: [-64, 64]
-regions:
-  - {name: lung_tissue, shape: box, min_um: [-40, -40, -40], max_um: [40, 40, 40]}
-fields:
-  - {name: oxygen, resolution: 17, diffusion_um2_per_min: 1, decay_per_min: 0, boundary_policy: zero_flux}

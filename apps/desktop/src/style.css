@@ -68,9 +68,6 @@ input:not([type="range"]), .sidebar select { width: 100%; min-width: 0; }
 progress { width: 100%; accent-color: var(--accent); margin-top: .6rem; }
 summary { cursor: pointer; font-size: .88rem; font-weight: 650; }
 details[open] > summary { margin-bottom: .75rem; }
-.files { display: flex; flex-wrap: wrap; gap: .3rem; margin: .85rem 0 .5rem; }
-.files button { min-height: 1.85rem; padding-inline: .36rem; font-size: .71rem; }
-.files button[aria-pressed="true"] { background: #27453f; color: var(--accent); border-color: #54796d; }
 textarea, pre, .path { font-family: "IBM Plex Mono", ui-monospace, monospace; }
 textarea {
   width: 100%; min-height: 17rem; resize: vertical; padding: .65rem; font-size: .76rem; line-height: 1.55;

@@ -1,10 +1,10 @@
 # First engine task · Agent identity and step scheduling
 
-The first implementation slice extracts and tests the agent lifecycle and step order before changing the biological equations. It builds on the working Rust CLI and existing YAML fixtures. The `.soma` parser and Studio editor can then target a defined execution contract.
+The first implementation slice extracts and tests the agent lifecycle and step order before changing the biological equations. It builds on the working Rust CLI and authored Soma examples. The `.soma` parser and Studio editor can then target a defined execution contract.
 
 ## 1. Capture the baseline
 
-The [frozen engine baseline](baseline.md) now provides input copies, file manifests, and the recorded toolchain. Run these original baseline commands from the repository root.
+The [seeded Soma replay check](baseline.md) documents the current repeatability check and the historical reference measurements. Run these commands from the repository root.
 
 ```sh
 cargo nextest run --locked -p somasim-core -p somasim-cli

@@ -1,6 +1,6 @@
 # The .soma language · v0.5 implementation specification
 
-A `.soma` document describes a biological experiment. It defines the cell types, populations, environment, and conditions that the Rust engine will simulate. The author chooses and configures supported mechanisms. The engine owns their equations, observation timing, and effect order. The first milestone ends when a founder division model and a coupled signaling model run through the shared runtime with the same scientific results as their YAML equivalents. [MVP checklist](../MVP_CHECKLIST.md#v050--versioned-language-and-model-lowering)
+A `.soma` document describes a biological experiment. It defines the cell types, populations, environment, and conditions that the Rust engine will simulate. The author chooses and configures supported mechanisms. The engine owns their equations, observation timing, and effect order. The first milestone ends when a founder division model and a coupled signaling model run through the shared runtime and produce reproducible scientific results. [MVP checklist](../MVP_CHECKLIST.md#v050--versioned-language-and-model-lowering)
 
 ## Run the standalone slice
 
@@ -41,20 +41,20 @@ for historical drafts.
 
 ## Build order and ownership
 
-1. **Define the grammar and examples.** The language crate defines indentation-based declarations and typed values. Record the language version in project and run metadata. The historical header tests cover the separate reader. Use the founder fixture to verify scientific equivalence with the legacy oxygen model.
+1. **Define the grammar and examples.** The language crate defines indentation-based declarations and typed values. Record the language version in project and run metadata. The historical header tests cover the separate reader. Use the founder fixture to verify the expected division timeline and unchanged uniform oxygen.
 2. **Implement the lexer and AST.** In `lexer.rs`, scan UTF-8 source with half-open byte ranges into the model document. In `ast.rs`, retain the spans of names, references, values, and units so errors can point to the relevant part of a declaration. Keep the parser independent of the filesystem and engine.
 3. **Implement the parser and diagnostics.** In `parser.rs`, use recursive descent for blocks and values. Recover at newlines, dedents, and top-level declarations. Always consume input or stop on error. Return recoverable syntax diagnostics for incomplete editor input and require a clean result for execution. Store severity, stable code, message, primary span, optional related spans in the same document, and a recovery hint in `diagnostics.rs`. Render terminal diagnostics through Miette at the CLI boundary. Convert byte spans to the editor’s line and UTF-16 column coordinates at the Studio boundary.
 4. **Lower to the shared model.** In `lowering.rs`, check declaration shape and units, then build `somasim_model::Model` directly. Keep a map from model properties back to source spans, including reference use sites and their declarations. Infer the required engine capabilities from the resolved mechanisms, then share the existing validator for references, geometry, capability combinations, limits, and solver stability. Give semantic diagnostics a structured property path where necessary for span mapping. The validator and engine remain independent of `.soma` syntax.
-5. **Connect the runtime and broaden coverage.** Archive the original `.soma` document and language version, load it for execution, and share typed-model validation, live-cell budget checks, and simulation with YAML. Keep existing saved YAML runs readable. Use founder division and coupled signaling for parity checks as support grows for regions, mechanics, and additional behaviors.
+5. **Connect the runtime and broaden coverage.** Archive the original `.soma` document and language version, load it for execution, and share typed-model validation, live-cell budget checks, and simulation between standalone models and project archives. Keep existing completed runs readable. Use founder division and coupled signaling for parity checks as support grows for regions, mechanics, and additional behaviors.
 
 The interface between layers is **source → tokens → spanned AST → shared Model → validated model → runtime → engine and saved results**. Keep biological rule lowering and editor diagnostics outside `crates/core`. Follow the [source documentation standard](source-documentation.md) for the public and private Rust interfaces.
 
 ## Acceptance criteria
 
-- Run the founder division and coupled signaling fixtures through the release CLI in both formats. Compare effective settings, sample times, stable IDs, cell state, population counts, field values, and VTK data. Compare scientific content when metadata identifies the source format or an export layout differs. Use byte comparison when the formats emit the same artifacts.
+- Run founder division and coupled signaling from Soma. Check effective settings, sample times, stable IDs, cell state, population counts, field values, and VTK data. Compare scientific artifacts byte for byte across seeded runs on the same build.
 - With two named fields and two populations, rename a declaration and update every reference. Verify that the same rules and trajectories are recovered, with labels and corresponding export names reflecting the rename.
 - Verify diagnostics for an unknown language version, duplicate name, unknown reference, incompatible unit, unstable timestep, malformed Unicode-adjacent input, and an unfinished block. Check the primary span and any related declaration span against the same model document.
-- Verify that invalid input leaves no simulation output and that an archived valid run reopens through the shared result reader. Run formatting, private-item Rustdoc, workspace Nextest, and the frozen YAML release checks. Use pnpm when the Studio adapter is wired. [Verification commands](../verification.md)
+- Verify that invalid input leaves no simulation output and that an archived valid run reopens through the shared result reader. Run formatting, private-item Rustdoc, workspace Nextest, and the Soma fixture and release replay checks. Use pnpm when the Studio adapter is wired. [Verification commands](../verification.md)
 
 ## Extension points
 

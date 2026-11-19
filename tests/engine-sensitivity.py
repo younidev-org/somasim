@@ -21,7 +21,7 @@ def main():
     parser.add_argument("cli", type=Path, help="path to the built SomaSim CLI")
     args = parser.parse_args()
     cli = args.cli.resolve(strict=True)
-    fixture = Path(__file__).resolve().parent / "fixtures/engine/coupled-acceptance"
+    fixture = Path(__file__).resolve().parent / "fixtures/language/coupled.soma"
     writer = csv.writer(sys.stdout)
     writer.writerow([
         "nodes_per_axis", "dt_min", "first_active_min", "final_separation_um",
@@ -33,15 +33,14 @@ def main():
         root = Path(directory)
         for resolution, dt in [(9, 1.0), (9, 0.5), (9, 0.25), (9, 0.125), (17, 0.125), (33, 0.125)]:
             case = root / f"n{resolution}-dt{dt}"
-            model = case / "model"
-            model.mkdir(parents=True)
+            model = case / "model.soma"
+            case.mkdir()
             steps = round(4.0 / dt)
-            for source in fixture.glob("*.yaml"):
-                content = source.read_text()
-                content = re.sub(r"resolution: \d+", f"resolution: {resolution}", content)
-                content = re.sub(r"^time_step_min: .*$", f"time_step_min: {dt}", content, flags=re.M)
-                content = re.sub(r"^steps: \d+$", f"steps: {steps}", content, flags=re.M)
-                (model / source.name).write_text(content)
+            content = fixture.read_text()
+            content = content.replace("Resolution = 9", f"Resolution = {resolution}")
+            content = re.sub(r"^    TimeStep = .*$", f"    TimeStep = {dt} min", content, flags=re.M)
+            content = re.sub(r"^    Steps = \d+$", f"    Steps = {steps}", content, flags=re.M)
+            model.write_text(content)
 
             run = case / "run"
             subprocess.run([cli, "run", model, run], check=True, stdout=subprocess.DEVNULL)
