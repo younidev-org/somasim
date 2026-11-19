@@ -120,7 +120,7 @@ A `.somaproj` is a ZIP archive. Its root contains `soma.toml` and one `.soma` mo
 
 ## v0.7.0 — Shared run lifecycle and scientific output
 
-- [ ] **CLI and runtime contract.** Route project initialization, validation, execution, cancellation, and inspection through shared model and runtime APIs. Test duplicate output directories, invalid input, interrupted execution, and failure after preparation. Preserve diagnostics and meaningful terminal metadata for inspection.
+- [x] **CLI and runtime contract.** Route project initialization, validation, execution, cancellation, and inspection through shared model and runtime APIs. Test duplicate output directories, invalid input, interrupted execution, and failure after preparation. Preserve diagnostics and meaningful terminal metadata for inspection. [CLI run lifecycle](verification.md#cli-run-lifecycle)
 - [ ] **Replay and format compatibility.** Record authored inputs and their resolved parameters, versions, condition, seed, time step, units, and effective execution settings. Version the persisted result schema independently. Verify reopening a supported older run and reporting an unsupported schema version.
 - [ ] **Scientific export.** Produce cell PolyData, field ImageData, region metadata, counts, and a time series from the same completed-step snapshots. Check stable IDs, units, dimensions, coordinate ordering, exact times, and empty or all-dead frames. Read back representative exports in ParaView and compare them with the saved viewer data.
 - [ ] **Headless acceptance.** From a clean checkout, exercise `project → parse → validate → simulate → export → reopen` with no external simulation engine. Compare repeated runs with the same resolved inputs and seed.

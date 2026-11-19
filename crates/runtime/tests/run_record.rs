@@ -1,7 +1,42 @@
 //! The run record must preserve sources and report failures for later inspection.
 
 use somasim_runtime::{ModelInput, Run, Status};
-use std::fs;
+use std::{fs, sync::atomic::AtomicBool};
+
+/// Preserve the execution diagnostic if a stop is pending but setup fails before polling it.
+///
+/// # Panics
+/// Panics if a pending stop hides the setup error or the failed run appears playable.
+#[test]
+fn reports_setup_failure_even_when_interrupted() {
+    let workspace = tempfile::tempdir().unwrap();
+    let path = workspace.path().join("run");
+    let run = Run::prepare_input(&path, &founder_input(), None).unwrap();
+    // Block creation of the VTK directory without races or platform-specific permissions.
+    fs::write(path.join("vtk"), "blocked").unwrap();
+    let error = run.execute(&AtomicBool::new(true)).unwrap_err();
+    assert!(
+        error.to_string().contains("creating VTK output directory"),
+        "{error:#}"
+    );
+
+    let reopened = Run::open(&path).unwrap();
+    let record = reopened.record().unwrap();
+    assert_eq!(record.status, Status::Failed);
+    assert_eq!(record.engine_version, Some(record.expected_engine_version));
+    assert!(
+        record
+            .error
+            .unwrap()
+            .contains("creating VTK output directory")
+    );
+    assert!(reopened.results().is_err());
+    let report: serde_json::Value =
+        serde_json::from_str(&reopened.timing_report().unwrap().unwrap()).unwrap();
+    assert_eq!(report["completed_steps"], 0);
+    assert!(report["wall_seconds"]["setup"].is_null());
+    assert_eq!(fs::read_to_string(path.join("vtk")).unwrap(), "blocked");
+}
 
 /// Prepare a run and check the recorded inputs against the source text. A second attempt at
 /// the same path must fail so existing scientific output cannot be overwritten.

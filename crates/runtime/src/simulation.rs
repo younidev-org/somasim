@@ -5,7 +5,7 @@ use crate::{
     results::{self, Cell, Frame},
     vtk::{Series, write_cells, write_field},
 };
-use anyhow::{Context, Result, ensure};
+use anyhow::{Context, Result};
 use somasim_core::{
     ChemotaxisRule, DivisionRule, FieldBoundary, FieldRule, InteractionRule, Population,
     PopulationId, ScalarField, SphericalMechanics, StepPhase, World,
@@ -14,11 +14,39 @@ use somasim_model::FieldBoundaryPolicy;
 use somasim_validator::ValidatedModel;
 use std::{
     collections::BTreeMap,
-    fs::{self, OpenOptions},
+    fmt, fs,
+    fs::OpenOptions,
     io::Write,
     path::Path,
     time::{Duration, Instant},
 };
+
+/// A cancellation request observed at a simulation boundary. The supervisor uses this
+/// outcome to distinguish a cooperative stop from a concurrent execution failure.
+#[derive(Debug)]
+pub(crate) struct Cancelled;
+
+// Use the same display message for the CLI and other runtime callers.
+impl fmt::Display for Cancelled {
+    /// Format the cooperative-stop outcome for a caller reporting an interrupted run.
+    ///
+    /// # Parameters
+    /// - `self`: The observed interruption.
+    /// - `formatter`: Destination for the user-facing message.
+    ///
+    /// # Returns
+    /// Success when the formatter accepts the message.
+    ///
+    /// # Errors
+    /// Returns the formatter's error if writing fails.
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        // Keep a stable message while the supervisor matches the type.
+        formatter.write_str("run cancelled")
+    }
+}
+
+// Preserve the typed outcome through the simulator's existing error path.
+impl std::error::Error for Cancelled {}
 
 /// Persist the effective runtime inputs next to the original authored sources.
 /// The separate versioned artifact keeps older run records and view data readable.
@@ -300,10 +328,13 @@ pub(crate) fn run(
                 "fields": resolved_fields,
             }),
         )?;
+        // Identify the failed export stage even when a system I/O error omits the path.
         let mut output =
-            results::Writer::new(root, record, if legacy { &[] } else { declarations })?;
+            results::Writer::new(root, record, if legacy { &[] } else { declarations })
+                .context("creating scientific results")?;
         let directory = root.join("vtk");
-        fs::create_dir(&directory)?;
+        // Reserve the directory before any VTK file is published.
+        fs::create_dir(&directory).context("creating VTK output directory")?;
         let mut series = Series::create(&directory.join("cells.pvd"))?;
         let mut field_series = declarations
             .iter()
@@ -326,7 +357,10 @@ pub(crate) fn run(
         setup = Some(started.elapsed());
         let steps = model.experiment.steps;
         for scheduled_step in 0..=steps {
-            ensure!(!cancelled(), "run cancelled");
+            // Only an observed request interrupts execution. A concurrent error remains a failure.
+            if cancelled() {
+                return Err(Cancelled.into());
+            }
             // Step zero exports the initialized world. Later frames use completed transitions.
             if scheduled_step > 0 {
                 let step_started = Instant::now();

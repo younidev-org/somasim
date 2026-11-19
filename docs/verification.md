@@ -18,6 +18,20 @@ The [seeded replay guide](development/baseline.md) describes the release fixture
 
 The Rust tests cover cell division and mechanics, oxygen diffusion and response, spatial candidates, run supervision, and archived viewer data. The benchmark runs the full tumor and immune example under both conditions and reports wall time, peak RSS, and endpoint counts on Linux. The timer includes simulation and export.
 
+## CLI run lifecycle
+
+Use `somasim project pack MODEL.soma PROJECT.somaproj` to initialize a project from a source document. Packing can save an unfinished draft. Both `somasim validate` and `somasim run` use the same source diagnostics for standalone models and project archives. Validation and condition selection happen before creating the run directory. Each run needs a fresh output path.
+
+Use Ctrl+C or `somasim stop RUN_DIR` to request cancellation. When execution observes the request at a step boundary, the runtime publishes `cancelled` and saves any available timing report. When setup, simulation, or export fails, it publishes `failed` and records the diagnostic in `error`. A pending stop leaves that failure visible. Only a successful run exposes finalized results for playback.
+
+`somasim inspect RUN_DIR --logs` prints the record to stdout and any available progress log to stderr. It still reports the terminal record when a failed run has no progress log. To check this contract separately from simulation benchmarks, run:
+
+```sh
+cargo nextest run --locked -p somasim-cli -p somasim-runtime
+```
+
+## Release performance
+
 Use release builds for all performance benchmarks. For the CLI, use `target/release/somasim` from the build above. For Studio, use a release package or launch it with `pnpm --dir apps/desktop tauri dev --release`. When comparing CLI and Studio timings, use the same host, engine revision, model inputs, condition, seed, and thread count. Repeat each run and compare median timings.
 
 ### Profile a model

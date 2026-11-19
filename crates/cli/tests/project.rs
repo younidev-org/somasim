@@ -3,6 +3,39 @@
 use serde_json::Value;
 use std::{fs, path::Path, process::Command};
 
+/// Project initialization can store an incomplete draft. Validation and execution must
+/// report identical source diagnostics without reserving a run directory.
+///
+/// # Panics
+/// Panics if packing loses draft text or either command bypasses project source validation.
+#[test]
+fn authored_project_draft_preserves_source_diagnostics() {
+    let workspace = tempfile::tempdir().unwrap();
+    let model = workspace.path().join("draft.soma");
+    let archive = workspace.path().join("draft.somaproj");
+    let output = workspace.path().join("run");
+    let draft = include_str!("../../language/examples/founder.soma")
+        .replace("Diameter = 8 um", "Diameter = 8 min");
+    fs::write(&model, &draft).unwrap();
+    run(&["project", "pack", path(&model), path(&archive)]);
+    assert_eq!(run(&["project", "source", path(&archive)]), draft);
+
+    // Capture both errors to verify that preparation uses the same validation boundary.
+    let invoke = |args: &[&str]| {
+        let result = Command::new(env!("CARGO_BIN_EXE_somasim"))
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(!result.status.success());
+        String::from_utf8(result.stderr).unwrap()
+    };
+    let diagnostic = invoke(&["validate", path(&archive)]);
+    assert_eq!(diagnostic, invoke(&["run", path(&archive), path(&output)]));
+    assert!(diagnostic.contains("INVALID_UNIT"));
+    assert!(diagnostic.contains("draft.somaproj/model.soma:14:"));
+    assert!(!output.exists());
+}
+
 /// Exercise an actual edit before relocation. Reopening the same archive at a
 /// new path must preserve its resolved inputs and every completed output.
 #[test]

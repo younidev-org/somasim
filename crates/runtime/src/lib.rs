@@ -73,7 +73,9 @@ pub enum Status {
 #[derive(Clone, Debug, Deserialize, Serialize)]
 pub struct Record {
     pub version: u32,
+    /// Latest published phase or terminal outcome of this run.
     pub status: Status,
+    /// Diagnostic chain for a failed run, including diagnostic identifiers and source locations when available.
     pub error: Option<String>,
     pub condition: String,
     pub engine: String,
@@ -221,17 +223,19 @@ impl Run {
         };
         let prepare_files = || -> Result<()> {
             let inputs = run.root.join("inputs");
-            fs::create_dir(&inputs)?;
+            // Reserve the source location before writing the captured model.
+            fs::create_dir(&inputs).context("creating run inputs")?;
             // Capture the source independently of its original file or archive path.
-            fs::write(inputs.join(input::SOMA_SOURCE_FILE), &input.source)?;
-            File::create(run.root.join("run.log"))?;
+            fs::write(inputs.join(input::SOMA_SOURCE_FILE), &input.source)
+                .context("archiving model.soma")?;
+            // Create the progress log before anyone can observe the prepared status.
+            File::create(run.root.join("run.log")).context("creating run log")?;
             Ok(())
         };
+        // A reserved directory remains inspectable even when archiving fails.
         if let Err(error) = prepare_files() {
             let mut record = record;
-            record.error = Some(format!("{error:#}"));
-            run.transition(&mut record, Status::Failed)?;
-            return Err(error);
+            return Err(run.fail(&mut record, error));
         } else {
             run.save(&record)?;
         }
@@ -302,21 +306,51 @@ impl Run {
         }
     }
 
-    /// Read up to 64 KiB from the end of the log for progress display. Decode lossily because
-    /// the bounded read can start within a UTF-8 character.
+    /// Read up to 64 KiB of progress output. Decode lossily because the bounded read can
+    /// start within a UTF-8 character. Failed preparation and archived runs may lack a log.
+    ///
+    /// # Parameters
+    /// - `self`: Run whose progress log should be read.
+    ///
+    /// # Returns
+    /// The log tail, or an empty string when no log file is available.
+    ///
+    /// # Errors
+    /// Returns I/O errors other than absence of the log.
     pub fn logs(&self) -> Result<String> {
         use std::io::Read;
-        let mut file = File::open(self.root.join("run.log"))?;
+        // Allow inspection to show terminal metadata even when no worker log was created.
+        let mut file = match File::open(self.root.join("run.log")) {
+            Ok(file) => file,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                return Ok(String::new());
+            }
+            Err(error) => return Err(error).context("opening run.log"),
+        };
+        // Bound work for callers polling during long simulations.
         let offset = file.metadata()?.len().saturating_sub(65_536);
+        // Seek before reading so early progress is never loaded into memory.
         file.seek(SeekFrom::Start(offset))?;
         let mut bytes = Vec::new();
+        // The worker may append after the seek, so bound the read separately.
         file.take(65_536).read_to_end(&mut bytes)?;
+        // The tail can start between UTF-8 code units.
         Ok(String::from_utf8_lossy(&bytes).into_owned())
     }
 
     /// Execute a prepared Rust run while holding an exclusive lock. Read the archived inputs,
-    /// publish Running before simulation, and persist the final outcome. Pass a shared atomic
-    /// flag for cooperative interruption from the entry point.
+    /// publish the running state before setup, and persist the worker's final outcome.
+    ///
+    /// # Parameters
+    /// - `self`: Prepared run that owns the archived model and output directory.
+    /// - `interrupt`: Entry point's cooperative cancellation flag, polled during execution.
+    ///
+    /// # Returns
+    /// Success once the scientific outputs and succeeded record are both published.
+    ///
+    /// # Errors
+    /// Returns a supervision error if the run cannot be started. Once running, returns the
+    /// worker's failure or cancellation after attempting to publish the terminal record.
     pub fn execute(&self, interrupt: &AtomicBool) -> Result<()> {
         let archived = self.record()?;
         ensure!(archived.engine == ENGINE, "archived runs are read-only");
@@ -358,7 +392,8 @@ impl Run {
             }
             simulation::run(&self.root, &record, &model, || self.cancelled(interrupt))
         })();
-        self.finish(&mut record, work, interrupt)
+        // Publish the worker's outcome rather than sampling the stop request a second time.
+        self.finish(&mut record, work)
     }
 
     /// Signal a running Rust simulation by creating its stop marker. The executing process
@@ -408,25 +443,51 @@ impl Run {
         self.save(record)
     }
 
-    /// Resolve the worker outcome into a terminal status. An observed stop takes precedence
-    /// over a worker error, while other failures preserve the underlying diagnostic for
-    /// inspection.
-    fn finish(
-        &self,
-        record: &mut Record,
-        result: Result<()>,
-        interrupt: &AtomicBool,
-    ) -> Result<()> {
-        if self.cancelled(interrupt) {
-            self.transition(record, Status::Cancelled)?;
-            anyhow::bail!("run cancelled");
+    /// Publish the terminal status from the worker's result. The worker reports cancellation
+    /// only when it observes a request at a safe boundary.
+    ///
+    /// # Parameters
+    /// - `self`: Run whose metadata will be updated.
+    /// - `record`: Current run metadata to publish with the outcome.
+    /// - `result`: Worker result containing success, observed cancellation, or a failure.
+    ///
+    /// # Returns
+    /// Success after a completed run is published.
+    ///
+    /// # Errors
+    /// Returns cancellation, the original execution failure, or a record publishing error.
+    fn finish(&self, record: &mut Record, result: Result<()>) -> Result<()> {
+        match result {
+            // A late stop cannot invalidate results already completed by the worker.
+            Ok(()) => self.transition(record, Status::Succeeded),
+            // Cooperative cancellation is visible in the status and leaves the failure field empty.
+            Err(error) if error.is::<simulation::Cancelled>() => {
+                self.transition(record, Status::Cancelled)?;
+                Err(error)
+            }
+            // Keep the diagnostic even when a separate cancellation request is pending.
+            Err(error) => Err(self.fail(record, error)),
         }
-        if let Err(error) = result {
-            record.error = Some(format!("{error:#}"));
-            self.transition(record, Status::Failed)?;
-            return Err(error);
+    }
+
+    /// Record a failure so a later process can inspect it while the current caller retains
+    /// the original error type and context.
+    ///
+    /// # Parameters
+    /// - `self`: Run whose terminal failure will be published.
+    /// - `record`: Metadata to update with the diagnostic and failed status.
+    /// - `error`: Original preparation or execution failure.
+    ///
+    /// # Returns
+    /// The original failure with additional context if the record could not be written.
+    fn fail(&self, record: &mut Record, error: anyhow::Error) -> anyhow::Error {
+        // Write the full diagnostic chain together with the terminal status.
+        record.error = Some(format!("{error:#}"));
+        match self.transition(record, Status::Failed) {
+            Ok(()) => error,
+            // Preserve the original as a cause in case both writes failed.
+            Err(publish) => error.context(format!("publishing failed run record: {publish:#}")),
         }
-        self.transition(record, Status::Succeeded)
     }
 
     /// Serialize metadata into a temporary file in the run directory before replacing the

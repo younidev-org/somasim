@@ -2,7 +2,7 @@
 //! source text until validation and archiving have both used the same bytes.
 
 use crate::validate_model;
-use anyhow::{Context, Result, bail};
+use anyhow::{Context, Result, bail, ensure};
 // Match the solver's stable category while keeping source locations out of the core.
 use somasim_core::diagnostic::{Diagnostic as EngineDiagnostic, DiagnosticCode};
 // Reuse the language's byte-span and compact rendering conventions.
@@ -100,18 +100,25 @@ impl ModelInput {
         }
     }
 
-    /// Read a known Soma file without guessing its format. Use this for
-    /// archived runs whose version metadata has already selected Soma.
+    /// Read standalone Soma without parsing it. Project authoring can save incomplete
+    /// drafts through this path, and run execution can validate the same archived bytes.
     ///
     /// # Parameters
-    /// - `path`: Source file to read as UTF-8.
+    /// - `path`: A standalone `.soma` source file.
     ///
     /// # Returns
     /// The verbatim source and its filename for diagnostics.
     ///
     /// # Errors
-    /// Returns file read failures, including a directory or invalid UTF-8.
-    pub(crate) fn read_soma(path: &Path) -> Result<Self> {
+    /// Returns errors for an unsupported extension, an unreadable file, or invalid UTF-8.
+    pub fn read_soma(path: &Path) -> Result<Self> {
+        // A project command that expects source cannot accidentally wrap a second archive.
+        ensure!(
+            path.extension()
+                .is_some_and(|extension| extension == "soma"),
+            "expected a .soma source file"
+        );
+        // Preserve the authored bytes for edits, diagnostic spans, and run preparation.
         let source =
             fs::read_to_string(path).with_context(|| format!("reading {}", path.display()))?;
         // Source diagnostics and records do not need the author's absolute path.

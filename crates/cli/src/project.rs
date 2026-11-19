@@ -1,14 +1,11 @@
 //! Expose project authoring operations without coupling archive handling to the CLI.
 //! Validation and execution still go through the shared runtime.
 
-use anyhow::{Context, Result, ensure};
+use anyhow::Result;
 use clap::Subcommand;
 use somasim_project::Project;
 use somasim_runtime::ModelInput;
-use std::{
-    fs,
-    path::{Path, PathBuf},
-};
+use std::path::PathBuf;
 
 /// Operations on the archive and its one authored model.
 #[derive(Subcommand)]
@@ -54,8 +51,10 @@ impl Action {
     /// Reports missing, invalid, or unwritable project inputs and invalid template edits.
     pub(super) fn execute(self) -> Result<()> {
         match self {
-            // Reserve a new archive without replacing an existing project.
-            Self::Pack { model, output } => Project::new(read_source(&model)?).create(&output),
+            // Read drafts through the shared loader and let the project API protect the destination.
+            Self::Pack { model, output } => {
+                Project::new(ModelInput::read_soma(&model)?.source).create(&output)
+            }
             Self::Source { project } => {
                 // Leave captured stdout usable as an editable source file.
                 print!("{}", Project::open(&project)?.model);
@@ -64,7 +63,9 @@ impl Action {
             Self::Update { project, model } => {
                 // Keep the container metadata while replacing the authored text.
                 let mut archive = Project::open(&project)?;
-                archive.model = read_source(&model)?;
+                // Use the same UTF-8 source boundary as creation and execution.
+                archive.model = ModelInput::read_soma(&model)?.source;
+                // Publish the edit atomically while retaining the existing manifest.
                 archive.save(&project)
             }
             Self::AddTemplate { project, template } => {
@@ -80,22 +81,4 @@ impl Action {
             }
         }
     }
-}
-
-/// Read a standalone model as originally authored.
-///
-/// # Parameters
-/// - `path`: File to read as UTF-8.
-///
-/// # Returns
-/// Verbatim text for embedding in a project.
-///
-/// # Errors
-/// Reports file access and encoding failures.
-fn read_source(path: &Path) -> Result<String> {
-    ensure!(
-        path.extension().is_some_and(|ext| ext == "soma"),
-        "expected a .soma source file"
-    );
-    fs::read_to_string(path).with_context(|| format!("reading model {}", path.display()))
 }
