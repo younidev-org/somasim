@@ -1,7 +1,9 @@
-//! Writes viewer JSON and population CSV from sampled simulation frames.
+//! Persist the viewer timeline and population CSV from completed frames. The timeline
+//! carries the result schema version so playback can choose a format without consulting
+//! the engine that generated it.
 
 use crate::Record;
-use anyhow::{Result, ensure};
+use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};
 use std::{
     collections::BTreeMap,
@@ -12,6 +14,26 @@ use std::{
 
 /// Version of the emitted JSON, CSV, and VTK result contract.
 pub(crate) const SCHEMA_VERSION: u32 = 1;
+
+/// Physical length unit for the viewer, VTK coordinates, and static region metadata.
+pub(crate) const LENGTH_UNIT: &str = "µm";
+
+/// Untagged indexes from older runs already have the version-one payload shape.
+///
+/// # Returns
+/// The historical result schema version.
+fn legacy_schema_version() -> u32 {
+    // Tie compatibility to the historical version even when the writer changes.
+    1
+}
+
+/// Read the version before attempting to decode fields a future index could change.
+#[derive(Deserialize)]
+struct IndexVersion {
+    /// Omission is the original viewer format. Explicit values must be supported.
+    #[serde(default = "legacy_schema_version")]
+    schema_version: u32,
+}
 
 /// A renderable cell in micrometers with a population index and arrest flag.
 #[derive(Debug, Deserialize, Serialize)]
@@ -54,8 +76,40 @@ pub struct Snapshot {
 /// Snapshot order and population names shared by the CLI and desktop.
 #[derive(Debug, Deserialize, Serialize)]
 pub struct Results {
+    /// Version of this index and its associated frames and exports.
+    #[serde(default = "legacy_schema_version")]
+    pub schema_version: u32,
     pub populations: Vec<String>,
     pub snapshots: Vec<Snapshot>,
+}
+
+impl Results {
+    /// Reopen a finalized index after identifying its result format. Keep both passes
+    /// on the same bytes so a changed file cannot mix version and payload.
+    ///
+    /// # Parameters
+    /// - `path`: Saved viewer index in a completed run.
+    ///
+    /// # Returns
+    /// The ordered playback timeline and population labels.
+    ///
+    /// # Errors
+    /// Returns an error if the index is unavailable, malformed, or uses an unsupported format.
+    pub(crate) fn read(path: &Path) -> Result<Self> {
+        // Load one snapshot of the index for both version detection and decoding.
+        let bytes = fs::read(path).with_context(|| format!("reading {}", path.display()))?;
+        // Only the version marker is decoded in this pass.
+        let version: IndexVersion =
+            serde_json::from_slice(&bytes).context("reading result schema version")?;
+        // Diagnose incompatible schemas before checking payload fields.
+        ensure!(
+            version.schema_version == SCHEMA_VERSION,
+            "unsupported result schema version {} (expected {SCHEMA_VERSION})",
+            version.schema_version
+        );
+        // Version one can deserialize both tagged and historical untagged indexes.
+        serde_json::from_slice(&bytes).with_context(|| format!("reading {}", path.display()))
+    }
 }
 
 /// Writes the viewer and CSV files for a run.
@@ -95,6 +149,8 @@ impl Writer {
             metrics,
             fields: fields.iter().map(|field| field.name.clone()).collect(),
             results: Results {
+                // Stamp the exported contract independently of the engine and run record.
+                schema_version: SCHEMA_VERSION,
                 populations: record.populations.clone(),
                 snapshots: Vec::new(),
             },

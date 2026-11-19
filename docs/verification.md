@@ -30,6 +30,33 @@ Use Ctrl+C or `somasim stop RUN_DIR` to request cancellation. When execution obs
 cargo nextest run --locked -p somasim-cli -p somasim-runtime
 ```
 
+## Saved run formats and scientific exports
+
+A successful run archives the exact authored model in `inputs/model.soma`. The run record identifies the condition, seed, time step, and engine and language versions. `resolved.json` records effective populations, rules, fields, region geometry, solver, execution settings, and physical units. Its own schema version governs that metadata document.
+
+`results/index.json` carries the independent result `schema_version` for playback, the frame JSON files, counts CSV, and VTK exports. Playback interprets an untagged historical index as version 1 and rejects unknown explicit versions before decoding frames. `somasim inspect RUN_DIR` still reads run metadata independently. Use `somasim inspect RUN_DIR --results` to reopen the version-checked timeline headlessly.
+
+Each sampled completed step supplies the cell PolyData, field ImageData, CSV row, and viewer frame. Position, diameter, origin and spacing use µm, field values use µM, and the PVD series and standalone dataset timestamps use minutes. Field arrays are x-fastest. `vtk/regions.json` lists the static regions and their length unit alongside the datasets.
+
+From a clean checkout, run the archive relocation test to pack, edit, validate, run, and reopen a project twice. The CLI subprocesses have an empty PATH and compare the archived Soma, resolved settings, viewer results, and VTK data byte for byte.
+
+```sh
+cargo nextest run --locked --release -p somasim-cli \
+  -E 'test(edited_founder_project_reopens_and_runs_identically_after_relocation)'
+```
+
+Run the ParaView readback on the coupled-field and extinction fixtures. Use fresh result directories.
+
+```sh
+cargo build --locked --release -p somasim-cli
+target/release/somasim run tests/fixtures/language/coupled.soma coupled-readback
+target/release/somasim run tests/fixtures/language/export.soma extinction-readback
+pvpython tests/rust-vtk-smoke.py coupled-readback
+pvpython tests/rust-vtk-smoke.py extinction-readback
+```
+
+The extinction fixture starts with one cell and an off-axis tracer pulse. It checks x-fastest placement, empty PolyData, continued field exports, and a final snapshot outside the regular sampling interval. ParaView 6.1.1 read back every sampled frame of the extinction, coupled-field, and founder-division runs.
+
 ## Release performance
 
 Use release builds for all performance benchmarks. For the CLI, use `target/release/somasim` from the build above. For Studio, use a release package or launch it with `pnpm --dir apps/desktop tauri dev --release`. When comparing CLI and Studio timings, use the same host, engine revision, model inputs, condition, seed, and thread count. Repeat each run and compare median timings.
@@ -77,8 +104,6 @@ A release run of the bundled 30-minute tumor and immune model produced these end
 | --- | ---: | ---: | ---: |
 | Normal | 1,100 | 31,960 | 0 |
 | Reduced | 1,100 | 1,098 | 998 |
-
-Run `pvpython tests/rust-vtk-smoke.py RUN_DIR` to check the cell and oxygen time series in ParaView. The smoke test compares physical times, cell IDs, and oxygen ranges against the viewer snapshots.
 
 ## Desktop package
 

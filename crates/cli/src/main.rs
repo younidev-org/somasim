@@ -47,11 +47,14 @@ enum Action {
     },
     /// Stop an active simulation.
     Stop { run: PathBuf },
-    /// Print the saved run record and optionally its most recent logs.
+    /// Reopen the saved run record or its completed result timeline.
     Inspect {
         run: PathBuf,
         #[arg(long)]
         logs: bool,
+        /// Print the version-checked result timeline instead of the run metadata.
+        #[arg(long)]
+        results: bool,
     },
 }
 
@@ -109,11 +112,19 @@ fn dispatch() -> Result<()> {
             println!("Results saved to {}", run.path().join("results").display());
         }
         Action::Stop { run } => Run::open(&run)?.stop()?,
-        Action::Inspect { run, logs } => {
+        Action::Inspect { run, logs, results } => {
+            // Open the same archived run used by Studio, without creating a new simulation.
             let run = Run::open(&run)?;
             let record = run.record()?;
-            println!("{}", serde_json::to_string_pretty(&record)?);
+            if results {
+                // Validate playback compatibility before emitting a timeline to stdout.
+                println!("{}", serde_json::to_string_pretty(&run.results()?)?);
+            } else {
+                // Keep metadata available independently of the completed result format.
+                println!("{}", serde_json::to_string_pretty(&record)?);
+            }
             if logs && record.status != Status::Prepared {
+                // Keep progress text separate so both output modes remain machine-readable.
                 eprint!("{}", run.logs()?);
             }
         }

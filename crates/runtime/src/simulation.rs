@@ -3,7 +3,7 @@
 use crate::{
     Record,
     results::{self, Cell, Frame},
-    vtk::{Series, write_cells, write_field},
+    vtk::{Series, write_cells, write_field, write_regions},
 };
 use anyhow::{Context, Result};
 use somasim_core::{
@@ -309,6 +309,7 @@ pub(crate) fn run(
             &serde_json::json!({
                 "schema_version": 1,
                 "output_schema_version": results::SCHEMA_VERSION,
+                "language_version": record.language_version,
                 "engine_version": somasim_core::VERSION,
                 "execution_mode": "sequential",
                 "threads": record.threads,
@@ -317,7 +318,7 @@ pub(crate) fn run(
                 "steps": record.steps,
                 "time_step_min": dt,
                 "snapshot_interval": record.snapshot_interval,
-                "units": {"length": "µm", "time": "min", "volume": "µm³", "concentration": "µM"},
+                "units": {"length": results::LENGTH_UNIT, "time": "min", "volume": "µm³", "concentration": "µM"},
                 "bounds_um": bounds,
                 "mechanics": record.spherical_mechanics.as_ref().map_or_else(
                     || serde_json::json!({"solver": "positional_relaxation"}),
@@ -335,6 +336,8 @@ pub(crate) fn run(
         let directory = root.join("vtk");
         // Reserve the directory before any VTK file is published.
         fs::create_dir(&directory).context("creating VTK output directory")?;
+        // Publish the same static regions recorded with the resolved settings.
+        write_regions(&directory.join("regions.json"), &model.environment.regions)?;
         let mut series = Series::create(&directory.join("cells.pvd"))?;
         let mut field_series = declarations
             .iter()
@@ -438,7 +441,8 @@ pub(crate) fn run(
                         } else {
                             format!("{}_um", field.name)
                         };
-                        write_field(&directory.join(&name), grid, &scalar)?;
+                        // Use the frame's exact time for both the dataset and its collection entry.
+                        write_field(&directory.join(&name), grid, &scalar, frame.time_min)?;
                         series.frame(frame.time_min, &name)?;
                     }
                 }

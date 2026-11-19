@@ -71,11 +71,21 @@ fn edited_founder_project_reopens_and_runs_identically_after_relocation() {
     let after = temp.path().join("after");
     run(&["run", path(&moved), path(&after)]);
 
+    // Reopen through the same version-checked index reader used for Studio playback.
+    let reopen = |directory: &Path| -> Value {
+        let metadata: Value = serde_json::from_str(&run(&["inspect", path(directory)])).unwrap();
+        assert_eq!(metadata["status"], "succeeded");
+        assert_eq!(metadata["seed"], 42);
+        serde_json::from_str(&run(&["inspect", path(directory), "--results"])).unwrap()
+    };
+    let reopened = reopen(&before);
+    assert_eq!(reopened, read_json(&before.join("results/index.json")));
+    assert_eq!(reopened, reopen(&after));
     assert_eq!(
         fs::read(before.join("resolved.json")).unwrap(),
         fs::read(after.join("resolved.json")).unwrap()
     );
-    for directory in ["results", "vtk"] {
+    for directory in ["inputs", "results", "vtk"] {
         let from = before.join(directory);
         let to = after.join(directory);
         let names = |directory: &Path| {

@@ -3,6 +3,103 @@
 use serde_json::Value;
 use somasim_runtime::{ModelInput, Run};
 use std::{fs, path::Path, sync::atomic::AtomicBool};
+use vtkio::{
+    Vtk,
+    model::{Attribute, DataSet, IOBuffer, Piece},
+};
+
+/// Reopen an off-cadence final frame after extinction. The same saved snapshots drive the
+/// viewer, counts CSV, cell collection and field collection, including times with no cells.
+///
+/// # Panics
+/// Panics if an export omits the empty frames, loses the region, or transposes the grid axes.
+#[test]
+fn exports_extinction_and_x_fastest_field_with_matching_times() {
+    let work = tempfile::tempdir().unwrap();
+    let output = work.path().join("run");
+    let model = include_str!("../../../tests/fixtures/language/export.soma");
+    run_soma(model, &output, None);
+    let run = Run::open(&output).unwrap();
+    let index = run.results().unwrap();
+    let csv = fs::read_to_string(output.join("results/counts.csv")).unwrap();
+    let resolved: Value =
+        serde_json::from_slice(&fs::read(output.join("resolved.json")).unwrap()).unwrap();
+    let regions: Value =
+        serde_json::from_slice(&fs::read(output.join("vtk/regions.json")).unwrap()).unwrap();
+    assert_eq!(regions["length_unit"], resolved["units"]["length"]);
+    assert_eq!(regions["regions"], resolved["regions"]);
+    assert_eq!(regions["regions"][0]["name"], "pulse");
+    let cells = fs::read_to_string(output.join("vtk/cells.pvd")).unwrap();
+    let fields = fs::read_to_string(output.join("vtk/field-tracer.pvd")).unwrap();
+
+    assert_eq!(index.snapshots.len(), 3);
+    assert_eq!(csv.lines().count(), 4);
+    for (row, (summary, (step, time, total))) in
+        csv.lines().skip(1).zip(index.snapshots.iter().zip([
+            (0, 0.0, 1),
+            (2, 2.0 * 0.1, 0),
+            (3, 3.0 * 0.1, 0),
+        ]))
+    {
+        let drawn = run.frame(step).unwrap();
+        assert_eq!(
+            (summary.step, summary.time_min, summary.total),
+            (step, time, total)
+        );
+        assert_eq!((drawn.time_min, drawn.cells.len()), (time, total));
+        assert_eq!(summary.counts, [total]);
+        assert_eq!(summary.arrested, [0]);
+        assert!(row.starts_with(&format!("{step},{time},{total},{total},0,")));
+        let cell_name = format!("cells-{step}.vtp");
+        let field_name = format!("field-tracer-{step}.vti");
+        assert!(cells.contains(&format!(
+            r#"timestep="{time}" group="" part="0" file="{cell_name}""#
+        )));
+        assert!(fields.contains(&format!(
+            r#"timestep="{time}" group="" part="0" file="{field_name}""#
+        )));
+        let mesh = fs::read_to_string(output.join("vtk").join(cell_name)).unwrap();
+        assert!(mesh.contains(&format!(r#"NumberOfPoints="{total}""#)));
+        assert!(mesh.contains(&format!(r#"NumberOfVerts="{total}""#)));
+        let grid_path = output.join("vtk").join(field_name);
+        let xml = fs::read_to_string(&grid_path).unwrap();
+        assert!(xml.contains(&format!(
+            r#"Name="TimeValue" NumberOfTuples="1" format="ascii">{time}</DataArray>"#
+        )));
+        let DataSet::ImageData {
+            extent,
+            origin,
+            spacing,
+            pieces,
+            ..
+        } = Vtk::import(grid_path).unwrap().data
+        else {
+            panic!("expected ImageData");
+        };
+        assert_eq!(extent.into_dims(), [5; 3]);
+        assert_eq!(origin, [0.0; 3]);
+        assert_eq!(spacing, [1.0; 3]);
+        let [Piece::Inline(image)] = pieces.as_slice() else {
+            panic!("expected one serial grid piece");
+        };
+        let [Attribute::DataArray(tracer)] = image.data.point.as_slice() else {
+            panic!("expected one field array");
+        };
+        let IOBuffer::F64(values) = &tracer.data else {
+            panic!("expected double-precision concentrations");
+        };
+        assert_eq!(tracer.name, "tracer_um");
+        let peak = values.iter().copied().fold(0.0, f64::max);
+        assert_eq!(summary.field_ranges_um["tracer"], [0.0, peak]);
+        if step == 0 {
+            assert_eq!(drawn.cells[0].id, Some(1));
+            assert_eq!(drawn.cells[0].position_um, [2.0; 3]);
+            // The initial pulse at (1, 2, 3) fills exactly one node.
+            assert_eq!(values[1 + 5 * (2 + 5 * 3)], 8.0);
+            assert_eq!(values.iter().sum::<f64>(), 8.0);
+        }
+    }
+}
 
 /// Run the bundled founder model through the Rust runtime and inspect its saved outputs. This
 /// exercises the normal source execution path and division timeline.

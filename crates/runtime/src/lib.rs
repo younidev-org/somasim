@@ -413,14 +413,24 @@ impl Run {
     }
 
     /// Read the finalized snapshot index after a successful run. Use this for timeline
-    /// navigation and population summaries rather than scanning potentially partial frame
-    /// files.
+    /// navigation and population summaries. Verify the index's format before reading frames.
+    ///
+    /// # Parameters
+    /// - `self`: Run whose completed results should be reopened.
+    ///
+    /// # Returns
+    /// The population labels and ordered timeline.
+    ///
+    /// # Errors
+    /// Returns an error if the run is incomplete or the index is unreadable or incompatible.
     pub fn results(&self) -> Result<Results> {
+        // Failed and cancelled runs can contain partial exports.
         ensure!(
             self.record()?.status == Status::Succeeded,
             "results are available after a successful run"
         );
-        read_json(&self.root.join("results/index.json"))
+        // Both Studio playback and the headless reader use the same format check.
+        Results::read(&self.root.join("results/index.json"))
     }
 
     /// Read the frame for an exact saved step. Verify membership in the index first so only

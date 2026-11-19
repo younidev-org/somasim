@@ -20,6 +20,8 @@ export interface Snapshot {
 }
 
 export interface Results {
+  /** Normalized by the runtime when opening an older, untagged timeline. */
+  schema_version: number;
   populations: string[];
   snapshots: Snapshot[];
 }

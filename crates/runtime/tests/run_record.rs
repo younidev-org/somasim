@@ -79,6 +79,10 @@ fn opens_archived_results_without_an_engine_installation() {
     fs::write(path.join("results/0.json"), r#"{"step":0,"time_min":0,"field_range_um":[40,40],"cells":[{"position_um":[0,0,0],"diameter_um":8,"population":0,"arrested":false}]}"#).unwrap();
 
     let archive = Run::open(path).unwrap();
+    // Version-one viewer files predate the explicit index tag.
+    let historical_index = archive.results().unwrap();
+    assert_eq!(historical_index.schema_version, 1);
+    assert_eq!(historical_index.snapshots[0].total, 1);
     assert_eq!(archive.timing_report().unwrap(), None);
     let report = r#"{"total_seconds":1.25}"#;
     fs::write(path.join("timing.json"), report).unwrap();
@@ -94,6 +98,38 @@ fn opens_archived_results_without_an_engine_installation() {
             .is_err()
     );
     assert!(!path.join(".lock").exists());
+}
+
+/// Reject an unknown result format before interpreting its timeline or frame layout.
+///
+/// # Panics
+/// Panics if the future index can be read or the runtime loses its version diagnostic.
+#[test]
+fn unsupported_result_schema_is_reported_before_playback() {
+    let work = tempfile::tempdir().unwrap();
+    let path = work.path().join("run");
+    let run = Run::prepare_input(&path, &founder_input(), None).unwrap();
+    run.execute(&AtomicBool::new(false)).unwrap();
+    // Keep the version marker while changing the payload layout to simulate a future writer.
+    fs::write(
+        path.join("results/index.json"),
+        r#"{"schema_version":999,"timeline":[]}"#,
+    )
+    .unwrap();
+
+    let reopened = Run::open(&path).unwrap();
+    assert_eq!(reopened.record().unwrap().status, Status::Succeeded);
+    for error in [
+        reopened.results().unwrap_err(),
+        reopened.frame(0).unwrap_err(),
+    ] {
+        assert!(
+            error
+                .to_string()
+                .contains("unsupported result schema version 999"),
+            "{error:#}"
+        );
+    }
 }
 
 /// An invalid physical step interval must fail source validation before the
@@ -130,8 +166,11 @@ fn completed_run_reopens_with_resolved_configuration() {
     let configuration: serde_json::Value =
         serde_json::from_slice(&fs::read(path.join("resolved.json")).unwrap()).unwrap();
     assert_eq!(configuration["output_schema_version"], 1);
+    assert_eq!(configuration["language_version"], 1);
     assert_eq!(configuration["engine_version"], somasim_core::VERSION);
     assert_eq!(configuration["execution_mode"], "sequential");
+    assert_eq!(configuration["threads"], 1);
+    assert_eq!(configuration["condition"], "standard");
     assert_eq!(configuration["seed"], 42);
     assert_eq!(configuration["time_step_min"], 0.5);
     assert_eq!(configuration["units"]["concentration"], "µM");
@@ -147,6 +186,12 @@ fn completed_run_reopens_with_resolved_configuration() {
     assert_eq!(configuration["populations"][1]["name"], "receivers");
 
     let reopened = Run::open(&path).unwrap();
+    let saved_index: serde_json::Value =
+        serde_json::from_slice(&fs::read(path.join("results/index.json")).unwrap()).unwrap();
+    assert_eq!(
+        saved_index["schema_version"],
+        configuration["output_schema_version"]
+    );
     let index = reopened.results().unwrap();
     assert_eq!(index.populations, ["senders", "receivers"]);
     for entry in index.snapshots {

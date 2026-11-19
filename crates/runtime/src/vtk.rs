@@ -1,8 +1,10 @@
-//! Writes ParaView collections and their serial VTK snapshots.
+//! Write ParaView collections and their serial VTK snapshots. A static sidecar
+//! documents the physical regions that apply to every frame in a run's exports.
 
-use crate::results::Frame;
+use crate::results::{Frame, LENGTH_UNIT, SCHEMA_VERSION};
 use anyhow::{Context, Result};
 use somasim_core::ScalarField;
+use somasim_model::Region;
 use std::{
     fs::File,
     io::{BufWriter, Write},
@@ -11,6 +13,30 @@ use std::{
 use vtkio::model::{
     Attribute, Attributes, ByteOrder, DataSet, IOBuffer, PolyDataPiece, Version, VertexNumbers, Vtk,
 };
+
+/// Write the authored region geometry once, alongside the time-series files.
+/// Region order matches resolved settings and stays fixed over the entire run.
+///
+/// # Parameters
+/// - `path`: Destination for metadata inside the VTK export directory.
+/// - `regions`: Validated geometry, in declaration order and micrometers.
+///
+/// # Returns
+/// Success once the static metadata can be read alongside the datasets.
+///
+/// # Errors
+/// Returns a serialization or I/O error if the sidecar cannot be written.
+pub(crate) fn write_regions(path: &Path, regions: &[Region]) -> Result<()> {
+    // Keep the sidecar usable after copying only the VTK directory elsewhere.
+    let geometry = serde_json::json!({
+        "schema_version": SCHEMA_VERSION,
+        "length_unit": LENGTH_UNIT,
+        "regions": regions,
+    });
+    // Serialize before publishing data at the destination.
+    let bytes = serde_json::to_vec_pretty(&geometry)?;
+    std::fs::write(path, bytes).context("writing VTK region metadata")
+}
 
 // vtkio handles the snapshots; ParaView's Collection is a separate file type.
 pub(crate) struct Series(BufWriter<File>);
@@ -108,7 +134,24 @@ pub(crate) fn write_cells(path: &Path, frame: &Frame) -> Result<()> {
 /// Export a scalar grid as VTK ImageData using its physical origin and spacing in micrometers.
 /// Use the existing x-fastest field slice so values map to the same physical nodes as engine
 /// sampling.
-pub(crate) fn write_field(path: &Path, grid: &ScalarField, scalar: &str) -> Result<()> {
+///
+/// # Parameters
+/// - `path`: Destination for the serial ImageData file.
+/// - `grid`: Field on the completed world's node lattice.
+/// - `scalar`: Name of the point data array containing concentrations in µM.
+/// - `time_min`: Physical time of the same snapshot as the cell export.
+///
+/// # Returns
+/// Success after writing and flushing the complete ImageData file.
+///
+/// # Errors
+/// Returns an error if any part of the file cannot be written.
+pub(crate) fn write_field(
+    path: &Path,
+    grid: &ScalarField,
+    scalar: &str,
+    time_min: f64,
+) -> Result<()> {
     // Keep f64 geometry and stream base64 to avoid vtkio's full-document XML buffers.
     let (origin, spacing, resolution) = grid.geometry();
     let last = resolution - 1;
@@ -119,10 +162,12 @@ pub(crate) fn write_field(path: &Path, grid: &ScalarField, scalar: &str) -> Resu
         0,
     );
     let mut file = BufWriter::new(File::create(path)?);
+    // Keep physical time readable when the grid is opened outside its collection.
     write!(
         file,
         r#"<VTKFile type="ImageData" version="1.0" byte_order="LittleEndian" header_type="UInt64">
 <ImageData WholeExtent="{extent}" Origin="{origin} {origin} {origin}" Spacing="{spacing} {spacing} {spacing}">
+<FieldData><DataArray type="Float64" Name="TimeValue" NumberOfTuples="1" format="ascii">{time_min}</DataArray></FieldData>
 <Piece Extent="{extent}"><PointData Scalars="{scalar}"><DataArray type="Float64" Name="{scalar}" format="binary">"#
     )?;
     let mut encoder = base64::write::EncoderWriter::new(&mut file, base64::STANDARD);

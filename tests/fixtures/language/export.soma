@@ -1,0 +1,34 @@
+# A tracer pulse at three different axis indices tests x-fastest grid order.
+ENVIRONMENT:
+    Bounds = [0, 4] um
+    Field tracer:
+        Resolution = 5
+        Diffusion = 0.125 um2/min
+        Decay = 0 1/min
+        Boundary = @ZeroFlux
+    Region pulse = Box:
+        Min = [0.9, 1.9, 2.9] um
+        Max = [1.1, 2.1, 3.1] um
+
+CELL founder:
+    Diameter = 1 um
+    FieldRule tracer:
+        DieBelow = 1 uM
+
+POPULATION colony OF founder:
+    Count = 1
+    Center = [2, 2, 2] um
+    Radius = 0 um
+
+EXPERIMENT:
+    Seed = 42
+    Threads = 1
+    TimeStep = 0.1 min
+    Steps = 3
+    SnapshotInterval = 2
+
+CONDITION all_dead:
+    For tracer:
+        Initial = 0 uM
+        In pulse:
+            Initial = 8 uM
