@@ -8,6 +8,8 @@ use somasim_core::diagnostic::{Diagnostic as EngineDiagnostic, DiagnosticCode};
 // Reuse the language's byte-span and compact rendering conventions.
 use somasim_language::Diagnostic;
 use somasim_model::Sources;
+// Load portable project entries before passing source to the ordinary Soma parser.
+use somasim_project::{EXTENSION, Project};
 use somasim_validator::ValidatedModel;
 use std::{fmt, fs, path::Path};
 
@@ -76,7 +78,7 @@ impl ModelInput {
     /// Read one source input so checking and preparation consume the same text.
     ///
     /// # Parameters
-    /// - `path`: Standalone `.soma` file or legacy YAML model directory.
+    /// - `path`: A `.somaproj` archive, standalone `.soma` file, or legacy YAML model directory.
     ///
     /// # Returns
     /// Owned source documents for shared validation.
@@ -84,6 +86,24 @@ impl ModelInput {
     /// # Errors
     /// Returns file read errors, including invalid UTF-8.
     pub fn read(path: &Path) -> Result<Self> {
+        // A project is a source container. Execution still consumes ordinary Soma text.
+        if !path.is_dir()
+            && path
+                .extension()
+                .is_some_and(|extension| extension == EXTENSION)
+        {
+            let project = Project::open(path)?;
+            // Cite the model entry without coupling the diagnostic to an absolute path.
+            let label = format!(
+                "{}/{}",
+                path.file_name().unwrap_or_default().to_string_lossy(),
+                project.model_name()
+            );
+            return Ok(Self::Soma {
+                source: project.model,
+                label,
+            });
+        }
         // Existing directories keep their YAML semantics even with a .soma suffix.
         if !path.is_dir()
             && path

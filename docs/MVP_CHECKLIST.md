@@ -109,10 +109,12 @@ Implementation specification and first vertical slice are described in the [.som
 
 ## v0.6.0 — Portable projects and biological templates
 
+See the [portable project guide](development/soma-project.md) for archive format, CLI commands, and template provenance.
+
 A `.somaproj` is a ZIP archive. Its root contains `soma.toml` and one `.soma` model, named `model.soma` in generated projects. The manifest records the project format version, the Soma language version, and the archive-relative model path. Studio's future **Open Project** action selects the archive. Keep optional layout data for a later format revision, with parameter-bound sliders, buttons for built-in actions such as Run and Reset, and plot and viewer placement.
 
-- [ ] **Project archive and loading.** In `crates/project`, read and save the manifest and model together. Read required ZIP entries directly. Validate the manifest and reject missing or duplicate entries, invalid model paths, corrupt archives, and unsupported versions. Use the existing parser, validator, and runtime for the loaded model.
-- [ ] **Versioned templates.** Bundle reusable spherical-cell, tumor, bacterial, and oxygen-response definitions. Insert selected definitions into the project’s single model document at authoring time. Document template versions, parameter units, provenance, and applicability. Verify that editing an inserted parameter changes the resolved value.
+- [x] **Project archive and loading.** In `crates/project`, read and save the manifest and model together. Read required ZIP entries directly. Validate the manifest and reject missing or duplicate entries, invalid model paths, corrupt archives, and unsupported versions. Use the existing parser, validator, and runtime for the loaded model.
+- [x] **Versioned templates.** Bundle reusable spherical-cell, tumor, bacterial, and oxygen-response definitions. Insert selected definitions into the project’s single model document at authoring time. Document template versions, parameter units, provenance, and applicability. Verify that editing an inserted parameter changes the resolved value.
 - [ ] **Authored fixtures.** Ship founder division, mixed-population interaction, oxygen-limited growth, tumor in an authored lung environment, and bacteria in an authored kidney environment. Put geometry and parameters in each project’s model file. Verify that projects in different environments can use the same cell definition from a template and record each example’s biological assumptions.
 - [ ] **Project acceptance.** Create a founder `.somaproj`, edit its model, save and reopen it offline, and run it through the CLI. Move the archive and repeat the same run. Compare resolved settings, seeded results, and exports before and after moving it.
 

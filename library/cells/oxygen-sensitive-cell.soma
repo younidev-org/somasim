@@ -1,0 +1,10 @@
+# Template oxygen-response-v1. Illustrative uptake, arrest, and death.
+# Requires Field oxygen in ENVIRONMENT and a supply in each condition.
+CELL oxygen_sensitive_cell:
+    Diameter = 8 um
+    Growth = 50 um3/min
+    DivideAt = 10 um
+    FieldRule oxygen:
+        Consume = 0.04 uM/min
+        ArrestBelow = 15 uM
+        DieBelow = 2 uM

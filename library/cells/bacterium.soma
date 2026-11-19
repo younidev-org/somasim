@@ -1,0 +1,6 @@
+# Template bacterium-v1. Generic spherical bacterial growth for teaching.
+# The growth and size values come from the kidney fixture.
+CELL bacterium:
+    Diameter = 1 um
+    Growth = 0.2 um3/min
+    DivideAt = 1.3 um

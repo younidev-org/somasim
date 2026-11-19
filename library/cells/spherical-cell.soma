@@ -1,0 +1,5 @@
+# Template spherical-cell-v1. Illustrative 120-minute founder division model.
+CELL spherical_cell:
+    Diameter = 8 um
+    Growth = 16 um3/min
+    DivideAt = 10 um

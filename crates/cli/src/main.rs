@@ -2,6 +2,8 @@
 
 // Keep terminal formatting separate from command dispatch and the runtime.
 mod diagnostics;
+// Keep portable project commands out of simulation dispatch.
+mod project;
 
 use anyhow::Result;
 use clap::{Parser, Subcommand};
@@ -27,6 +29,12 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Action {
+    /// Create or edit a portable Soma project.
+    Project {
+        /// Project authoring operation.
+        #[command(subcommand)]
+        action: project::Action,
+    },
     /// Check schema, units, references, and supported cell behaviors.
     Validate { model: PathBuf },
     /// Simulate a model and export its results to a new run directory.
@@ -77,6 +85,7 @@ fn main() -> ExitCode {
 /// Returns file, model validation, or run errors to the CLI diagnostic boundary.
 fn dispatch() -> Result<()> {
     match Cli::parse().command {
+        Action::Project { action } => action.execute()?,
         Action::Validate { model } => {
             let model = ModelInput::read(&model)?.validate()?;
             println!(

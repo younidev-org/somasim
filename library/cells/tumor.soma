@@ -1,0 +1,9 @@
+# Template tumor-v1. Illustrative spherical tumor cell from the lung fixture.
+# Requires Field oxygen in ENVIRONMENT and a supply in each condition.
+CELL tumor:
+    Diameter = 8 um
+    Growth = 50 um3/min
+    DivideAt = 10 um
+    FieldRule oxygen:
+        Consume = 0.04 uM/min
+        ArrestBelow = 15 uM
