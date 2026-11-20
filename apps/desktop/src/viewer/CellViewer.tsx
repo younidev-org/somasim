@@ -1,14 +1,11 @@
 // Renders VTK-derived cell frames as a single instanced Three.js mesh.
 
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import * as THREE from "three";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
-import { Icon } from "./Icon";
-import type { Frame, Region } from "./types";
-
-const palette = ["#51cbbf", "#eeb37b", "#a8adff", "#f09eae", "#9bd083"];
-export const populationColor = (index: number) =>
-  palette[index] ?? `hsl(${(index * 137.508) % 360}, 65%, 65%)`;
+import { Icon } from "../Icon";
+import type { Frame, Region } from "../types";
+import { populationColor } from "./populationColor";
 
 interface View {
   scene: THREE.Scene;
@@ -26,7 +23,7 @@ export function CellViewer({ frame, active, regions }: { frame: Frame | null; ac
   const fittedRadius = useRef(0);
   const autoFit = useRef(true);
 
-  function fitCells() {
+  const fitCells = useCallback(() => {
     const current = view.current;
     const sphere = bounds.current;
     if (!current || !sphere) return;
@@ -39,7 +36,7 @@ export function CellViewer({ frame, active, regions }: { frame: Frame | null; ac
     controls.update();
     fittedRadius.current = sphere.radius;
     render();
-  }
+  }, []);
   const [error, setError] = useState("");
 
   useEffect(() => {
@@ -88,7 +85,7 @@ export function CellViewer({ frame, active, regions }: { frame: Frame | null; ac
       renderer.dispose();
       renderer.domElement.remove();
     };
-  }, []);
+  }, [fitCells]);
 
   useEffect(() => {
     bounds.current = null;
@@ -150,7 +147,7 @@ export function CellViewer({ frame, active, regions }: { frame: Frame | null; ac
       }
       render();
     };
-  }, [frame, regions]);
+  }, [fitCells, frame, regions]);
 
   return (
     <div className="viewport">

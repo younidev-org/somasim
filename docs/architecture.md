@@ -97,6 +97,15 @@ Design the force and transport phases with explicit input snapshots and output b
 
 ## Studio and scientific output
 
+Studio's frontend is organized around feature ownership under `apps/desktop/src`.
+
+- `studio/` composes the workspaces and owns shared navigation, theme, and action feedback.
+- `project/` owns the editable source, saved baseline, validation diagnostics, file actions, and Monaco workspace.
+- `experiment/` displays model and condition controls. `simulation/` owns run supervision, placement previews, and the playback timeline.
+- `viewer/` renders cell and region geometry. `analysis/` renders the counts chart and sampled results.
+
+`main.tsx` mounts Studio and loads its styles. `studioApi.ts` defines the typed desktop commands used by the feature hooks. Keep file and run state in their respective hooks so the toolbar and workspace views can share the same operations.
+
 Monaco edits the project source and displays diagnostics supplied by the Rust language layer. The project defines populations, named tissue regions, environmental fields, and experiments. A user can reuse a population definition across environments by inserting a template into a different project or selecting a different configured environment. The engine resolves the same typed geometry and field inputs for CLI and Studio runs.
 
 The run index is the common timeline for Studio and scientific exports. vtk.js renders cells, region outlines, and field slices for the selected snapshot. Rust writes full-resolution VTK datasets and time-series indexes for ParaView. The CLI can run and export the project independently of the editor and viewer. Use the [MVP checklist](MVP_CHECKLIST.md) for implementation and acceptance gates.

@@ -32,11 +32,11 @@ pnpm --dir apps/desktop install --frozen-lockfile
 pnpm --dir apps/desktop tauri dev
 ```
 
-Switch to **Editor** with **Alt+1** and **Simulation** with **Alt+2**. **Alt+Left** and **Alt+Right** also switch workspaces. Editor keeps your draft and undo history while you view a run. Simulation contains the viewer, cell counts, and **Run files**.
+Switch to **Simulation** with **Alt+1** and **Editor** with **Alt+2**. **Alt+Left** and **Alt+Right** also switch workspaces. Editor keeps your draft and undo history while you view a run. The model outline lists nested Soma declarations. Filter them by name or select one to jump to its line.
 
-In **Editor**, use **Save as new copy** with a new `.soma` or `.somaproj` path, or **Open** and **Save** to update an existing document. **Validate** marks source errors and leaves incomplete drafts editable and savable. The bundled Monaco editor highlights Soma declarations, properties, built-in values, numbers, and units in both themes.
+Use **New** to create a `.somaproj` from the cell division example. **Open**, **Save**, and **Save as** are in the top toolbar. **Settings** switches between the light and dark themes. You can save incomplete drafts and use **Validate** to see source errors in the editor.
 
-Choose a bundled example and select a condition when available. **Preview placement** shows seeded populations and named regions. **Run model** or **Ctrl+Enter** (**⌘+Enter** on macOS) opens Simulation and starts the model. Use **Play** to start playback, drag to orbit, scroll to zoom, or use **Fit cells** to center the colony.
+Choose a bundled example and select a condition when available. **Preview placement** shows seeded populations and named regions. **Run model** or **Ctrl+Enter** validates the draft and switches to Simulation when the model is ready. Watch the step counter in the experiment bar or use **Stop** to cancel. Use **Play** to start playback, drag to orbit, scroll to zoom, or use **Fit cells** to center the colony.
 
 For ParaView, open `vtk/cells.pvd` and, on active-oxygen runs, `vtk/field-oxygen.pvd`. ParaView is an optional analysis tool. See [verification and packaging](docs/verification.md) for tests and build commands.
 

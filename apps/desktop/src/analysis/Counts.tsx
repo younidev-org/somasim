@@ -1,8 +1,8 @@
 // Plots total cells at the recorded times and shows the selected population counts.
 
 import { useEffect, useRef } from "react";
-import { populationColor } from "./CellViewer";
-import type { Results, Snapshot, Theme } from "./types";
+import { populationColor } from "../viewer/populationColor";
+import type { Results, Snapshot, Theme } from "../types";
 
 export function Counts({ data, selected, theme }: { data: Results; selected: Snapshot; theme: Theme }) {
   const canvas = useRef<HTMLCanvasElement>(null);

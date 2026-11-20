@@ -1,0 +1,131 @@
+// Coordinate the project and run workflows without owning either feature's state.
+import { useCallback, useEffect, useState } from "react";
+import { ExperimentControls } from "../experiment/ExperimentControls";
+import { Icon } from "../Icon";
+import { EditorWorkspace } from "../project/EditorWorkspace";
+import { examples } from "../project/examples";
+import { ProjectActions } from "../project/ProjectActions";
+import { useProject } from "../project/useProject";
+import { RunButtons, RunFiles, RunProgress } from "../simulation/RunControls";
+import type { RunStart } from "../simulation/RunControls";
+import { SimulationWorkspace } from "../simulation/SimulationWorkspace";
+import { useSimulation } from "../simulation/useSimulation";
+import { ToolbarPopover } from "./ToolbarPopover";
+import { useActionFeedback } from "./useActionFeedback";
+import { useTheme } from "./useTheme";
+import { WorkspaceTabs } from "./WorkspaceTabs";
+import type { Workspace } from "./WorkspaceTabs";
+
+export function Studio() {
+  const feedback = useActionFeedback();
+  const { busy, notice, error, setError, setNotice, perform } = feedback;
+  const project = useProject(setError, setNotice);
+  const run = useSimulation(setError);
+  const { theme, toggleTheme } = useTheme();
+  const [workspace, setWorkspace] = useState<Workspace>("simulation");
+  const [editorMounted, setEditorMounted] = useState(false);
+  const [modalOpen, setModalOpen] = useState(false);
+  const [phase, setPhase] = useState<RunStart>();
+  const editing = workspace === "editor";
+  const selected = run.playback.selected;
+  const { pause } = run.playback;
+  const { loadExample } = project;
+
+  useEffect(() => {
+    void perform(() => loadExample(examples[0].id, ""));
+  }, [perform, loadExample]);
+
+  const selectWorkspace = useCallback((next: Workspace) => {
+    if (next === "editor") {
+      setEditorMounted(true);
+      pause();
+    }
+    setWorkspace(next);
+  }, [pause]);
+
+  function chooseExample(id: string) {
+    if (!id || !project.canReplace()) return;
+    void perform(async () => {
+      run.clearPlacement();
+      await project.loadExample(id, project.condition);
+    });
+  }
+
+  function editSource(text: string) {
+    project.edit(text);
+    run.clearPlacement();
+  }
+
+  function selectCondition(id: string) {
+    project.setCondition(id);
+    run.clearPlacement();
+  }
+
+  async function startRun() {
+    setPhase(project.validated ? "preparing" : "validating");
+    try {
+      const condition = project.validated ? project.condition : await project.validate(project.source, project.condition).catch(error => {
+        selectWorkspace("editor");
+        throw error;
+      });
+      if (condition === undefined) {
+        selectWorkspace("editor");
+        return;
+      }
+      setPhase("preparing");
+      selectWorkspace("simulation");
+      await run.launch(project.source, condition);
+      setNotice("");
+    } finally {
+      setPhase(undefined);
+    }
+  }
+
+  return <div className="studio">
+    <header>
+      <div className="app-toolbar">
+        <h1>SomaSim Studio</h1>
+        <WorkspaceTabs value={workspace} onSelect={selectWorkspace} modalOpen={modalOpen} />
+        <ProjectActions project={project} feedback={feedback} onDialogChange={setModalOpen} onDocumentOpened={replaced => {
+          if (replaced) run.clearPlacement();
+          selectWorkspace("editor");
+        }} />
+        <ToolbarPopover className="settings" label="Settings" icon="settings">
+          <button type="button" aria-label="Dark theme" aria-pressed={theme === "dark"} onClick={toggleTheme}>
+            <Icon name={theme === "dark" ? "sun" : "moon"} />{theme === "dark" ? "Switch to light theme" : "Switch to dark theme"}
+          </button>
+        </ToolbarPopover>
+        <RunButtons phase={phase} active={run.active} modalOpen={modalOpen}
+          canRun={!busy && !run.active && !!project.source.trim()}
+          canStop={!busy && run.active && run.status === "running"}
+          onRun={() => void perform(startRun)} onStop={() => void perform(async () => {
+            await run.stop();
+            setNotice("Stopping run.");
+          })} />
+      </div>
+      <ExperimentControls project={project} editing={editing} busy={busy} active={run.active} previewing={!!run.placement}
+        onExample={chooseExample} onCondition={selectCondition} onClosePreview={run.clearPlacement}
+        onValidate={() => void perform(async () => {
+          if (await project.validate(project.source, project.condition) !== undefined) setNotice("Model validated.");
+        })}
+        onPreview={() => void perform(async () => {
+          await run.preview(project.source, project.condition);
+          selectWorkspace("simulation");
+        })}>
+        <RunProgress phase={phase} run={run} />
+        <RunFiles run={run} feedback={feedback} hidden={editing} />
+      </ExperimentControls>
+      {error && !modalOpen && <p className="error message-strip" role="alert">{error}</p>}
+      {notice && !error && <p className="notice message-strip" role="status">{notice}</p>}
+    </header>
+    <main className="workbench">
+      <EditorWorkspace project={project} visible={editing} mounted={editorMounted} theme={theme} readOnly={busy} onEdit={editSource} />
+      <SimulationWorkspace run={run} visible={!editing} theme={theme} />
+    </main>
+    <footer className="status-bar">
+      <span role="status" className={`status ${phase ?? run.status ?? ""}`}>{phase ?? run.status ?? (run.active ? "preparing" : "ready")}</span>
+      {!editing && run.inspection && <span title="Run condition">{run.inspection.record.condition}</span>}
+      {!editing && selected && <span className="step-readout">Step {selected.step.toLocaleString()}</span>}
+    </footer>
+  </div>;
+}

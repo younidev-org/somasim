@@ -3,6 +3,7 @@ import { useEffect, useRef } from "react";
 import * as monaco from "monaco-editor/esm/vs/editor/editor.api";
 import "monaco-editor/esm/vs/editor/contrib/hover/browser/hoverContribution.js";
 import { applyMarkers } from "./SomaLanguage";
+import { ModelOutline } from "./ModelOutline";
 import "./SomaTheme";
 import type { SourceIssue, Theme } from "../types";
 
@@ -54,5 +55,14 @@ export default function ProjectEditor({ source, onChange, issues, theme, readOnl
   useEffect(() => { editor.current?.updateOptions({ readOnly }); }, [readOnly]);
   useEffect(() => { monaco.editor.setTheme(`soma-${theme}`); }, [theme]);
 
-  return <div ref={host} className="soma-editor" />;
+  return <div className="editor-body">
+    <div ref={host} className="soma-editor" />
+    <ModelOutline source={source} onJump={(lineNumber, column) => {
+      const instance = editor.current;
+      if (!instance) return;
+      instance.setPosition({ lineNumber, column });
+      instance.revealLineInCenter(lineNumber);
+      instance.focus();
+    }} />
+  </div>;
 }
