@@ -4,7 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import * as THREE from "three";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import { Icon } from "./Icon";
-import type { Frame } from "./types";
+import type { Frame, Region } from "./types";
 
 const palette = ["#51cbbf", "#eeb37b", "#a8adff", "#f09eae", "#9bd083"];
 export const populationColor = (index: number) =>
@@ -19,7 +19,7 @@ interface View {
   render: () => void;
 }
 
-export function CellViewer({ frame, active }: { frame: Frame | null; active: boolean }) {
+export function CellViewer({ frame, active, regions }: { frame: Frame | null; active: boolean; regions?: Region[] }) {
   const mount = useRef<HTMLDivElement>(null);
   const view = useRef<View | null>(null);
   const bounds = useRef<THREE.Sphere | null>(null);
@@ -66,7 +66,9 @@ export function CellViewer({ frame, active }: { frame: Frame | null; active: boo
     renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
     host.appendChild(renderer.domElement);
     const resize = new ResizeObserver(() => {
-      camera.aspect = host.clientWidth / Math.max(host.clientHeight, 1);
+      // The source editor can temporarily hide the viewport without discarding its camera.
+      if (!host.clientWidth || !host.clientHeight) return;
+      camera.aspect = host.clientWidth / host.clientHeight;
       camera.updateProjectionMatrix();
       renderer.setSize(host.clientWidth, host.clientHeight);
       if (autoFit.current) fitCells();
@@ -114,15 +116,41 @@ export function CellViewer({ frame, active }: { frame: Frame | null; active: boo
     mesh.instanceMatrix.needsUpdate = true;
     if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
     scene.add(mesh);
+    // Include authored region extents in the preview fit so a region is visible even if empty.
+    const outlines = (regions ?? []).map(region => {
+      const shape = region.shape === "box" ? new THREE.BoxGeometry() : new THREE.SphereGeometry(1, 16, 8);
+      const outline = new THREE.LineSegments(
+        new THREE.EdgesGeometry(shape),
+        new THREE.LineBasicMaterial({ color: "#a4c8ee", transparent: true, opacity: 0.65 }),
+      );
+      shape.dispose();
+      if (region.shape === "box") {
+        const minimum = new THREE.Vector3(...region.min_um);
+        const maximum = new THREE.Vector3(...region.max_um);
+        outline.position.copy(minimum).add(maximum).multiplyScalar(0.5);
+        outline.scale.copy(maximum).sub(minimum);
+      } else {
+        outline.position.fromArray(region.center_um);
+        outline.scale.setScalar(region.radius_um);
+      }
+      scene.add(outline);
+      extent.union(new THREE.Box3().setFromObject(outline));
+      return outline;
+    });
     bounds.current = extent.getBoundingSphere(new THREE.Sphere());
     if (autoFit.current && bounds.current.radius > fittedRadius.current * 1.25) fitCells();
     render();
     return () => {
       scene.remove(mesh);
       mesh.dispose();
+      for (const outline of outlines) {
+        scene.remove(outline);
+        outline.geometry.dispose();
+        outline.material.dispose();
+      }
       render();
     };
-  }, [frame]);
+  }, [frame, regions]);
 
   return (
     <div className="viewport">

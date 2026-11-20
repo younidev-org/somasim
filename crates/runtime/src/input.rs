@@ -1,13 +1,15 @@
 //! Load standalone Soma and project archives at the shared runtime boundary. Keep
 //! source text until validation and archiving have both used the same bytes.
 
-use crate::validate_model;
+use crate::{RecordedSphericalMechanics, results::Cell, simulation, validate_model};
 use anyhow::{Context, Result, bail, ensure};
+use serde::Serialize;
 // Match the solver's stable category while keeping source locations out of the core.
 use somasim_core::diagnostic::{Diagnostic as EngineDiagnostic, DiagnosticCode};
 // Reuse the language's byte-span and compact rendering conventions.
 use somasim_language::Diagnostic;
 // Load portable project entries before passing source to the ordinary Soma parser.
+use somasim_model::Region;
 use somasim_project::{EXTENSION, Project};
 use somasim_validator::ValidatedModel;
 use std::{fmt, fs, path::Path};
@@ -68,7 +70,53 @@ pub struct ModelInput {
     pub label: String,
 }
 
+/// Untouched seeded placement and authored region geometry for a pre-run preview.
+#[derive(Serialize)]
+pub struct PlacementPreview {
+    /// Seeded cells in the same order as the first exported frame.
+    pub cells: Vec<Cell>,
+    /// Names used by the cell population slots.
+    pub populations: Vec<String>,
+    /// Named regions in physical coordinates in µm.
+    pub regions: Vec<Region>,
+}
+
 impl ModelInput {
+    /// Preview seeded placement using the engine's normal initialization path.
+    ///
+    /// # Parameters
+    /// - `self`: Captured source to validate and initialize.
+    /// - `condition`: Selected condition, or omission for the first authored condition.
+    ///
+    /// # Returns
+    /// Renderable founders and region geometry before any transition or export.
+    ///
+    /// # Errors
+    /// Reports invalid source, an unknown condition, or an initialization failure.
+    pub fn preview(&self, condition: Option<&str>) -> Result<PlacementPreview> {
+        let model = self.validate()?;
+        // Apply the selected condition to the same setup used by execution.
+        let conditions = &model.experiment.conditions;
+        let condition = condition.unwrap_or(&conditions[0].id);
+        let index = conditions
+            .iter()
+            .position(|entry| entry.id == condition)
+            .with_context(|| format!("unknown experiment condition {condition}"))?;
+        let mechanics = RecordedSphericalMechanics::from_model(&model);
+        let (world, _) = simulation::initial_world(&model, index, mechanics.as_ref())?;
+        // Preview only assembles data in memory, so it never reserves a run directory.
+        Ok(PlacementPreview {
+            cells: simulation::sample_cells(&world),
+            populations: model
+                .cells
+                .populations
+                .iter()
+                .map(|entry| entry.id.clone())
+                .collect(),
+            regions: model.environment.regions.clone(),
+        })
+    }
+
     /// Read one source input so checking and preparation consume the same text.
     ///
     /// # Parameters

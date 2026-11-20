@@ -32,3 +32,23 @@ export interface Frame {
   time_min: number;
   cells: { position_um: [number, number, number]; diameter_um: number; population: number; arrested: boolean }[];
 }
+
+export interface SourceIssue {
+  code: string;
+  message: string;
+  help: string | null;
+  span: { start: number; end: number };
+  related: { span: { start: number; end: number }; label: string }[];
+}
+
+export type Validation = { status: "valid"; conditions: string[] } | { status: "invalid"; issues: SourceIssue[] };
+
+export type Region =
+  | { shape: "box"; name: string; min_um: [number, number, number]; max_um: [number, number, number] }
+  | { shape: "sphere"; name: string; center_um: [number, number, number]; radius_um: number };
+
+export interface PlacementPreview {
+  cells: Frame["cells"];
+  populations: string[];
+  regions: Region[];
+}

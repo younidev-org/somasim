@@ -206,6 +206,34 @@ fn completed_run_reopens_with_resolved_configuration() {
     }
 }
 
+/// Preview a regional fixture and check the same seeded cells against the first run export.
+#[test]
+fn preview_matches_first_frame_and_resolved_regions() {
+    let source = ModelInput {
+        source: include_str!("../../../examples/projects/tumor-lung/model.soma").into(),
+        label: "model.soma".into(),
+    };
+    let preview = source.preview(Some("supplied")).unwrap();
+    assert!(!preview.regions.is_empty());
+    assert!(source.preview(Some("unknown")).is_err());
+    let work = tempfile::tempdir().unwrap();
+    let path = work.path().join("run");
+    let run = Run::prepare_input(&path, &source, Some("supplied")).unwrap();
+    run.execute(&AtomicBool::new(false)).unwrap();
+
+    // Compare the serialized coordinates without another floating-point conversion.
+    let frame = fs::read_to_string(path.join("results/0.json")).unwrap();
+    let cells = serde_json::to_string(&preview.cells).unwrap();
+    assert!(frame.contains(&format!("\"cells\":{cells}")));
+    assert_eq!(preview.populations, run.results().unwrap().populations);
+    let resolved: serde_json::Value =
+        serde_json::from_slice(&fs::read(path.join("resolved.json")).unwrap()).unwrap();
+    assert_eq!(
+        serde_json::to_value(preview.regions).unwrap(),
+        resolved["regions"]
+    );
+}
+
 /// Use the standalone authored founder for supervision and archive compatibility checks.
 fn founder_input() -> ModelInput {
     ModelInput {

@@ -20,6 +20,9 @@ use std::{
     },
     time::{SystemTime, UNIX_EPOCH},
 };
+mod authoring;
+
+use authoring::{preview_model, validate_model};
 use tauri::{AppHandle, Manager, State, Theme, WebviewWindow};
 
 type Ipc<T> = std::result::Result<T, String>;
@@ -122,65 +125,70 @@ fn open_model(path: PathBuf) -> Ipc<String> {
     ipc(ModelInput::read(&path).map(|input| input.source))
 }
 
-/// Save the current editor as a separate file. Publish only complete copies,
-/// and protect an existing project from being overwritten.
+/// Save a new model file without replacing an existing destination.
 ///
 /// # Parameters
-/// - `path`: New file with a .soma or .somaproj extension.
-/// - `source`: Contents of the current editor.
-///
-/// # Returns
-/// Success once the file is available to open.
+/// - `path`: New Soma source file or project archive.
+/// - `source`: Current editor text, including incomplete drafts.
 ///
 /// # Errors
-/// Reports unsupported formats, invalid destinations, or write failures.
+/// Reports invalid destinations and write failures.
 #[tauri::command]
 fn save_copy(path: PathBuf, source: String) -> Ipc<()> {
-    ipc((|| {
-        match path.extension().and_then(|extension| extension.to_str()) {
-            Some(EXTENSION) => Project::new(source).create(&path),
-            Some("soma") => {
-                // Stage beside the destination so publication can use a single filesystem.
-                let parent = path
-                    .parent()
-                    .filter(|parent| !parent.as_os_str().is_empty())
-                    .unwrap_or(Path::new("."));
-                let mut temp = tempfile::NamedTempFile::new_in(parent)?;
-                temp.write_all(source.as_bytes())?;
-                temp.persist_noclobber(&path).context("saving model copy")?;
-                Ok(())
-            }
-            _ => anyhow::bail!("expected a .soma source file or .somaproj project archive"),
-        }
-    })())
+    ipc(write_model(&path, source, false))
 }
 
-/// Validate the current editor with the same checks used at launch.
+/// Save edits to the opened model, retaining the archive manifest when applicable.
 ///
 /// # Parameters
-/// - `source`: Standalone Soma source in the editor.
-///
-/// # Returns
-/// Condition IDs in authored order for the selector.
+/// - `path`: Existing model file selected by the editor.
+/// - `source`: Edited model text.
 ///
 /// # Errors
-/// Reports source diagnostics or model validation errors.
+/// Reports a missing file, invalid archive, or write failure.
 #[tauri::command]
-fn validate_model(source: String) -> Ipc<Vec<String>> {
-    ipc((|| {
-        let input = ModelInput {
-            source,
-            label: "model.soma".into(),
-        };
-        // The picker reflects the conditions of the successfully validated document.
-        Ok(input
-            .validate()?
-            .experiment
-            .conditions
-            .iter()
-            .map(|condition| condition.id.clone())
-            .collect())
-    })())
+fn save_model(path: PathBuf, source: String) -> Ipc<()> {
+    ipc(write_model(&path, source, true))
+}
+
+/// Publish a complete document next to its destination so readers see a single replacement.
+///
+/// # Parameters
+/// - `path`: Destination file.
+/// - `source`: Draft or validated Soma text.
+/// - `replace`: Whether the editor is saving its existing document.
+///
+/// # Errors
+/// Reports unsupported formats, invalid destinations, and write failures.
+fn write_model(path: &Path, source: String, replace: bool) -> Result<()> {
+    match path.extension().and_then(|extension| extension.to_str()) {
+        Some(EXTENSION) if replace => {
+            // Retain the manifest and its chosen internal model filename.
+            let mut project = Project::open(path)?;
+            project.model = source;
+            project.save(path)
+        }
+        Some(EXTENSION) => Project::new(source).create(path),
+        Some("soma") => {
+            if replace {
+                // Ensure saves target an existing standalone model.
+                ModelInput::read_soma(path)?;
+            }
+            let parent = path
+                .parent()
+                .filter(|parent| !parent.as_os_str().is_empty())
+                .unwrap_or(Path::new("."));
+            let mut temp = tempfile::NamedTempFile::new_in(parent)?;
+            temp.write_all(source.as_bytes())?;
+            if replace {
+                temp.persist(path).context("saving model")?;
+            } else {
+                temp.persist_noclobber(path).context("saving model copy")?;
+            }
+            Ok(())
+        }
+        _ => anyhow::bail!("expected a .soma source file or .somaproj project archive"),
+    }
 }
 
 // Keep Studio open until the current run has stopped or completed.
@@ -328,6 +336,8 @@ fn main() {
             example,
             open_model,
             save_copy,
+            save_model,
+            preview_model,
             validate_model,
             launch,
             inspect,
@@ -368,7 +378,10 @@ mod tests {
             "bacteria-kidney",
         ] {
             let source = example(name).unwrap();
-            assert!(!validate_model(source.into()).unwrap().is_empty(), "{name}");
+            assert!(
+                matches!(validate_model(source.into()).unwrap(), super::authoring::Validation::Valid { conditions } if !conditions.is_empty()),
+                "{name}"
+            );
         }
         let source = example("cell-division").unwrap();
         for filename in ["copy.soma", "copy.somaproj"] {

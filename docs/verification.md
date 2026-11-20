@@ -127,6 +127,17 @@ pnpm --dir apps/desktop tauri build --bundles rpm
 pnpm --dir apps/desktop tauri build --bundles deb
 ```
 
-The packages contain the Rust simulator. With `tauri-driver` running under a supported Linux desktop display, `python3 tests/studio-smoke.py /usr/bin/somasim-studio --full` exercises a packaged app. The test uses the bundled Soma examples and checks results, playback, reopening, and cancellation.
+The packages contain the Rust simulator and the bundled Monaco editor.
+
+### Verify Studio authoring and runs
+
+With `tauri-driver` running under a supported Linux desktop display, exercise the built executable or pass the path to the installed Studio. Build the release CLI from the same checkout for the comparison.
+
+```sh
+cargo build --locked --release -p somasim-cli
+python3 tests/studio-smoke.py target/release/somasim-studio --full --compare-cli target/release/somasim
+```
+
+The test switches between Editor and Simulation with the keyboard, checks syntax colors in both themes, and verifies that tab switches preserve the draft and playback position. It creates a project from a bundled example, checks a diagnostic after a Unicode comment, saves and reopens the incomplete draft, and validates a correction. It checks that the editor requests only bundled or local resources. It also previews seeded populations and regions, chooses a condition, checks progress, cancels a run, and retries. The CLI comparison checks resolved settings, archived source, sampled results, and VTK files byte for byte.
 
 Inspect a failed run with `somasim inspect RUN_DIR --logs`. Use a fresh output directory when retrying. To reproduce a seeded simulation, use the same engine build, platform, and input files.

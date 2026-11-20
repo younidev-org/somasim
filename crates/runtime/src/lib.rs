@@ -6,10 +6,10 @@ mod results;
 mod simulation;
 mod vtk;
 
-/// Runtime source boundary for standalone Soma and project archives.
-pub use input::ModelInput;
 /// Source diagnostics with the original model document for annotated reports.
 pub use input::SomaSourceError;
+/// Runtime source boundary for standalone Soma and project archives.
+pub use input::{ModelInput, PlacementPreview};
 pub use results::{Frame, Results};
 
 use anyhow::{Context, Result, ensure};

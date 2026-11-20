@@ -68,6 +68,201 @@ fn write_configuration(root: &Path, configuration: &serde_json::Value) -> Result
     Ok(())
 }
 
+/// Construct the seeded world through the same resolution path for preview and execution.
+///
+/// # Parameters
+/// - `model`: Validated source including population rules and field geometry.
+/// - `condition_index`: Index of the selected condition in authored order.
+/// - `settings`: Effective mechanics already checked by the caller.
+///
+/// # Returns
+/// The initialized world and resolved population rules, before any step has executed.
+///
+/// # Errors
+/// Reports field setup or engine construction failures.
+pub(crate) fn initial_world(
+    model: &ValidatedModel,
+    condition_index: usize,
+    settings: Option<&crate::RecordedSphericalMechanics>,
+) -> Result<(World, Vec<Population>)> {
+    // Resolve the selected condition once for population overrides and field supplies.
+    let condition = &model.experiment.conditions[condition_index];
+    let dt = model.experiment.time_step_min;
+    let populations = model
+        .cells
+        .populations
+        .iter()
+        .map(|population| {
+            let (type_index, cell) = model
+                .cells
+                .types
+                .iter()
+                .enumerate()
+                .find(|(_, cell)| cell.id == population.cell_type)
+                .expect("validated cell type reference");
+            Population {
+                count: population.count,
+                center_um: population.center_um,
+                radius_um: population.radius_um,
+                diameter_um: cell.diameter_um,
+                growth_um3_per_step: cell.growth_um3_per_min * dt,
+                divide_at_um: cell.divide_at_um,
+                // Normalize a supplied axis once, scaling first to avoid overflow.
+                division: cell.division.as_ref().map(|rule| DivisionRule {
+                    // The event ratio is independent of time step and geometry.
+                    daughter_to_parent_ratio: rule.daughter_to_parent_ratio,
+                    // A missing axis retains the seeded direction at birth.
+                    axis: rule.axis.map(|axis| {
+                        // Validation guarantees a finite nonzero maximum component.
+                        let scale = axis.iter().copied().map(f64::abs).fold(0.0, f64::max);
+                        // At least one scaled component has absolute magnitude one.
+                        let scaled = axis.map(|v| v / scale);
+                        // Store one unit vector shared by all cells of this population.
+                        let norm = scaled.iter().map(|v| v * v).sum::<f64>().sqrt();
+                        // Preserve the authored direction in physical coordinates.
+                        scaled.map(|v| v / norm)
+                    }),
+                }),
+                // Resolve the named gradient field to its declaration slot.
+                chemotaxis: cell.chemotaxis.as_ref().map(|rule| ChemotaxisRule {
+                    // Source validation ensures this field exists.
+                    field_index: model
+                        .fields()
+                        .iter()
+                        .position(|field| field.name == rule.field)
+                        .expect("validated chemotaxis field"),
+                    // The authored distance is already expressed per step.
+                    movement_um: rule.movement_um,
+                }),
+                movement_um: cell.movement_um,
+                interaction: cell.interaction.as_ref().map(|rule| InteractionRule {
+                    radius_um: rule.radius_um,
+                    // Apply the validated condition override to the same local rule.
+                    kill_probability: condition
+                        .kill_probability_overrides
+                        .get(&cell.id)
+                        .copied()
+                        .unwrap_or(rule.kill_probability),
+                    target_populations: model
+                        .cells
+                        .populations
+                        .iter()
+                        .enumerate()
+                        .filter_map(|(index, candidate)| {
+                            (candidate.cell_type == rule.target_type)
+                                .then_some(PopulationId::from_index(index))
+                        })
+                        .collect(),
+                }),
+                field_rules: model
+                    .field_rules(type_index)
+                    .iter()
+                    .map(|rule| FieldRule {
+                        field_index: rule.field_index,
+                        consume_um_per_step: rule.consume_per_step,
+                        secrete_um_per_step: rule.secrete_per_step,
+                        arrest_below_um: rule.arrest_below,
+                        die_below_um: rule.die_below,
+                    })
+                    .collect(),
+            }
+        })
+        .collect::<Vec<_>>();
+    let bounds = model.environment.bounds_um.map(f64::from);
+    let legacy = model.environment.field.is_some();
+    let declarations = model.fields();
+    let supplies = model.field_supplies(condition_index);
+    let fields = declarations
+        .iter()
+        .zip(supplies)
+        .enumerate()
+        .map(|(index, (field, supply))| {
+            let resolution = field.resolution as usize;
+            let spacing = (bounds[1] - bounds[0]) / (resolution - 1) as f64;
+            let active = !legacy
+                || supply.concentrations[0] != supply.concentrations[1]
+                || field.diffusion_um2_per_min > 0.0
+                || field.decay_per_min > 0.0
+                || populations.iter().any(|p| {
+                    p.field_rules.iter().any(|rule| rule.field_index == index)
+                        || p.chemotaxis.is_some_and(|rule| rule.field_index == index)
+                });
+            active
+                .then(|| {
+                    // Resolve the declaration policy with the selected condition's supply.
+                    let [initial, fixed_face] = supply.concentrations;
+                    let boundary = match field.boundary_policy {
+                        FieldBoundaryPolicy::FixedConcentration => {
+                            FieldBoundary::FixedConcentration(fixed_face)
+                        }
+                        FieldBoundaryPolicy::ZeroFlux => FieldBoundary::ZeroFlux,
+                    };
+                    let mut grid = ScalarField::with_boundary(
+                        bounds,
+                        resolution,
+                        initial,
+                        boundary,
+                        field.diffusion_um2_per_min * dt / spacing.powi(2),
+                        field.decay_per_min * dt,
+                    )?;
+                    for entry in &supply.regions {
+                        let region = &model.environment.regions[entry.region_index];
+                        grid.configure_region(
+                            |position| region.contains_point(position),
+                            entry.initial_um,
+                            entry.source_um_per_step,
+                        );
+                    }
+                    Ok(grid)
+                })
+                .transpose()
+        })
+        .collect::<Result<Vec<_>>>()?;
+    // The supervisor checks effective force settings against the validated source.
+    let mechanics = settings.map(|settings| SphericalMechanics {
+        // Use the same interval as biological rates and field transport.
+        time_step_min: dt,
+        // Resolve the displacement gate and cap before entering the scheduler.
+        adherence: settings.adherence,
+        max_displacement_um: settings.max_displacement_um,
+        // Use the recorded validated force law for lookup and integration.
+        interaction_margin_um: settings.coefficients.interaction_margin_um,
+        repulsion: settings.coefficients.repulsion,
+        attraction: settings.coefficients.attraction,
+    });
+    // Reject inconsistent engine inputs before seeding founders or opening result files.
+    let world = World::from_resolved(
+        bounds,
+        model.experiment.seed,
+        dt,
+        &populations,
+        fields,
+        mechanics,
+    )?;
+    Ok((world, populations))
+}
+
+/// Copy renderable cells in world order so the preview and saved frame use the same units.
+///
+/// # Parameters
+/// - `world`: Engine state at a completed step or immediately after seeding.
+///
+/// # Returns
+/// Cells with stable IDs and their physical positions and diameters.
+pub(crate) fn sample_cells(world: &World) -> Vec<Cell> {
+    world
+        .cells()
+        .iter()
+        .map(|cell| Cell {
+            id: Some(cell.id),
+            position_um: cell.position_um,
+            diameter_um: cell.diameter_um(),
+            population: cell.population.index(),
+            arrested: cell.arrested,
+        })
+        .collect()
+}
+
 /// Execute the validated model for the condition recorded by the supervisor. Build the engine
 /// from resolved rules and sample step zero, interval steps, and the final step so JSON, CSV,
 /// and VTK exports refer to the same world states. The caller supplies the cancellation check
@@ -94,163 +289,14 @@ pub(crate) fn run(
             .iter()
             .position(|condition| condition.id == record.condition)
             .context("saved model does not contain the recorded condition")?;
-        // Resolve the selected condition once for population overrides and field supplies.
-        let condition = &model.experiment.conditions[condition_index];
         let dt = model.experiment.time_step_min;
-        let populations = model
-            .cells
-            .populations
-            .iter()
-            .map(|population| {
-                let (type_index, cell) = model
-                    .cells
-                    .types
-                    .iter()
-                    .enumerate()
-                    .find(|(_, cell)| cell.id == population.cell_type)
-                    .expect("validated cell type reference");
-                Population {
-                    count: population.count,
-                    center_um: population.center_um,
-                    radius_um: population.radius_um,
-                    diameter_um: cell.diameter_um,
-                    growth_um3_per_step: cell.growth_um3_per_min * dt,
-                    divide_at_um: cell.divide_at_um,
-                    // Normalize a supplied axis once, scaling first to avoid overflow.
-                    division: cell.division.as_ref().map(|rule| DivisionRule {
-                        // The event ratio is independent of time step and geometry.
-                        daughter_to_parent_ratio: rule.daughter_to_parent_ratio,
-                        // A missing axis retains the seeded direction at birth.
-                        axis: rule.axis.map(|axis| {
-                            // Validation guarantees a finite nonzero maximum component.
-                            let scale = axis.iter().copied().map(f64::abs).fold(0.0, f64::max);
-                            // At least one scaled component has absolute magnitude one.
-                            let scaled = axis.map(|v| v / scale);
-                            // Store one unit vector shared by all cells of this population.
-                            let norm = scaled.iter().map(|v| v * v).sum::<f64>().sqrt();
-                            // Preserve the authored direction in physical coordinates.
-                            scaled.map(|v| v / norm)
-                        }),
-                    }),
-                    // Resolve the named gradient field to its declaration slot.
-                    chemotaxis: cell.chemotaxis.as_ref().map(|rule| ChemotaxisRule {
-                        // Source validation ensures this field exists.
-                        field_index: model
-                            .fields()
-                            .iter()
-                            .position(|field| field.name == rule.field)
-                            .expect("validated chemotaxis field"),
-                        // The authored distance is already expressed per step.
-                        movement_um: rule.movement_um,
-                    }),
-                    movement_um: cell.movement_um,
-                    interaction: cell.interaction.as_ref().map(|rule| InteractionRule {
-                        radius_um: rule.radius_um,
-                        // Apply the validated condition override to the same local rule.
-                        kill_probability: condition
-                            .kill_probability_overrides
-                            .get(&cell.id)
-                            .copied()
-                            .unwrap_or(rule.kill_probability),
-                        target_populations: model
-                            .cells
-                            .populations
-                            .iter()
-                            .enumerate()
-                            .filter_map(|(index, candidate)| {
-                                (candidate.cell_type == rule.target_type)
-                                    .then_some(PopulationId::from_index(index))
-                            })
-                            .collect(),
-                    }),
-                    field_rules: model
-                        .field_rules(type_index)
-                        .iter()
-                        .map(|rule| FieldRule {
-                            field_index: rule.field_index,
-                            consume_um_per_step: rule.consume_per_step,
-                            secrete_um_per_step: rule.secrete_per_step,
-                            arrest_below_um: rule.arrest_below,
-                            die_below_um: rule.die_below,
-                        })
-                        .collect(),
-                }
-            })
-            .collect::<Vec<_>>();
         let bounds = model.environment.bounds_um.map(f64::from);
         let declarations = model.fields();
         let supplies = model.field_supplies(condition_index);
         let legacy = model.environment.field.is_some();
-        let fields = declarations
-            .iter()
-            .zip(supplies)
-            .enumerate()
-            .map(|(index, (field, supply))| {
-                let resolution = field.resolution as usize;
-                let spacing = (bounds[1] - bounds[0]) / (resolution - 1) as f64;
-                let active = !legacy
-                    || supply.concentrations[0] != supply.concentrations[1]
-                    || field.diffusion_um2_per_min > 0.0
-                    || field.decay_per_min > 0.0
-                    || populations.iter().any(|p| {
-                        p.field_rules.iter().any(|rule| rule.field_index == index)
-                            || p.chemotaxis.is_some_and(|rule| rule.field_index == index)
-                    });
-                active
-                    .then(|| {
-                        // Resolve the declaration policy with the selected condition's supply.
-                        let [initial, fixed_face] = supply.concentrations;
-                        let boundary = match field.boundary_policy {
-                            FieldBoundaryPolicy::FixedConcentration => {
-                                FieldBoundary::FixedConcentration(fixed_face)
-                            }
-                            FieldBoundaryPolicy::ZeroFlux => FieldBoundary::ZeroFlux,
-                        };
-                        let mut grid = ScalarField::with_boundary(
-                            bounds,
-                            resolution,
-                            initial,
-                            boundary,
-                            field.diffusion_um2_per_min * dt / spacing.powi(2),
-                            field.decay_per_min * dt,
-                        )?;
-                        for entry in &supply.regions {
-                            let region = &model.environment.regions[entry.region_index];
-                            grid.configure_region(
-                                |position| region.contains_point(position),
-                                entry.initial_um,
-                                entry.source_um_per_step,
-                            );
-                        }
-                        Ok(grid)
-                    })
-                    .transpose()
-            })
-            .collect::<Result<Vec<_>>>()?;
-        // The supervisor checks effective force settings against the validated source.
-        let mechanics = record
-            .spherical_mechanics
-            .as_ref()
-            .map(|settings| SphericalMechanics {
-                // Use the same interval as biological rates and field transport.
-                time_step_min: dt,
-                // Resolve the displacement gate and cap before entering the scheduler.
-                adherence: settings.adherence,
-                max_displacement_um: settings.max_displacement_um,
-                // Use the recorded validated force law for lookup and integration.
-                interaction_margin_um: settings.coefficients.interaction_margin_um,
-                repulsion: settings.coefficients.repulsion,
-                attraction: settings.coefficients.attraction,
-            });
-        // Reject inconsistent engine inputs before seeding founders or opening result files.
-        let mut world = World::from_resolved(
-            bounds,
-            model.experiment.seed,
-            dt,
-            &populations,
-            fields,
-            mechanics,
-        )?;
+        // Reuse the same setup path that produces the in-memory Studio preview.
+        let (mut world, populations) =
+            initial_world(model, condition_index, record.spherical_mechanics.as_ref())?;
         // Record the same ordered definitions used to construct the world.
         let resolved_populations: Vec<_> = populations.iter().zip(&model.cells.populations)
             .map(|(population, declaration)| serde_json::json!({
@@ -413,17 +459,7 @@ pub(crate) fn run(
                             .zip(ranges)
                             .collect()
                     },
-                    cells: world
-                        .cells()
-                        .iter()
-                        .map(|cell| Cell {
-                            id: Some(cell.id),
-                            position_um: cell.position_um,
-                            diameter_um: cell.diameter_um(),
-                            population: cell.population.index(),
-                            arrested: cell.arrested,
-                        })
-                        .collect(),
+                    cells: sample_cells(&world),
                 };
                 output.frame(&frame)?;
                 let name = format!("cells-{step}.vtp");

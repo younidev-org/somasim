@@ -7,6 +7,7 @@ const paths = {
   previous: "M15 6l-6 6 6 6",
   next: "M9 6l6 6-6 6",
   code: "M8 6l-6 6 6 6M16 6l6 6-6 6M14 4l-4 16",
+  simulation: "M12 3l8 4.5v9L12 21l-8-4.5v-9L12 3zM4 7.5l8 4.5 8-4.5M12 12v9",
   files: "M4 3h10l4 4v14H4zM14 3v5h4M8 12h6m-6 4h6",
   folder: "M3 7V5h7l2 2h9v4M3 7v12h15l3-8H7l-4 8",
   copy: "M8 8h12v12H8zm8-3V4H4v12h1",

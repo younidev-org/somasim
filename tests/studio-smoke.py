@@ -7,6 +7,7 @@ import time
 from tempfile import mkdtemp
 from urllib.error import HTTPError
 from urllib.request import Request, urlopen
+from zipfile import ZipFile
 
 base = "http://127.0.0.1:4444"
 app = str(Path(sys.argv[1]).resolve())
@@ -72,6 +73,38 @@ def fill(selector, value):
 def text(selector):
     return run("return document.querySelector(arguments[0])?.textContent", selector) or ""
 
+def edit_soma(source):
+    """Use Monaco's keyboard and paste handlers to replace the open draft."""
+    wait(lambda: enabled("Validate"))
+    wait(lambda: run("""
+        const input = document.querySelector('.monaco-editor textarea');
+        if (!input) return false;
+        input.focus();
+        const editor = input.closest('.monaco-editor');
+        // A headless display can set activeElement without a native focus event.
+        if (document.activeElement === input && !editor.classList.contains('focused')) {
+            input.dispatchEvent(new FocusEvent('focus'));
+        }
+        return document.activeElement === input && editor.classList.contains('focused');
+    """))
+    run("""
+        const selectAll = new KeyboardEvent('keydown', {
+            key: 'a', code: 'KeyA', ctrlKey: true,
+            bubbles: true, cancelable: true,
+        });
+        // Monaco resolves this shortcut using the legacy WebKit keyboard code.
+        Object.defineProperty(selectAll, 'keyCode', { value: 65 });
+        document.activeElement.dispatchEvent(selectAll);
+    """)
+    wait(lambda: run("return !!document.querySelector('.monaco-editor .selected-text')"))
+    run("""
+        const clipboard = new DataTransfer();
+        clipboard.setData('text/plain', arguments[0]);
+        document.activeElement.dispatchEvent(new ClipboardEvent('paste', {
+            clipboardData: clipboard, bubbles: true, cancelable: true,
+        }));
+    """, source)
+
 
 def select(selector, value):
     run("""
@@ -91,7 +124,7 @@ def finish():
 
 
 def check_rust_run(condition):
-    path = Path(text(".path"))
+    path = Path(text(".run-details .path"))
     record = json.loads((path / "run.json").read_text())
     assert record["engine"] == "rust"
     assert record["condition"] == condition
@@ -118,8 +151,24 @@ def conditions():
     return run("return [...document.querySelectorAll('.condition select option')].map(option => option.value)")
 
 
+def workspace(name):
+    return run("""
+        const tab = document.getElementById(arguments[0] + '-tab');
+        const panel = document.getElementById(tab.getAttribute('aria-controls'));
+        return tab.getAttribute('aria-selected') === 'true' && !panel.hidden;
+    """, name)
+
+
+def workspace_shortcut(key):
+    run("""
+        document.activeElement.dispatchEvent(new KeyboardEvent('keydown', {
+            key: arguments[0], altKey: true, bubbles: true, cancelable: true,
+        }));
+    """, key)
+
+
 try:
-    wait(lambda: run("return document.querySelector('textarea')?.value.includes('ENVIRONMENT:')"))
+    wait(lambda: enabled("Run model"))
     assert run("return document.querySelector('#example').value") == "cell-division"
     assert run("return !document.querySelector('[aria-label=Backend]')"), "Studio still offers backend selection"
     wait(lambda: enabled("Run model"))
@@ -137,21 +186,52 @@ try:
             return green > red && green > blue && right - button.getBoundingClientRect().right < 14
                 && button.querySelector('svg[aria-hidden=true]') !== null;
         """)
-    for label, panel, input_id in (
-        ("Model editor", "model-editor", "model-path"),
-        ("Run files", "run-files", "run-path"),
-    ):
-        assert click(label)
+    assert workspace("simulation")
+    workspace_shortcut("1")
+    wait(lambda: workspace("editor"))
+    wait(lambda: run("return !!document.querySelector('.soma-editor .monaco-editor textarea')"))
+    assert run("""
+        const results = document.querySelector('.result-dock');
+        return results.getClientRects().length === 0
+            && document.activeElement.id === 'editor-tab'
+            && document.getElementById('simulation-tab').tabIndex === -1;
+    """)
+    for theme, background in (("dark", "rgb(21, 29, 37)"), ("light", "rgb(250, 251, 252)")):
+        if not run("return document.documentElement.dataset.theme === arguments[0]", theme):
+            assert click("Dark theme")
         wait(lambda: run("""
-            return document.getElementById(arguments[0]).open
-                && document.activeElement.id === arguments[1]
-                && document.querySelector(`button[aria-controls="${arguments[0]}"]`)
-                    .getAttribute('aria-expanded') === 'true';
-        """, panel, input_id))
-        assert click(label)
-        wait(lambda: run("return !document.getElementById(arguments[0]).open", panel))
+            const editor = document.querySelector('.monaco-editor');
+            const samples = ['CELL', 'Growth', '16', 'um3/min', '@FixedConcentration'];
+            const tokens = [...editor.querySelectorAll('.view-line span span')];
+            const colors = samples.map(sample => {
+                const token = tokens.find(token => token.textContent === sample);
+                return token && getComputedStyle(token).color;
+            });
+            const bounds = [...editor.querySelectorAll('.view-line')].find(line => line.textContent.includes('Bounds'));
+            const boundsUnit = [...(bounds?.querySelectorAll('span span') ?? [])]
+                .find(token => token.textContent === 'um');
+            return getComputedStyle(editor.querySelector('.monaco-editor-background')).backgroundColor === arguments[0]
+                && colors.every(Boolean) && new Set(colors).size === samples.length
+                && boundsUnit && getComputedStyle(boundsUnit).color === colors[3];
+        """, background))
+    workspace_shortcut("ArrowRight")
+    wait(lambda: workspace("simulation"))
+    run("""
+        document.activeElement.dispatchEvent(new KeyboardEvent('keydown', {
+            key: 'ArrowLeft', bubbles: true, cancelable: true,
+        }));
+    """)
+    wait(lambda: workspace("editor"))
+    workspace_shortcut("2")
+    wait(lambda: workspace("simulation"))
+    run("document.querySelector('#run-files > summary').click()")
+    wait(lambda: run("return document.getElementById('run-files').open"))
     select("#example", "tumor-lung")
     wait(lambda: enabled("Run model") and conditions() == ["supplied", "unsupplied"])
+    assert click("Preview placement")
+    wait(lambda: "24 seeded cells" in text(".placement-summary"))
+    assert "lung_tissue" in text(".placement-summary")
+    assert click("Close preview")
     if full:
         run("window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', ctrlKey: true, cancelable: true }));")
         finish()
@@ -170,11 +250,15 @@ try:
         oxygen_path = check_rust_run("reduced")
     select("#example", "cell-division")
     wait(lambda: enabled("Run model") and not conditions())
-    run("document.querySelector('.editor').open = true")
+    assert click("Editor")
+    wait(lambda: workspace("editor"))
     fill("#model-path", str(work / "copied-model.somaproj"))
     wait(lambda: click("Save as new copy"))
     wait(lambda: "copy saved" in text(".notice"))
     assert (work / "copied-model.somaproj").exists()
+    project = work / "copied-model.somaproj"
+    with ZipFile(project) as archive:
+        initial = archive.read("model.soma").decode()
     assert click("Open")
     wait(lambda: enabled("Open") and run("return document.querySelector('#example').value === ''"))
     assert not enabled("Run model")
@@ -183,19 +267,67 @@ try:
             key: 'Enter', ctrlKey: true, cancelable: true
         }));
     """), "Run shortcut handled an unvalidated model"
-    initial = run("return document.querySelector('textarea').value")
     assert "Count = 1" in initial
-    fill("textarea", initial.replace("Count = 1", "Count = 2"))
+    wait(lambda: run("return !!document.querySelector('.monaco-editor textarea')"))
+    draft = "# 🧫 draft\n" + initial.replace("Diameter = 8 um", "Diameter =")
+    edit_soma(draft)
+    wait(lambda: "Unsaved changes" in text(".document-status"))
+    workspace_shortcut("ArrowRight")
+    wait(lambda: workspace("simulation"))
+    workspace_shortcut("ArrowLeft")
+    wait(lambda: workspace("editor") and "Unsaved changes" in text(".document-status"))
+    wait(lambda: click("Validate"))
+    wait(lambda: text(".error"))
+    wait(lambda: run("""
+        const line = [...document.querySelectorAll('.monaco-editor .view-line')]
+            .find(line => line.textContent.includes('Diameter'));
+        // Monaco draws diagnostics in a separate layer aligned with the source lines.
+        return !!line && [...document.querySelectorAll('.monaco-editor .squiggly-error')]
+            .some(marker =>
+                Math.abs(marker.getBoundingClientRect().top - line.getBoundingClientRect().top) < 1);
+    """))
+    assert run("""
+        return performance.getEntriesByType('resource').every(entry => {
+            const url = new URL(entry.name);
+            return (url.protocol === location.protocol && url.host === location.host)
+                || url.hostname === 'ipc.localhost' || url.protocol === 'data:';
+        });
+    """), "Studio requested an external editor resource"
+    assert not enabled("Run model")
+    assert click("Save")
+    wait(lambda: "Model saved" in text(".notice"))
+    with ZipFile(project) as archive:
+        assert archive.read("model.soma").decode() == draft
+    assert click("Open")
+    wait(lambda: click("Validate"))
+    wait(lambda: text(".error") and run("""
+        return [...document.querySelectorAll('.monaco-editor .view-line')]
+            .some(line => line.textContent.replaceAll('\u00a0', ' ').trim() === 'Diameter =');
+    """))
+    edited = initial.replace("Count = 1", "Count = 2")
+    edit_soma(edited)
     wait(lambda: click("Validate"))
     wait(lambda: "validated" in text(".notice"))
+    assert run("return !document.querySelector('.monaco-editor .squiggly-error')")
+    assert click("Save")
+    wait(lambda: "Model saved" in text(".notice"))
+    with ZipFile(project) as archive:
+        assert archive.read("model.soma").decode() == edited
     if full:
         assert click("Run model")
         finish()
+        assert workspace("simulation")
         wait(lambda: int("".join(filter(str.isdecimal, text(".counts strong"))) or 0) == 2)
         assert click("Play")
         wait(lambda: not text(".timeline output").startswith("0 /"))
         assert click("Pause")
         assert "120 min" in text(".timeline output")
+        playhead = text(".timeline output")
+        workspace_shortcut("1")
+        wait(lambda: workspace("editor"))
+        workspace_shortcut("2")
+        wait(lambda: workspace("simulation"))
+        assert text(".timeline output") == playhead
         assert click("Fit cells")
         assert click("Next frame")
         select('[aria-label="Playback speed"]', "2")
@@ -206,20 +338,32 @@ try:
         path = check_rust_run("standard")
         fill("#run-path", oxygen_path)
         wait(lambda: click("Open run"))
-        wait(lambda: text(".path") == oxygen_path and text(".counts strong") == "12 total")
+        wait(lambda: text(".run-details .path") == oxygen_path and text(".counts strong") == "12 total")
         fill("#run-path", path)
         wait(lambda: click("Open run"))
-        wait(lambda: text(".path") == path and text(".counts strong") == "2 total")
+        wait(lambda: text(".run-details .path") == path and text(".counts strong") == "2 total")
         assert run("return document.querySelector('.canvas-host canvas') !== null")
-        source = run("return document.querySelector('textarea').value")
-        fill("textarea", source.replace("Growth = 16 um3/min", "Growth = 0 um3/min")
+        assert click("Editor")
+        wait(lambda: workspace("editor"))
+        wait(lambda: run("return !document.querySelector('.soma-editor').closest('[hidden]')"))
+        edit_soma(edited.replace("Growth = 16 um3/min", "Growth = 0 um3/min")
              .replace("    DivideAt = 10 um\n", "")
              .replace("Steps = 120", "Steps = 100000000")
              .replace("SnapshotInterval = 2", "SnapshotInterval = 100000000"))
         wait(lambda: click("Validate"))
         wait(lambda: click("Run model"))
+        wait(lambda: run("return !!document.querySelector('progress[aria-label=\"Simulation steps\"]')"))
         wait(lambda: click("Stop run"), 20)
         wait(lambda: text(".status").strip() == "cancelled", 30)
+        assert click("Editor")
+        wait(lambda: workspace("editor"))
+        wait(lambda: run("return !document.querySelector('.soma-editor').closest('[hidden]')"))
+        edit_soma(edited)
+        wait(lambda: click("Validate"))
+        wait(lambda: enabled("Run model"))
+        assert click("Run model")
+        finish()
+        wait(lambda: text(".counts strong") == "2 total")
     print("Packaged Studio workflow passed." if full else "Packaged Studio editor workflow passed.")
 finally:
     request("DELETE", route)
