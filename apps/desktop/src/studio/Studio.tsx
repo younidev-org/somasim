@@ -10,6 +10,8 @@ import { RunButtons, RunFiles, RunProgress } from "../simulation/RunControls";
 import type { RunStart } from "../simulation/RunControls";
 import { SimulationWorkspace } from "../simulation/SimulationWorkspace";
 import { useSimulation } from "../simulation/useSimulation";
+import { skyboxOptions, useSkybox } from "../viewer/useSkybox";
+import type { SkyboxPreset } from "../viewer/useSkybox";
 import { ToolbarPopover } from "./ToolbarPopover";
 import { useActionFeedback } from "./useActionFeedback";
 import { useTheme } from "./useTheme";
@@ -22,12 +24,13 @@ export function Studio() {
   const project = useProject(setError, setNotice);
   const run = useSimulation(setError);
   const { theme, toggleTheme } = useTheme();
+  const { skybox, selectSkybox } = useSkybox();
   const [workspace, setWorkspace] = useState<Workspace>("simulation");
   const [editorMounted, setEditorMounted] = useState(false);
   const [modalOpen, setModalOpen] = useState(false);
   const [phase, setPhase] = useState<RunStart>();
   const editing = workspace === "editor";
-  const selected = run.playback.selected;
+  const selected = run.playback.dataset.sample;
   const { pause } = run.playback;
   const { loadExample } = project;
 
@@ -94,6 +97,11 @@ export function Studio() {
           <button type="button" aria-label="Dark theme" aria-pressed={theme === "dark"} onClick={toggleTheme}>
             <Icon name={theme === "dark" ? "sun" : "moon"} />{theme === "dark" ? "Switch to light theme" : "Switch to dark theme"}
           </button>
+          <label className="skybox-setting">Skybox
+            <select value={skybox} aria-label="Skybox" onChange={event => selectSkybox(event.target.value as SkyboxPreset)}>
+              {Object.entries(skyboxOptions).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+            </select>
+          </label>
         </ToolbarPopover>
         <RunButtons phase={phase} active={run.active} modalOpen={modalOpen}
           canRun={!busy && !run.active && !!project.source.trim()}
@@ -120,7 +128,7 @@ export function Studio() {
     </header>
     <main className="workbench">
       <EditorWorkspace project={project} visible={editing} mounted={editorMounted} theme={theme} readOnly={busy} onEdit={editSource} />
-      <SimulationWorkspace run={run} visible={!editing} theme={theme} />
+      <SimulationWorkspace run={run} visible={!editing} theme={theme} skybox={skybox} />
     </main>
     <footer className="status-bar">
       <span role="status" className={`status ${phase ?? run.status ?? ""}`}>{phase ?? run.status ?? (run.active ? "preparing" : "ready")}</span>

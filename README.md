@@ -34,11 +34,15 @@ pnpm --dir apps/desktop tauri dev
 
 Switch to **Simulation** with **Alt+1** and **Editor** with **Alt+2**. **Alt+Left** and **Alt+Right** also switch workspaces. Editor keeps your draft and undo history while you view a run. The model outline lists nested Soma declarations. Filter them by name or select one to jump to its line.
 
-Use **New** to create a `.somaproj` from the cell division example. **Open**, **Save**, and **Save as** are in the top toolbar. **Settings** switches between the light and dark themes. You can save incomplete drafts and use **Validate** to see source errors in the editor.
+Use **New** to create a `.somaproj` from the cell division example. **Open**, **Save**, and **Save as** are in the top toolbar. **Settings** switches between the light and dark themes and saves the viewport's **Skybox** preference. Choose **Off** for a solid backdrop, **Studio** for a muted environment, or **Light** for a pale one. You can save incomplete drafts and use **Validate** to see source errors in the editor.
 
 Choose a bundled example and select a condition when available. **Preview placement** shows seeded populations and named regions. **Run model** or **Ctrl+Enter** validates the draft and switches to Simulation when the model is ready. Watch the step counter in the experiment bar or use **Stop** to cancel. Use **Play** to start playback, drag to orbit, scroll to zoom, or use **Fit cells** to center the colony.
 
-For ParaView, open `vtk/cells.pvd` and, on active-oxygen runs, `vtk/field-oxygen.pvd`. ParaView is an optional analysis tool. See [verification and packaging](docs/verification.md) for tests and build commands.
+In Simulation, use the timeline to scrub sampled steps. Select an exported **Field** and an X, Y, or Z plane to inspect concentrations. Field colors use one scale across the run, and arrested cells appear darker than other cells in their population. Use **Show regions** to toggle authored outlines.
+
+The viewport has isometric, perspective, and axis-aligned views. Use **Probe → Cell** to inspect a cell's stable ID, population, position, diameter, and arrest state. **Probe → Field node** reads a concentration from the selected plane. Adjust field opacity to inspect cells and concentrations together.
+
+For ParaView, open `vtk/cells.pvd` and the `vtk/field-*.pvd` collection for each exported field. Studio reads the same full-resolution snapshots. See [verification and packaging](docs/verification.md) for tests and build commands.
 
 ## Documentation
 

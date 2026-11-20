@@ -67,7 +67,7 @@
 body, h1, h2, p, pre { margin: 0; }
 h1, h2 { font-size: 1rem; font-weight: 650; }
 button, input, select, textarea { font: inherit; color: inherit; }
-button, select, input:not([type="range"]) {
+button, select, input:not([type="range"]):not([type="checkbox"]) {
   min-height: 27px;
   padding: 3px 8px;
   border: 1px solid var(--line);
@@ -81,7 +81,7 @@ button:hover:not(:disabled), button[aria-expanded="true"] { background: var(--ho
 button:active:not(:disabled) { background: var(--active-control); }
 button:disabled, select:disabled, input:disabled { color: var(--disabled-text); background: var(--disabled-bg); cursor: default; }
 :focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
-input:not([type="range"]) { width: 100%; min-width: 0; }
+input:not([type="range"]):not([type="checkbox"]) { width: 100%; min-width: 0; }
 input[type="range"], progress { accent-color: var(--accent); }
 
 .pane-heading {

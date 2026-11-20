@@ -1,11 +1,16 @@
 // Keep the viewer mounted while switching tabs so the camera and selected frame survive.
-import { useMemo } from "react";
+import { lazy, Suspense, useMemo, useState } from "react";
 import { Counts } from "../analysis/Counts";
-import { CellViewer } from "../viewer/CellViewer";
+import { FieldControls, fieldExtent } from "../viewer/FieldControls";
+import { cellsFromFrame } from "../viewer/RunDataset";
 import { populationColor } from "../viewer/populationColor";
-import type { PlacementPreview, Theme } from "../types";
+import type { SkyboxPreset } from "../viewer/useSkybox";
+import type { PlacementPreview, Region, Theme } from "../types";
 import { PlaybackControls } from "./PlaybackControls";
 import type { SimulationState } from "./useSimulation";
+
+const VtkViewer = lazy(() => import("../viewer/VtkViewer"));
+const noRegions: Region[] = [];
 
 function PlacementSummary({ placement }: { placement: PlacementPreview }) {
   const counts = useMemo(() => {
@@ -30,13 +35,33 @@ function PlacementSummary({ placement }: { placement: PlacementPreview }) {
   </section>;
 }
 
-export function SimulationWorkspace({ run, visible, theme }: {
+export function SimulationWorkspace({ run, visible, theme, skybox }: {
   run: Pick<SimulationState, "path" | "placement" | "active" | "results" | "playback">;
   visible: boolean;
   theme: Theme;
+  skybox: SkyboxPreset;
 }) {
   const { path, placement, active, results, playback } = run;
-  const placementFrame = useMemo(() => placement ? { step: 0, time_min: 0, cells: placement.cells } : null, [placement]);
+  const { available, field, frame, slice, sample, loading, selectField } = playback.dataset;
+  const [axis, setAxis] = useState(2);
+  const [sliceIndex, setSliceIndex] = useState<number>();
+  const [showRegions, setShowRegions] = useState(true);
+  const [opacity, setOpacity] = useState(0.74);
+  const placementCells = useMemo(() => placement
+    ? cellsFromFrame({ step: 0, time_min: 0, cells: placement.cells }) : null, [placement]);
+  const regions = placement?.regions ?? available.regions;
+  const [first, last] = fieldExtent(slice, axis);
+  const plane = Math.min(last, Math.max(first, sliceIndex ?? Math.floor((first + last) / 2)));
+  const range = useMemo(() => {
+    if (!field || !results) return undefined;
+    let combined: [number, number] | undefined;
+    for (const sample of results.snapshots) {
+      const values = sample.field_ranges_um?.[field] ?? (field === "oxygen" ? sample.field_range_um : undefined);
+      if (!values) continue;
+      combined = combined ? [Math.min(combined[0], values[0]), Math.max(combined[1], values[1])] : values;
+    }
+    return combined;
+  }, [field, results]);
   return <div className="simulation-workspace" id="simulation-workspace" role="tabpanel"
     aria-labelledby="simulation-tab" hidden={!visible}>
     <section className="workspace" aria-labelledby="viewer-heading">
@@ -45,18 +70,37 @@ export function SimulationWorkspace({ run, visible, theme }: {
         <span className="view-units" title="Position and diameter in micrometers">XYZ · µm</span>
       </div>
       <div className="workspace-body">
-        <CellViewer key={`${path}:${placement ? "preview" : "run"}`} frame={placementFrame ?? playback.frame}
-          regions={placement?.regions} active={active} />
+        <Suspense fallback={<div className="viewport"><p className="viewport-message">Loading viewer…</p></div>}>
+          <VtkViewer key={`${path}:${placement ? "preview" : "run"}`} cells={placementCells ?? frame}
+            regions={showRegions ? regions : noRegions} field={placement ? null : slice} fieldName={placement ? "" : field}
+            axis={axis} index={plane} range={range} opacity={opacity} skybox={skybox}
+            loading={!placement && (active || loading)} step={placement ? undefined : sample?.step}
+            requestedStep={playback.selected?.step} populations={placement?.populations ?? results?.populations ?? []} />
+        </Suspense>
       </div>
-      {!placement && <PlaybackControls playback={playback} />}
+      <div className="viewer-controls">
+        <FieldControls fields={placement ? [] : available.fields} field={placement ? "" : field} onField={name => {
+          selectField(name);
+          setSliceIndex(undefined);
+        }} image={slice} axis={axis} onAxis={value => {
+          setAxis(value);
+          setSliceIndex(undefined);
+        }} index={plane} onIndex={setSliceIndex} range={range} regions={regions.length}
+          opacity={opacity} onOpacity={setOpacity} showRegions={showRegions} onShowRegions={setShowRegions} />
+        {!placement && <PlaybackControls playback={playback} />}
+      </div>
     </section>
     <aside className="result-dock" aria-label="Simulation results">
-      {placement ? <PlacementSummary placement={placement} /> : playback.selected && results
-        ? <Counts data={results} selected={playback.selected} theme={theme} />
+      {placement ? <PlacementSummary placement={placement} /> : sample && results
+        ? <Counts data={results} selected={sample} theme={theme} />
         : <section>
             <h2 className="pane-heading">Cell counts</h2>
             <p className="no-samples">No sampled results.</p>
           </section>}
+      {!placement && regions.length > 0 && <section className="region-summary">
+        <h2 className="pane-heading">Named regions</h2>
+        <ul>{regions.map(region => <li key={region.name}>{region.name} · {region.shape}</li>)}</ul>
+      </section>}
     </aside>
   </div>;
 }

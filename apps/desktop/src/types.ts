@@ -30,7 +30,7 @@ export interface Results {
 export interface Frame {
   step: number;
   time_min: number;
-  cells: { position_um: [number, number, number]; diameter_um: number; population: number; arrested: boolean }[];
+  cells: { id?: number; position_um: [number, number, number]; diameter_um: number; population: number; arrested: boolean }[];
 }
 
 export interface SourceIssue {
@@ -50,5 +50,10 @@ export type Region =
 export interface PlacementPreview {
   cells: Frame["cells"];
   populations: string[];
+  regions: Region[];
+}
+
+export interface PlaybackAssets {
+  fields: string[];
   regions: Region[];
 }

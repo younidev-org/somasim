@@ -57,6 +57,32 @@ pvpython tests/rust-vtk-smoke.py extinction-readback
 
 The extinction fixture starts with one cell and an off-axis tracer pulse. It checks x-fastest placement, empty PolyData, continued field exports, and a final snapshot outside the regular sampling interval. ParaView 6.1.1 read back every sampled frame of the extinction, coupled-field, and founder-division runs.
 
+### Scientific playback in Studio
+
+Studio selects sampled steps from `results/index.json`. The vtk.js readers load the associated VTP and VTI bytes through the native bridge. Playback overlays the authored boxes and spheres from `vtk/regions.json`. Older runs without serial cell exports still use their saved JSON cells. VTK IDs are decoded independently of vtk.js's 32-bit connectivity arrays so 64-bit IDs retain their exact values.
+
+Run the cross-reader comparison on either completed fixture. ParaView checks the full time series, cell IDs and values, counts, grid geometry, and region metadata. Its optional digest lets the Studio readers compare every field node byte for byte.
+
+```sh
+pvpython tests/rust-vtk-smoke.py extinction-readback tracer.sha256.json
+node apps/desktop/tests/vtk-readback.mjs extinction-readback tracer.sha256.json
+python3 tests/studio-smoke.py target/release/somasim-studio --playback extinction-readback
+```
+
+Run the last command with `tauri-driver` on a supported Linux display. It opens the exact extinction run, changes the field plane and slice index, and scrubs from a populated frame to the final empty frame and back. The field and static region remain inspectable after the colony has died.
+
+The playback test also checks the rendered skybox presets, a cell's stable ID before and after scrubbing, its absence after extinction, and the tracer probe's saved value of 8 µM at grid node (1, 2, 3). To compare viewport latency, open the same dense release run in each build and time a jump to the final sample followed by repeated scrubs between the last two samples. Wait for the requested frame to render and use the same display and rendering backend in both builds.
+
+Check startup in development as well as in the packaged executable when changing viewer dependencies. With the debug executable built and its development server stopped, start Vite with a fresh dependency cache and run the same playback smoke test against the debug binary.
+
+```sh
+# Terminal 1, from the repository root
+pnpm --dir apps/desktop dev --force
+
+# Terminal 2, with tauri-driver running
+python3 tests/studio-smoke.py target/debug/somasim-studio --playback extinction-readback
+```
+
 ## Release performance
 
 Use release builds for all performance benchmarks. For the CLI, use `target/release/somasim` from the build above. For Studio, use a release package or launch it with `pnpm --dir apps/desktop tauri dev --release`. When comparing CLI and Studio timings, use the same host, engine revision, model inputs, condition, seed, and thread count. Repeat each run and compare median timings.

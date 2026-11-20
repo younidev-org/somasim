@@ -2,6 +2,7 @@
 
 // Keep format selection upstream of simulation and run archiving.
 mod input;
+mod playback;
 mod results;
 mod simulation;
 mod vtk;
@@ -10,6 +11,7 @@ mod vtk;
 pub use input::SomaSourceError;
 /// Runtime source boundary for standalone Soma and project archives.
 pub use input::{ModelInput, PlacementPreview};
+pub use playback::PlaybackAssets;
 pub use results::{Frame, Results};
 
 use anyhow::{Context, Result, ensure};

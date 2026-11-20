@@ -1,6 +1,6 @@
 // The desktop bridge keeps Tauri command names and their payloads in one place.
 import { invoke } from "@tauri-apps/api/core";
-import type { Frame, Inspection, PlacementPreview, Results, Theme, Validation } from "./types";
+import type { Frame, Inspection, PlaybackAssets, PlacementPreview, Results, Theme, Validation } from "./types";
 
 export const studioApi = {
   example: (model: string) => invoke<string>("example", { model }),
@@ -14,6 +14,9 @@ export const studioApi = {
   inspect: (path: string) => invoke<Inspection>("inspect", { path }),
   results: (path: string) => invoke<Results>("results", { path }),
   snapshot: (path: string, step: number) => invoke<Frame>("snapshot", { path, step }),
+  playbackAssets: (path: string) => invoke<PlaybackAssets>("playback_assets", { path }),
+  playbackDataset: (path: string, step: number, field?: string) =>
+    invoke<ArrayBuffer>("playback_dataset", { path, step, field }),
   openExports: (path: string) => invoke<void>("open_exports", { path }),
   setWindowTheme: (theme: Theme) => invoke<void>("set_window_theme", { theme }),
 };

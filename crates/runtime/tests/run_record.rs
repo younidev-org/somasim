@@ -194,6 +194,25 @@ fn completed_run_reopens_with_resolved_configuration() {
     );
     let index = reopened.results().unwrap();
     assert_eq!(index.populations, ["senders", "receivers"]);
+    let playback = reopened.playback_assets().unwrap();
+    assert_eq!(playback.fields, ["cue", "nutrient"]);
+    assert_eq!(
+        serde_json::to_value(playback.regions).unwrap(),
+        configuration["regions"]
+    );
+    assert_eq!(
+        reopened.playback_dataset(0, None).unwrap().unwrap(),
+        fs::read(path.join("vtk/cells-0.vtp")).unwrap()
+    );
+    assert_eq!(
+        reopened.playback_dataset(0, Some("cue")).unwrap().unwrap(),
+        fs::read(path.join("vtk/field-cue-0.vti")).unwrap()
+    );
+    assert!(reopened.playback_dataset(u32::MAX, None).is_err());
+    assert!(reopened.playback_dataset(0, Some("../run")).is_err());
+    fs::remove_file(path.join("vtk/cells-0.vtp")).unwrap();
+    assert!(reopened.playback_dataset(0, None).unwrap().is_none());
+    assert_eq!(reopened.frame(0).unwrap().step, 0);
     for entry in index.snapshots {
         let frame = reopened.frame(entry.step).unwrap();
         assert_eq!(frame.time_min, f64::from(entry.step) * 0.5);

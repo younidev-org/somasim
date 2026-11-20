@@ -1,6 +1,7 @@
 """Use ParaView to compare saved VTK frames with the run's viewer and counts data."""
 
 import csv
+from hashlib import sha256
 from itertools import permutations
 import json
 from math import isclose
@@ -9,6 +10,7 @@ import sys
 from xml.etree import ElementTree
 
 from paraview import servermanager, simple
+from vtkmodules.util.numpy_support import vtk_to_numpy
 
 
 def read_json(path):
@@ -115,7 +117,7 @@ def check_initial_nodes(grid, field, regions):
         assert grid.GetScalarComponentAsDouble(*node, 0) == expected, (field["name"], node)
 
 
-def check_field(root, timeline, counts, resolved, field, timed_files):
+def check_field(root, timeline, counts, resolved, field, timed_files, digests):
     """Compare field timestamps, lattice geometry, ranges, and an independent initial sample."""
     name = field["name"]
     reader = simple.PVDReader(FileName=str(root / f"vtk/field-{name}.pvd"))
@@ -130,6 +132,9 @@ def check_field(root, timeline, counts, resolved, field, timed_files):
         data = grid.GetPointData().GetScalars()
         assert data and data.GetName() == f"{name}_um"
         assert data.GetNumberOfTuples() == size ** 3
+        if digests is not None:
+            nodes = vtk_to_numpy(data).astype("<f8", copy=False)
+            digests[entry["step"]] = sha256(nodes.tobytes()).hexdigest()
         snapshot = read_json(root / f"results/{entry['step']}.json")
         expected = entry["field_ranges_um"][name]
         assert snapshot["field_ranges_um"][name] == expected
@@ -142,7 +147,7 @@ def check_field(root, timeline, counts, resolved, field, timed_files):
     print(f"ParaView matched {len(timeline)} ImageData frames for {name}.")
 
 
-def main(root):
+def main(root, digest_path=None):
     """Verify the complete time series and shared physical units for a saved Soma run."""
     index = read_json(root / "results/index.json")
     timeline = index["snapshots"]
@@ -159,10 +164,14 @@ def main(root):
         assert regions["length_unit"] == resolved["units"]["length"]
         assert regions["regions"] == resolved["regions"]
     check_cells(root, timeline, counts, index["populations"])
+    digests = {}
     for field in resolved["fields"]:
         if field["active"]:
-            check_field(root, timeline, counts, resolved, field, tagged)
+            nodes = digests.setdefault(field["name"], {}) if digest_path else None
+            check_field(root, timeline, counts, resolved, field, tagged, nodes)
+    if digest_path:
+        digest_path.write_text(json.dumps(digests))
 
 
 if __name__ == "__main__":
-    main(Path(sys.argv[1]).resolve())
+    main(Path(sys.argv[1]).resolve(), Path(sys.argv[2]) if len(sys.argv) > 2 else None)

@@ -1,15 +1,12 @@
+import { fileURLToPath } from "node:url";
 import { defineConfig } from "vite";
 
 export default defineConfig({
-  build: {
-    rollupOptions: {
-      output: {
-        manualChunks(id) {
-          // Separate the WebGL renderer from the app and Three.js primitives.
-          if (id.endsWith("/three/build/three.module.js")) return "three-webgl";
-          if (id.endsWith("/three/build/three.core.js")) return "three-core";
-        },
-      },
+  resolve: {
+    alias: {
+      // Let the dev optimizer convert vtk.js's CommonJS dependencies while both browser
+      // builds use the native XML DOM for the vtk.js reader.
+      xmlbuilder2: fileURLToPath(new URL("./src/viewer/browserXml.ts", import.meta.url)),
     },
   },
 });

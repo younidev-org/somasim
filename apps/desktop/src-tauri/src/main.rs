@@ -21,6 +21,8 @@ use std::{
     time::{SystemTime, UNIX_EPOCH},
 };
 mod authoring;
+mod playback;
+use playback::{playback_assets, playback_dataset};
 
 use authoring::{preview_model, validate_model};
 use tauri::{AppHandle, Manager, State, Theme, WebviewWindow};
@@ -344,6 +346,8 @@ fn main() {
             stop,
             results,
             snapshot,
+            playback_assets,
+            playback_dataset,
             open_exports
         ])
         .on_window_event(|window, event| {

@@ -182,8 +182,136 @@ def run_shortcut(from_editor=False):
     """, from_editor)
 
 
+def tracer_peak_position():
+    """Find the warm peak of the 0–8 µM scale in the rendered viewport."""
+    screenshot = request("GET", route + "/screenshot")
+    return request("POST", route + "/execute/async", {"script": """
+        const done = arguments[arguments.length - 1];
+        const image = new Image();
+        image.onerror = () => done(false);
+        image.onload = () => {
+            const view = document.querySelector('.canvas-host').getBoundingClientRect();
+            const canvas = document.createElement('canvas');
+            canvas.width = image.naturalWidth;
+            canvas.height = image.naturalHeight;
+            const context = canvas.getContext('2d');
+            context.drawImage(image, 0, 0);
+            const scale = image.naturalWidth / innerWidth;
+            const width = Math.floor(view.width * scale);
+            const pixels = context.getImageData(view.left * scale, view.top * scale,
+                view.width * scale, view.height * scale).data;
+            let x = 0, y = 0, count = 0;
+            for (let i = 0; i < pixels.length; i += 4) {
+                if (pixels[i] <= 145 || pixels[i + 1] <= 110 || pixels[i + 2] >= 95) continue;
+                x += (i / 4) % width;
+                y += Math.floor((i / 4) / width);
+                count++;
+            }
+            done(count ? [view.left + x / (count * scale), view.top + y / (count * scale)] : false);
+        };
+        image.src = 'data:image/png;base64,' + arguments[0];
+    """, "args": [screenshot]})
+
+def click_viewport(position):
+    x, y = map(round, position)
+    request("POST", route + "/actions", {"actions": [{
+        "type": "pointer", "id": "probe-mouse", "parameters": {"pointerType": "mouse"},
+        "actions": [{"type": "pointerMove", "x": x, "y": y, "origin": "viewport"},
+                    {"type": "pointerDown", "button": 0}, {"type": "pointerUp", "button": 0}],
+    }]})
+
+
+def viewport_background():
+    """Sample an empty corner of the composited viewport, away from its controls."""
+    screenshot = request("GET", route + "/screenshot")
+    return request("POST", route + "/execute/async", {"script": """
+        const done = arguments[arguments.length - 1];
+        const image = new Image();
+        image.onerror = () => done(false);
+        image.onload = () => {
+            const view = document.querySelector('.canvas-host').getBoundingClientRect();
+            const scale = image.naturalWidth / innerWidth;
+            const canvas = document.createElement('canvas');
+            canvas.width = canvas.height = 1;
+            const context = canvas.getContext('2d');
+            context.drawImage(image, Math.round((view.left + view.width * .15) * scale),
+                Math.round((view.top + view.height * .13) * scale), 1, 1, 0, 0, 1, 1);
+            done([...context.getImageData(0, 0, 1, 1).data].slice(0, 3));
+        };
+        image.src = 'data:image/png;base64,' + arguments[0];
+    """, "args": [screenshot]})
+
+
+def check_scientific_playback(path):
+    """Open the same extinction fixture used by the ParaView and vtk.js readback checks."""
+    wait(lambda: run("return document.querySelector('.canvas-host canvas')?.width > 300"))
+    run("document.querySelector('.settings > summary').click()")
+    assert run("return !!document.querySelector('[aria-label=Skybox]')"), "Skybox setting is missing"
+    select('[aria-label="Skybox"]', "off")
+    background_off = viewport_background()
+    select('[aria-label="Skybox"]', "light")
+    assert run("return localStorage.getItem('somasim.skybox')") == "light"
+    run("document.querySelector('.settings').open = false")
+    assert min(viewport_background()) > 145, "Light skybox did not render"
+    run("document.querySelector('#run-files > summary').click()")
+    fill("#run-path", path)
+    wait(lambda: click("Open run"))
+    wait(lambda: text(".counts strong") == "1 total" and enabled("Fit cells"))
+    assert min(viewport_background()) > 145, "Skybox was lost when loading a run"
+    assert "pulse" in text(".region-summary")
+    run("document.querySelector('#run-files').open = false")
+    run("document.querySelector('.field-controls input[type=checkbox]').click()")
+    select('[aria-label="Camera view"]', "perspective")
+    run("document.querySelector('.settings > summary').click()")
+    select('[aria-label="Skybox"]', "studio")
+    assert 35 <= min(viewport_background()) < 145, "Studio skybox did not render"
+    select('[aria-label="Skybox"]', "off")
+    run("document.querySelector('.settings').open = false")
+    assert viewport_background() == background_off, "Disabling the skybox did not restore the background"
+    select('[aria-label="Camera view"]', "z")
+    assert click("Fit cells")
+    select('[aria-label="Probe mode"]', "cell")
+    click_viewport(run("""
+        const view = document.querySelector('.canvas-host').getBoundingClientRect();
+        return [view.left + view.width / 2, view.top + view.height / 2];
+    """))
+    wait(lambda: "Cell #1" in text(".probe-readout") and "1 µm diameter" in text(".probe-readout"))
+    fill('[aria-label="Snapshot timeline"]', "2")
+    wait(lambda: "Cell absent" in text(".probe-readout"))
+    fill('[aria-label="Snapshot timeline"]', "0")
+    wait(lambda: "Cell #1" in text(".probe-readout"))
+    run("document.querySelector('.field-controls input[type=checkbox]').click()")
+    select('[aria-label="Scalar field"]', "tracer")
+    wait(lambda: text(".slice-position") == "Z = 2 µm")
+    select('[aria-label="Slice axis"]', "0")
+    wait(lambda: text(".slice-position") == "X = 2 µm")
+    fill('[aria-label="Slice index"]', "1")
+    wait(lambda: text(".slice-position") == "X = 1 µm")
+    select('[aria-label="Camera view"]', "x")
+    select('[aria-label="Probe mode"]', "field")
+    click_viewport(wait(tracer_peak_position))
+    wait(lambda: "8 µM" in text(".probe-readout") and "Grid node 1, 2, 3" in text(".probe-readout"))
+    fill('[aria-label="Field opacity"]', "0.5")
+    wait(lambda: run("return document.querySelector('[aria-label=\"Field opacity\"]').value === '0.5'"))
+    fill('[aria-label="Snapshot timeline"]', "2")
+    wait(lambda: text(".timeline output") == "0.3 / 0.3 min"
+         and text(".counts strong") == "0 total"
+         and text(".empty-frame") == "No cells at this step."
+         and text(".slice-position") == "X = 1 µm")
+    fill('[aria-label="Snapshot timeline"]', "0")
+    wait(lambda: text(".timeline output") == "0 / 0.3 min"
+         and text(".counts strong") == "1 total"
+         and not text(".empty-frame"))
+    assert not text(".error")
+    assert "WebGL is unavailable" not in text(".viewport")
+    print("Packaged Studio skybox, vtk.js probes, overlays, and empty-frame scrubbing passed.")
+
+
 try:
     wait(lambda: enabled("Run model"))
+    if "--playback" in sys.argv:
+        check_scientific_playback(str(Path(sys.argv[sys.argv.index("--playback") + 1]).resolve()))
+        raise SystemExit(0)
     assert run("return document.querySelector('#example').value") == "cell-division"
     assert run("return !document.querySelector('[aria-label=Backend]')"), "Studio still offers backend selection"
     wait(lambda: enabled("Run model"))
@@ -357,7 +485,7 @@ try:
         workspace_shortcut("1")
         wait(lambda: workspace("simulation"))
         assert text(".timeline output") == playhead
-        assert click("Fit cells")
+        wait(lambda: click("Fit cells"))
         assert click("Next frame")
         select('[aria-label="Playback speed"]', "2")
         wait(lambda: click("Play") or click("Replay"))
