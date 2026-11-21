@@ -390,6 +390,14 @@ try:
         finish()
         wait(lambda: "".join(filter(str.isdecimal, text(".counts strong"))) == "24")
         check_rust_run("supplied")
+    select("#example", "nsclc-4-4-4")
+    wait(lambda: enabled("Run model") and conditions() == ["perfused", "no_replenishment"])
+    if full:
+        select(".condition select", "no_replenishment")
+        assert click("Run model")
+        finish()
+        wait(lambda: text(".counts strong") == "164 total")
+        check_rust_run("no_replenishment")
     select("#example", "oxygen-limited-growth")
     wait(lambda: enabled("Run model") and conditions() == ["normal", "reduced"])
     if full:

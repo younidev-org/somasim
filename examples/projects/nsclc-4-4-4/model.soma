@@ -1,0 +1,230 @@
+# Exploratory NSCLC 4-4-4 baseline. See README.md for the specification mapping.
+# Four populations, four signaling fields, four metabolic readouts, and ECM.
+ENVIRONMENT:
+    Bounds = [-100, 100] um
+
+    Region tumor_mask = Sphere:
+        Center = [0, 0, 0] um
+        Radius = 42 um
+
+    # Static supply masks lie on opposite sides of the seeded tumor.
+    Region west_vessel = Box:
+        Min = [-70, -10, -55] um
+        Max = [-50, 10, 55] um
+
+    Region east_vessel = Box:
+        Min = [50, -10, -55] um
+        Max = [70, 10, 55] um
+
+    Field oxygen:
+        Resolution = 21
+        Diffusion = 24 um2/min
+        Decay = 0 1/min
+        Boundary = @ZeroFlux
+
+    Field glucose:
+        Resolution = 21
+        Diffusion = 14 um2/min
+        Decay = 0 1/min
+        Boundary = @ZeroFlux
+
+    Field lactate:
+        Resolution = 21
+        Diffusion = 12 um2/min
+        Decay = 0.01 1/min
+        Boundary = @ZeroFlux
+
+    # Proton concentration in µM. Convert the exported values to pH outside Soma.
+    Field protons:
+        Resolution = 21
+        Diffusion = 12 um2/min
+        Decay = 0 1/min
+        Boundary = @ZeroFlux
+
+    Field tgf_beta:
+        Resolution = 21
+        Diffusion = 7 um2/min
+        Decay = 0.02 1/min
+        Boundary = @ZeroFlux
+
+    Field ifn_gamma:
+        Resolution = 21
+        Diffusion = 7 um2/min
+        Decay = 0.02 1/min
+        Boundary = @ZeroFlux
+
+    Field il_10:
+        Resolution = 21
+        Diffusion = 7 um2/min
+        Decay = 0.02 1/min
+        Boundary = @ZeroFlux
+
+    # Combined CXCL9/CXCL10 proxy. This is the only directed migration cue.
+    Field chemokine:
+        Resolution = 21
+        Diffusion = 13 um2/min
+        Decay = 0.012 1/min
+        Boundary = @ZeroFlux
+
+    # Non-diffusing ECM deposition proxy with first-order turnover.
+    Field ecm:
+        Resolution = 21
+        Diffusion = 0 um2/min
+        Decay = 0.003 1/min
+        Boundary = @ZeroFlux
+
+CELL cancer:
+    Diameter = 7.5 um
+    Growth = 2.5 um3/min
+    DivideAt = 9.2 um
+
+    FieldRule oxygen:
+        Consume = 0.000020 fmol/min
+        ArrestBelow = 12 uM
+        DieBelow = 2 uM
+
+    FieldRule glucose:
+        Consume = 0.000350 fmol/min
+        ArrestBelow = 2000 uM
+        DieBelow = 250 uM
+
+    FieldRule lactate:
+        Secrete = 0.000600 fmol/min
+
+    FieldRule protons:
+        Secrete = 0.0000004 fmol/min
+
+    FieldRule tgf_beta:
+        Secrete = 0.000002 fmol/min
+
+CELL cytotoxic_t:
+    Diameter = 7 um
+    MovementPerStep = 0.35 um
+
+    Chemotaxis:
+        Field = chemokine
+        MovementPerStep = 0.7 um
+
+    Interaction:
+        TargetType = cancer
+        Radius = 8.5 um
+        KillProbability = 0.012
+
+    FieldRule oxygen:
+        Consume = 0.000004 fmol/min
+
+    FieldRule glucose:
+        Consume = 0.000080 fmol/min
+
+    FieldRule ifn_gamma:
+        Secrete = 0.000004 fmol/min
+
+CELL macrophage:
+    Diameter = 10 um
+
+    FieldRule oxygen:
+        Consume = 0.000006 fmol/min
+
+    FieldRule glucose:
+        Consume = 0.000090 fmol/min
+
+    # One fixed effective phenotype with both signaling roles represented.
+    FieldRule tgf_beta:
+        Secrete = 0.000005 fmol/min
+
+    FieldRule il_10:
+        Secrete = 0.000004 fmol/min
+
+    FieldRule chemokine:
+        Secrete = 0.000010 fmol/min
+
+CELL fibroblast:
+    Diameter = 9 um
+
+    FieldRule oxygen:
+        Consume = 0.000005 fmol/min
+
+    FieldRule glucose:
+        Consume = 0.000070 fmol/min
+
+    FieldRule tgf_beta:
+        Secrete = 0.000003 fmol/min
+
+    FieldRule ecm:
+        Secrete = 0.000025 fmol/min
+
+POPULATION cancer_cells OF cancer:
+    Count = 96
+    Center = [0, 0, 0] um
+    Radius = 38 um
+    Region = tumor_mask
+
+POPULATION cd8_cells OF cytotoxic_t:
+    Count = 32
+    Center = [-56, 0, 0] um
+    Radius = 23 um
+
+POPULATION tam_cells OF macrophage:
+    Count = 16
+    Center = [-24, 0, 0] um
+    Radius = 22 um
+
+POPULATION caf_cells OF fibroblast:
+    Count = 20
+    Center = [36, 0, 0] um
+    Radius = 21 um
+
+EXPERIMENT:
+    Seed = 42
+    Threads = 1
+    TimeStep = 0.5 min
+    Steps = 240
+    SnapshotInterval = 20
+
+CONDITION perfused:
+    For oxygen:
+        Initial = 20 uM
+        In west_vessel:
+            Source = 0.15 uM/min
+        In east_vessel:
+            Source = 0.15 uM/min
+    For glucose:
+        Initial = 5000 uM
+        In west_vessel:
+            Source = 4 uM/min
+        In east_vessel:
+            Source = 4 uM/min
+    For lactate:
+        Initial = 500 uM
+    For protons:
+        Initial = 0.03981 uM
+    For tgf_beta:
+        Initial = 0 uM
+    For ifn_gamma:
+        Initial = 0 uM
+    For il_10:
+        Initial = 0 uM
+    For chemokine:
+        Initial = 0 uM
+    For ecm:
+        Initial = 0.1 uM
+
+CONDITION no_replenishment:
+    For oxygen:
+        Initial = 20 uM
+    For glucose:
+        Initial = 5000 uM
+    For lactate:
+        Initial = 500 uM
+    For protons:
+        Initial = 0.03981 uM
+    For tgf_beta:
+        Initial = 0 uM
+    For ifn_gamma:
+        Initial = 0 uM
+    For il_10:
+        Initial = 0 uM
+    For chemokine:
+        Initial = 0 uM
+    For ecm:
+        Initial = 0.1 uM

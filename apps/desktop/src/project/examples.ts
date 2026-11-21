@@ -9,5 +9,6 @@ export const examples = [
   { id: "oxygen-limited-growth", name: "Oxygen-limited growth", description: "Compare growth under two oxygen supplies." },
   { id: "mixed-populations", name: "Mixed populations", description: "Compare the fate of nearby and distant target cells." },
   { id: "tumor-lung", name: "Tumor in lung tissue", description: "Compare growth with and without a regional oxygen source." },
+  { id: "nsclc-4-4-4", name: "NSCLC 4–4–4", description: "Compare a four-population lung tumor model with and without vascular oxygen and glucose replenishment." },
   { id: "bacteria-kidney", name: "Bacteria in kidney tissue", description: "Compare growth with and without a regional nutrient source." },
 ] as const;

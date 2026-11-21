@@ -104,6 +104,9 @@ fn example(model: &str) -> Ipc<&'static str> {
         "tumor-lung" => Ok(include_str!(
             "../../../../examples/projects/tumor-lung/model.soma"
         )),
+        "nsclc-4-4-4" => Ok(include_str!(
+            "../../../../examples/projects/nsclc-4-4-4/model.soma"
+        )),
         "bacteria-kidney" => Ok(include_str!(
             "../../../../examples/projects/bacteria-kidney/model.soma"
         )),
@@ -379,6 +382,7 @@ mod tests {
             "oxygen-limited-growth",
             "mixed-populations",
             "tumor-lung",
+            "nsclc-4-4-4",
             "bacteria-kidney",
         ] {
             let source = example(name).unwrap();
