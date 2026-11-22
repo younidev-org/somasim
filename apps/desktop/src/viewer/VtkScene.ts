@@ -176,6 +176,8 @@ export function createVtkScene(host: HTMLElement) {
       Math.min(extraSampleScale, Math.sqrt(softEdgePixelLimit / (width * height))));
     view.setSize(Math.floor(width * scale), Math.floor(height * scale));
     orientation.updateViewport();
+    // Resizing the drawing buffer clears it even when playback is paused.
+    render();
   });
   resize.observe(host);
 

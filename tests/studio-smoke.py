@@ -258,6 +258,8 @@ def check_scientific_playback(path):
     run("document.querySelector('#run-files > summary').click()")
     fill("#run-path", path)
     wait(lambda: click("Open run"))
+    open_panel("Cell counts")
+    open_panel("Named regions")
     wait(lambda: text(".counts strong") == "1 total" and enabled("Fit cells"))
     assert min(viewport_background()) > 145, "Skybox was lost when loading a run"
     assert "pulse" in text(".region-summary")
@@ -309,6 +311,54 @@ def check_scientific_playback(path):
     print("Packaged Studio skybox, vtk.js probes, overlays, and empty-frame scrubbing passed.")
 
 
+def open_panel(label):
+    if enabled(f"Close {label}"):
+        return
+    run("document.querySelector('.panel-menu > summary').click()")
+    wait(lambda: click(label))
+
+
+def check_simulation_panels():
+    """Run Cell division and check optional panels and stable field inputs."""
+    assert run("return document.querySelector('#example').value") == "cell-division"
+    assert click("Run model")
+    finish()
+    assert not run("return !!document.querySelector('.result-dock')")
+    open_panel("Cell counts")
+    wait(lambda: text(".counts strong") == "1 total")
+    run("document.querySelector('.panel-menu > summary').click()")
+    assert "Measurements" in text(".panel-menu-options")  # Cell division declares Count colony.
+    run("document.querySelector('.panel-menu > summary').click()")
+    select('[aria-label="Scalar field"]', "oxygen")
+    wait(lambda: "Z =" in text(".slice-position"))
+    field_width = lambda: run("return document.querySelector('[aria-label=\"Scalar field\"]').offsetWidth")
+    width = field_width()
+    fill('[aria-label="Slice index"]', "1")
+    assert field_width() == width
+    for window_width in (800, 1200):
+        request("POST", route + "/window/rect", {"width": window_width, "height": 760})
+        wait(lambda: run("return Math.abs(window.innerWidth - arguments[0]) < 50", window_width))
+        assert field_width() == width
+        assert run("return document.querySelector('.canvas-host').clientWidth > 0")
+    request("POST", route + "/window/maximize", {})
+    wait(lambda: run("return window.innerWidth > 1200"))
+    assert field_width() == width
+    assert click("Close Cell counts")
+    assert not run("return !!document.querySelector('.result-dock')")
+    path = work / "without-measurements.soma"
+    source = Path("examples/projects/cell-division/model.soma").read_text()
+    path.write_text(source.split("\nMEASUREMENTS:")[0])
+    assert click("Open model")
+    fill("#model-path", str(path))
+    wait(lambda: click("Open"))
+    wait(lambda: "Model opened" in text(".notice"))
+    wait(lambda: click("Run model"))
+    finish()
+    run("document.querySelector('.panel-menu').open = true")
+    assert "Measurements" not in text(".panel-menu-options")
+    print("Cell division panel and window-resizing checks passed.")
+
+
 def check_measurements(source):
     """Run authored measurements, check synchronized replay, and save both capture types."""
     assert click("Open model")
@@ -317,6 +367,7 @@ def check_measurements(source):
     wait(lambda: "Model opened" in text(".notice"))
     wait(lambda: click("Run model"))
     finish()
+    open_panel("Measurements")
     wait(lambda: run("return document.querySelectorAll('.measurement-charts figure').length === 7"))
     assert "Count receivers In tissue" in text(".measurement-charts")
     assert "Mean cue In tissue" in text(".measurement-charts")
@@ -358,9 +409,9 @@ def check_measurements(source):
     analysis_size = png_size(work / "analysis.png")
     assert analysis_size[0] >= viewport_size[0] and analysis_size[1] > viewport_size[1]
 
-    assert click("Hide measurements")
-    wait(lambda: run("return document.querySelector('.measurement-panel').getClientRects().length === 0"))
-    assert click("Show measurements")
+    assert click("Close Measurements")
+    wait(lambda: run("return !document.querySelector('.measurement-panel')"))
+    open_panel("Measurements")
     wait(lambda: "16 µM" in text(".measurement-charts"))
 
     relocated = work / "relocated-run"
@@ -372,8 +423,118 @@ def check_measurements(source):
     print(f"Packaged authored measurements and both PNG captures passed ({work}).")
 
 
+def open_saved_run(path):
+    run("document.querySelector('#run-files').open = true")
+    fill("#run-path", str(path))
+    wait(lambda: click("Open run"))
+    wait(lambda: text(".run-details .path") == str(path))
+    wait(lambda: enabled("Next frame"))
+
+
+def compare_kidney_runs(root):
+    reopened = Path((root / "reopen-path.txt").read_text())
+    open_saved_run(reopened)
+    run("document.querySelector('.run-comparison').open = true")
+    assert click("Use open run as A")
+    run("""
+        const right = document.querySelectorAll('.run-comparison input')[1];
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(right, arguments[0]);
+        right.dispatchEvent(new Event('input', {bubbles: true}));
+    """, str(root / "unsupplied-cadence"))
+    assert click("Compare runs")
+    wait(lambda: "3 shared times" in text(".comparison-summary"))
+    assert "12 min" in text(".comparison-summary") and "−168" in text(".comparison-summary").replace("-", "−")
+    assert run("""
+        return [...document.querySelectorAll('.comparison-table tbody tr:last-child > *')]
+            .map(cell => Number(cell.textContent));
+    """) == [12, 192, 24, -168]
+    assert text(".run-details .path") == str(reopened)
+    assert text(".timeline output").startswith("0 /")
+    print("Packaged run comparison and restart reopen passed.")
+
+
+def check_acceptance(root):
+    """Run authored projects, recover from invalid input, cancel, and verify exports."""
+    def load(path):
+        assert click("Open model")
+        fill("#model-path", str(path))
+        wait(lambda: click("Open"))
+        wait(lambda: "Model opened" in text(".notice"))
+
+    def validate():
+        wait(lambda: click("Validate"))
+        wait(lambda: "validated" in text(".notice"))
+
+    def simulate(name, end_time):
+        previous = text(".run-details .path")
+        wait(lambda: click("Run model"))
+        wait(lambda: text(".run-details .path") not in ("", previous), 30)
+        finish()
+        path = Path(text(".run-details .path"))
+        assert click("Next frame")
+        wait(lambda: run("return Number(document.querySelector('.canvas-host')?.dataset.renderedStep) > 0"))
+        assert text(".timeline output").endswith(f" / {end_time} min")
+        assert any((path / "vtk").rglob("*.vtp"))
+        assert any((path / "vtk").rglob("*.vti"))
+        wait(lambda: click("Save PNG"))
+        output = root / f"{name}.png"
+        fill("#screenshot-path", str(output))
+        run("document.querySelector('.screenshot-dialog form').requestSubmit()")
+        wait(lambda: output.is_file() and "Screenshot saved" in text(".notice"))
+        assert output.read_bytes()[:8] == b"\x89PNG\r\n\x1a\n"
+        return path
+
+    founder = Path("examples/projects/cell-division/model.soma").read_text()
+    wait(lambda: click("Editor"))
+    edit_soma(founder.replace("Growth = 16 um3/min", "Growth ="))
+    wait(lambda: click("Validate"))
+    wait(lambda: text(".error"))
+    wait(lambda: run("return !!document.querySelector('.monaco-editor .squiggly-error')"))
+    edit_soma(founder.replace("Growth = 16 um3/min", "Growth = 8 um3/min"))
+    validate()
+    assert click("Save as")
+    fill("#model-path", str(root / "founder.somaproj"))
+    wait(lambda: click("Save copy"))
+    wait(lambda: "copy saved" in text(".notice"))
+    founder_run = simulate("founder", 120)
+    settings = json.loads((founder_run / "resolved.json").read_text())
+    assert settings["populations"][0]["growth_um3_per_step"] == 8
+
+    load(root / "tumor.somaproj")
+    wait(lambda: "baseline_untreated" in conditions())
+    validate()
+    simulate("tumor", 20)
+
+    load(Path("examples/projects/bacteria-kidney/bacteria-kidney.somaproj").resolve())
+    wait(lambda: conditions() == ["supplied", "unsupplied"])
+    select(".condition select", "supplied")
+    validate()
+    kidney = simulate("kidney", 12)
+    assert json.loads((kidney / "results/index.json").read_text())["snapshots"][-1]["total"] == 192
+
+    wait(lambda: click("Editor"))
+    edit_soma(founder.replace("Growth = 16 um3/min", "Growth = 0 um3/min")
+              .replace("    DivideAt = 10 um\n", "").replace("Steps = 120", "Steps = 100000000")
+              .replace("SnapshotInterval = 2", "SnapshotInterval = 100000000"))
+    validate()
+    wait(lambda: click("Run model"))
+    wait(lambda: click("Stop run"), 30)
+    wait(lambda: text(".status").strip() == "cancelled")
+    (root / "reopen-path.txt").write_text(str(kidney))
+    print("Packaged founder, authored tumor, kidney, invalid input, cancellation, playback, and exports passed.")
+
+
 try:
     wait(lambda: enabled("Run model"))
+    if "--acceptance" in sys.argv:
+        check_acceptance(Path(sys.argv[sys.argv.index("--acceptance") + 1]).resolve())
+        raise SystemExit(0)
+    if "--compare-saved" in sys.argv:
+        compare_kidney_runs(Path(sys.argv[sys.argv.index("--compare-saved") + 1]).resolve())
+        raise SystemExit(0)
+    if "--panels" in sys.argv:
+        check_simulation_panels()
+        raise SystemExit(0)
     if "--playback" in sys.argv:
         check_scientific_playback(str(Path(sys.argv[sys.argv.index("--playback") + 1]).resolve()))
         raise SystemExit(0)
@@ -404,7 +565,7 @@ try:
     wait(lambda: run("return !!document.querySelector('.soma-editor .monaco-editor textarea')"))
     assert run("""
         const results = document.querySelector('.result-dock');
-        return results.getClientRects().length === 0
+        return (!results || results.getClientRects().length === 0)
             && document.activeElement.id === 'editor-tab'
             && document.getElementById('simulation-tab').tabIndex === -1;
     """)
@@ -459,6 +620,7 @@ try:
     wait(lambda: enabled("Run model") and conditions() == assignment_conditions)
     select(".condition select", "cd8_exclusion_blockade")
     assert click("Preview placement")
+    open_panel("Founder placement")
     wait(lambda: "760 seeded cells" in text(".placement-summary"))
     assert "tumor_mask" in text(".placement-summary")
     assert click("Close preview")
@@ -468,6 +630,7 @@ try:
         select(".condition select", "unsupplied")
         assert click("Run model")
         finish()
+        open_panel("Cell counts")
         wait(lambda: text(".counts strong") == "24 total")
         assert "nutrient range" in text(".counts").lower()
         kidney_path = check_rust_run("unsupplied")

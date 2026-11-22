@@ -9,6 +9,7 @@ import { populationColor } from "../viewer/populationColor";
 import type { SkyboxPreset } from "../viewer/useSkybox";
 import type { VtkViewerHandle } from "../viewer/VtkViewer";
 import type { PlacementPreview, Region, Theme } from "../types";
+import { PanelMenu, panelLabels, type ResultPanel } from "./PanelMenu";
 import { PlaybackControls } from "./PlaybackControls";
 import { composeScreenshot } from "./screenshot";
 import { ScreenshotDialog } from "./ScreenshotDialog";
@@ -53,7 +54,7 @@ export function SimulationWorkspace({ run, visible, theme, skybox, onDialogChang
   const viewer = useRef<VtkViewerHandle>(null);
   const analysis = useRef<HTMLElement>(null);
   const [analysisWidth, setAnalysisWidth] = useState(310);
-  const [measurementsHidden, setMeasurementsHidden] = useState(false);
+  const [panels, setPanels] = useState<ResultPanel[]>([]);
   const [axis, setAxis] = useState(2);
   const [sliceIndex, setSliceIndex] = useState<number>();
   const [showRegions, setShowRegions] = useState(true);
@@ -78,30 +79,36 @@ export function SimulationWorkspace({ run, visible, theme, skybox, onDialogChang
   }, [field, results]);
   const displayRange = useMemo(() => fieldDisplayRange(slice, axis, plane, range, rangeMode, manualRange),
     [slice, axis, plane, range, rangeMode, manualRange]);
-  const hasMeasurements = !placement && !!sample && !!results?.measurements?.length;
-  const showMeasurements = hasMeasurements && !measurementsHidden;
-  const dock = <aside className={`result-dock${hasMeasurements && measurementsHidden ? " measurements-collapsed" : ""}`}
-    id="result-dock" ref={analysis} aria-label="Simulation results">
-    {placement ? <PlacementSummary placement={placement} /> : sample && results
-      ? <>
-        {hasMeasurements && <div id="measurement-results" hidden={measurementsHidden}>
-          <MeasurementPanel key={path} data={results} selected={sample} theme={theme}
-            onStep={step => {
-              const index = results.snapshots.findIndex(entry => entry.step === step);
-              if (index >= 0) playback.seek(index);
-            }} />
-        </div>}
-        <Counts data={results} selected={sample} theme={theme} />
-      </>
-      : <section>
-          <h2 className="pane-heading">Cell counts</h2>
-          <p className="no-samples">No sampled results.</p>
-        </section>}
-    {!placement && regions.length > 0 && <section className="region-summary">
-      <h2 className="pane-heading">Named regions</h2>
-      <ul>{regions.map(region => <li key={region.name}>{region.name} · {region.shape}</li>)}</ul>
-    </section>}
-  </aside>;
+  const availablePanels: ResultPanel[] = [];
+  if (placement) availablePanels.push("placement");
+  if (!placement && sample && results) {
+    availablePanels.push("counts");
+    if (results.measurements?.length) availablePanels.push("measurements");
+  }
+  if (regions.length) availablePanels.push("regions");
+  const visiblePanels = panels.filter(panel => availablePanels.includes(panel));
+  const hasPanels = visiblePanels.length > 0;
+
+  function panelContent(panel: ResultPanel) {
+    switch (panel) {
+      case "placement":
+        return placement && <PlacementSummary placement={placement} />;
+      case "counts":
+        return sample && results && <Counts data={results} selected={sample} theme={theme} />;
+      case "measurements":
+        return sample && results && <MeasurementPanel key={path} data={results} selected={sample} theme={theme}
+          onStep={step => {
+            const index = results.snapshots.findIndex(entry => entry.step === step);
+            if (index >= 0) playback.seek(index);
+          }} />;
+      case "regions":
+        return <section className="region-summary">
+          <h2 className="pane-heading">Named regions</h2>
+          <ul>{regions.map(region => <li key={region.name}>{region.name} · {region.shape}</li>)}</ul>
+        </section>;
+    }
+  }
+
   function resizeAnalysis(width: number) {
     setAnalysisWidth(Math.round(Math.min(620, window.innerWidth * 0.5, Math.max(245, width))));
   }
@@ -125,12 +132,18 @@ export function SimulationWorkspace({ run, visible, theme, skybox, onDialogChang
     return composeScreenshot(await source.capture(transparent), legend, transparent, includeAnalysis ? analysis.current : undefined);
   }
 
-  return <div className={`simulation-workspace${showMeasurements ? " with-measurements" : ""}`}
-    style={showMeasurements ? { "--analysis-width": `${analysisWidth}px` } as CSSProperties : undefined}
+  return <div className={`simulation-workspace${hasPanels ? " with-panels" : ""}`}
+    style={hasPanels ? { "--analysis-width": `${analysisWidth}px` } as CSSProperties : undefined}
     id="simulation-workspace" role="tabpanel"
     aria-labelledby="simulation-tab" hidden={!visible}>
-    {hasMeasurements && dock}
-    {showMeasurements && <div className="analysis-resize" role="separator" aria-label="Resize measurements" aria-orientation="vertical"
+    {hasPanels && <aside className="result-dock" id="result-dock" ref={analysis} aria-label="Simulation analysis">
+      {visiblePanels.map(panel => <div className="result-panel" key={panel}>
+        <button type="button" className="close-panel" aria-label={`Close ${panelLabels[panel]}`}
+          onClick={() => setPanels(previous => previous.filter(value => value !== panel))}>×</button>
+        {panelContent(panel)}
+      </div>)}
+    </aside>}
+    {hasPanels && <div className="analysis-resize" role="separator" aria-label="Resize analysis panels" aria-orientation="vertical"
         aria-controls="result-dock" aria-valuemin={245} aria-valuemax={620} aria-valuenow={analysisWidth} tabIndex={0}
         onPointerDown={event => {
           if (event.button === 0) event.currentTarget.setPointerCapture(event.pointerId);
@@ -154,9 +167,9 @@ export function SimulationWorkspace({ run, visible, theme, skybox, onDialogChang
         <h2 id="viewer-heading">{placement ? "Placement preview" : "Cell viewer"}</h2>
         <div className="viewer-heading-actions">
           <span className="view-units" title="Position and diameter in micrometers">XYZ · µm</span>
-          {hasMeasurements && <button type="button" aria-expanded={showMeasurements} aria-controls="measurement-results"
-            onClick={() => setMeasurementsHidden(value => !value)}>{showMeasurements ? "Hide measurements" : "Show measurements"}</button>}
-          <ScreenshotDialog enabled={!active && (!!placementCells || ready)} hasAnalysis={!placement && !!sample}
+          <PanelMenu available={availablePanels} open={panels}
+            onAdd={panel => setPanels(previous => [...previous, panel])} />
+          <ScreenshotDialog enabled={!active && (!!placementCells || ready)} hasAnalysis={hasPanels}
             pause={playback.pause} capture={capture} onDialogChange={onDialogChange} onSaved={onScreenshotSaved} />
         </div>
       </div>
@@ -184,6 +197,5 @@ export function SimulationWorkspace({ run, visible, theme, skybox, onDialogChang
         {!placement && <PlaybackControls playback={playback} />}
       </div>
     </section>
-    {!hasMeasurements && dock}
   </div>;
 }

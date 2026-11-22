@@ -29,7 +29,11 @@
 .field-display-options[open] > summary { width: fit-content; }
 .field-display-settings { display: flex; align-items: center; flex-wrap: wrap; }
 .field-display-settings input { width: 6.5rem; }
-.field-scale .field-ramp { width: clamp(38px, 6vw, 85px); }
 .viewport > .viewer-inspection { pointer-events: auto; max-width: min(300px, calc(100% - 20px)); }
 .cell-id-lookup { display: flex; align-items: end; gap: 6px; margin-top: 6px; }
 .viewer-inspection button { font-family: inherit; }
+
+/* Keep instrument widths independent of selected labels and browser viewport units. */
+.viewport-tools select[aria-label="Camera view"] { width: 8rem; }
+.viewport-tools select[aria-label="Probe mode"] { width: 7rem; }
+.field-scale .field-ramp { width: 48px; flex: none; }

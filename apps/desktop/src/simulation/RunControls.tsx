@@ -1,6 +1,7 @@
 // Render run commands and reports independently of the simulation viewport.
 import { useEffect, useRef, useState } from "react";
 import { Icon } from "../Icon";
+import { RunComparison } from "../analysis/RunComparison";
 import { ToolbarPopover } from "../studio/ToolbarPopover";
 import type { ActionFeedback } from "../studio/useActionFeedback";
 import type { SimulationState } from "./useSimulation";
@@ -74,6 +75,7 @@ export function RunFiles({ run, hidden, feedback }: {
       </button>}
     </div>
     {run.path && <p className="path">{run.path}</p>}
+    <RunComparison currentPath={run.path} />
     {run.inspection?.timing_report && <details><summary>Timing report</summary><pre>{run.inspection.timing_report}</pre></details>}
     {run.inspection && <details><summary>Run log</summary><pre>{run.inspection.log || "Waiting for simulation output…"}</pre></details>}
   </ToolbarPopover>;

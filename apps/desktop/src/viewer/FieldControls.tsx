@@ -88,15 +88,15 @@ export function FieldControls({ fields, field, onField, image, axis, onAxis, ind
       </label>
       <input type="range" aria-label="Slice index" min={first} max={last} value={image ? index : first}
         disabled={!image || first === last} onChange={event => onIndex(Number(event.target.value))} />
-      <output className="slice-position">
+      <output className="slice-position" title={coordinate === undefined ? undefined : `${axes[axis]} = ${coordinate.toLocaleString()} µm`}>
         {coordinate === undefined ? "Loading field…" : `${axes[axis]} = ${coordinate.toLocaleString()} µm`}
       </output>
-      {range && <span className="field-scale" aria-label="Concentration scale">
-        {range[0].toLocaleString(undefined, { maximumSignificantDigits: 7 })}
+      <span className="field-scale" aria-label="Concentration scale" style={{ visibility: range ? "visible" : "hidden" }}>
+        {range?.[0].toLocaleString(undefined, { maximumSignificantDigits: 7 })}
         <span className="field-ramp" aria-hidden="true" style={{ background: `linear-gradient(90deg, ${
           fieldPalettes[palette].rgb.map(rgb => `rgb(${rgb.join(", ")})`).join(", ")})` }} />
-        {range[1].toLocaleString(undefined, { maximumSignificantDigits: 7 })} µM
-      </span>}
+        {range?.[1].toLocaleString(undefined, { maximumSignificantDigits: 7 })} µM
+      </span>
       <label className="inline-control opacity-control">Opacity
         <input type="range" aria-label="Field opacity" min={0.15} max={1} step={0.01}
           value={opacity} onChange={event => onOpacity(Number(event.target.value))} />

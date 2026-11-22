@@ -174,3 +174,28 @@ python3 tests/studio-smoke.py target/release/somasim-studio --full --compare-cli
 The test switches between Simulation and Editor with the keyboard, checks syntax colors in both themes, and verifies that tab switches preserve the draft and playback position. It filters and expands the outline, then jumps to a nested field declaration. It uses the top toolbar to create a project, save an incomplete draft, and reopen it. Ctrl+Enter reports a diagnostic after a Unicode comment and starts a run after the draft is corrected. The test checks that the editor requests only bundled or local resources. It also previews seeded populations and regions, chooses a condition, checks progress, cancels a run, and retries. The CLI comparison checks resolved settings, archived source, sampled results, and VTK files byte for byte.
 
 Inspect a failed run with `somasim inspect RUN_DIR --logs`. Use a fresh output directory when retrying. To reproduce a seeded simulation, use the same engine build, platform, and input files.
+
+### Compare saved runs and verify a packaged Studio
+
+In Studio, open **Run files → Compare saved runs** and enter two completed run directories. The summary reports the number of shared snapshot times and the difference B − A at the latest shared time. The table uses exact elapsed minutes from the saved indexes. It omits unmatched times and preserves missing measurement values. Shared populations match by name. Authored measurements match by label and unit, so compare identical definitions when interpreting differences.
+
+Use the release CLI and the same packaged binary for both smoke-test sessions. Keep the fixture directory and the first session's saved run directory available for the restart check.
+
+```sh
+fixture=$(mktemp -d)
+cp examples/projects/assignment-2/assignment-2.somaproj "$fixture/tumor.somaproj"
+sed -e 's/Steps = 2016/Steps = 4/' -e 's/SnapshotInterval = 72/SnapshotInterval = 2/' \
+  examples/projects/assignment-2/model.soma > "$fixture/tumor.soma"
+target/release/somasim project update "$fixture/tumor.somaproj" "$fixture/tumor.soma"
+
+sed -e 's/TimeStep = 1 min/TimeStep = 0.5 min/' -e 's/Steps = 12/Steps = 24/' \
+  -e 's/SnapshotInterval = 2/SnapshotInterval = 6/' \
+  examples/projects/bacteria-kidney/model.soma > "$fixture/unsupplied-cadence.soma"
+target/release/somasim run "$fixture/unsupplied-cadence.soma" "$fixture/unsupplied-cadence" --condition unsupplied
+
+dpkg-deb -x 'target/release/bundle/deb/SomaSim Studio_0.1.0_amd64.deb' "$fixture/package"
+python3 tests/studio-smoke.py "$fixture/package/usr/bin/somasim-studio" --acceptance "$fixture"
+python3 tests/studio-smoke.py "$fixture/package/usr/bin/somasim-studio" --compare-saved "$fixture"
+```
+
+The acceptance test fixes an invalid founder growth rule and verifies the resolved growth rate. It also runs the shortened authored NSCLC project and the kidney project, scrubs a saved frame, checks VTK output, saves a PNG for each model, and cancels a separate run. A new Studio session reopens the kidney run. The two kidney conditions have different time steps and sampling intervals. Their shared times are 0, 6, and 12 minutes. The expected 12-minute comparison is 192 supplied cells, 24 unsupplied cells, and a difference of −168 cells.
