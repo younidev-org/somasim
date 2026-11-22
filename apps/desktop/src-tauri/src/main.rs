@@ -21,8 +21,11 @@ use std::{
     time::{SystemTime, UNIX_EPOCH},
 };
 mod authoring;
+// Keep native dialogs and file copy operations at the desktop boundary.
+mod files;
 mod playback;
 mod screenshot;
+use files::{choose_path, copy_exports};
 use playback::{playback_assets, playback_dataset};
 use screenshot::save_screenshot;
 
@@ -308,6 +311,7 @@ fn open_exports(path: PathBuf) -> Ipc<()> {
 /// flag, intercept close requests so the simulation can finish recording its outcome.
 fn main() {
     tauri::Builder::default()
+        .plugin(tauri_plugin_dialog::init())
         .manage(Active::default())
         .setup(|app| {
             // GTK requires the header to be installed while the main window is still hidden.
@@ -336,6 +340,8 @@ fn main() {
             playback_assets,
             playback_dataset,
             save_screenshot,
+            choose_path,
+            copy_exports,
             open_exports
         ])
         .on_window_event(|window, event| {

@@ -2,6 +2,8 @@
 import { useEffect, useRef, useState } from "react";
 import { Icon } from "../Icon";
 import { RunComparison } from "../analysis/RunComparison";
+import { PathField } from "../studio/PathField";
+import { studioApi } from "../studioApi";
 import { ToolbarPopover } from "../studio/ToolbarPopover";
 import type { ActionFeedback } from "../studio/useActionFeedback";
 import type { SimulationState } from "./useSimulation";
@@ -59,20 +61,33 @@ export function RunProgress({ phase, run }: { phase?: RunStart; run: Pick<Simula
 export function RunFiles({ run, hidden, feedback }: {
   run: Pick<SimulationState, "path" | "active" | "status" | "inspection" | "openRun" | "openExports">;
   hidden: boolean;
-  feedback: Pick<ActionFeedback, "busy" | "perform">;
+  feedback: Pick<ActionFeedback, "busy" | "perform" | "setNotice">;
 }) {
   const [path, setPath] = useState("");
-  const { busy, perform } = feedback;
+  const { busy, perform, setNotice } = feedback;
+  async function exportCopy() {
+    const destination = await studioApi.choosePath("export_directory");
+    if (destination === null) return;
+    const output = await studioApi.copyExports(run.path, destination);
+    setNotice(`VTK exports copied to ${output}`);
+  }
+
   return <ToolbarPopover id="run-files" className="run-details" label="Run files" icon="files" hidden={hidden}>
-    <label htmlFor="run-path">Saved run directory</label>
-    <input id="run-path" value={path} onChange={event => setPath(event.target.value)} placeholder="Run directory path" />
+    <PathField id="run-path" label="Saved run directory" value={path} onChange={setPath}
+      onPick={path => void perform(() => run.openRun(path))} intent="open_run" current={run.path}
+      placeholder="Run directory path" disabled={busy || run.active} />
     <div className="button-row">
-      <button disabled={busy || run.active || !path.trim()} onClick={() => void perform(() => run.openRun(path))}>
+      <button disabled={busy || run.active || !path.trim()} onClick={() => void perform(() => run.openRun(path.trim()))}>
         <Icon name="folder" />Open run
       </button>
-      {run.status === "succeeded" && <button disabled={busy} onClick={() => void perform(run.openExports)}>
-        <Icon name="export" />Open VTK exports
-      </button>}
+      {run.status === "succeeded" && <>
+        <button disabled={busy} onClick={() => void perform(run.openExports)}>
+          <Icon name="folder" />Open VTK exports
+        </button>
+        <button disabled={busy} onClick={() => void perform(exportCopy)}>
+          <Icon name="export" />Copy VTK exports…
+        </button>
+      </>}
     </div>
     {run.path && <p className="path">{run.path}</p>}
     <RunComparison currentPath={run.path} />

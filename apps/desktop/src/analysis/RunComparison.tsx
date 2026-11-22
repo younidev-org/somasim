@@ -1,5 +1,6 @@
 // Read saved run indexes independently of the viewer so comparison never resets playback.
 import { useMemo, useState } from "react";
+import { PathField } from "../studio/PathField";
 import { studioApi } from "../studioApi";
 import type { Results } from "../types";
 import { alignedSamples, sharedMetrics } from "./compareRuns";
@@ -63,10 +64,8 @@ export function RunComparison({ currentPath }: { currentPath: string }) {
         ["A", left, setLeft],
         ["B", right, setRight],
       ] as const).map(([label, path, setPath]) => <div className="comparison-input" key={label}>
-        <label>Run {label} directory
-          <input required value={path} onChange={event => edit(setPath, event.target.value)} disabled={busy}
-            placeholder="Saved run directory" />
-        </label>
+        <PathField label={`Run ${label} directory`} value={path} onChange={path => edit(setPath, path)}
+          intent="open_run" current={currentPath} placeholder="Saved run directory" disabled={busy} />
         <button type="button" disabled={!currentPath || busy} aria-label={`Use open run as ${label}`}
           onClick={() => edit(setPath, currentPath)}>Use open run</button>
       </div>)}

@@ -2,7 +2,12 @@
 import { invoke } from "@tauri-apps/api/core";
 import type { Frame, Inspection, PlaybackAssets, PlacementPreview, Results, Theme, Validation } from "./types";
 
+export type FileIntent = "open_model" | "new_project" | "save_model" | "save_png" | "open_run" | "export_directory";
+
 export const studioApi = {
+  choosePath: (intent: FileIntent, current?: string) =>
+    invoke<string | null>("choose_path", { intent, current: current || null }),
+  copyExports: (path: string, destination: string) => invoke<string>("copy_exports", { path, destination }),
   example: (model: string) => invoke<string>("example", { model }),
   openModel: (path: string) => invoke<string>("open_model", { path }),
   saveCopy: (path: string, source: string) => invoke<void>("save_copy", { path, source }),

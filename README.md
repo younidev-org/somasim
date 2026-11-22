@@ -13,13 +13,15 @@ pnpm --dir apps/desktop tauri dev
 
 Switch to **Simulation** with **Alt+1** and **Editor** with **Alt+2**. **Alt+Left** and **Alt+Right** also switch workspaces. Editor keeps your draft and undo history while you view a run. The model outline lists nested Soma declarations. Filter them by name or select one to jump to its line.
 
+Use **Browse…** in the project, screenshot, and saved-run dialogs to select files and folders in the system picker. The path fields also accept pasted paths. In **Run files**, **Open VTK exports** reveals the run’s original exports in the file manager. **Copy VTK exports…** lets you choose a destination and creates a new folder with the datasets and their time-series indexes.
+
 Use **New** to create a `.somaproj` from the cell division example. **Open**, **Save**, and **Save as** are in the top toolbar. **Settings** switches between the light and dark themes and saves the viewport's **Skybox** preference. Choose **Off** for a solid backdrop, **Studio** for a muted environment, or **Light** for a pale one. You can save incomplete drafts and use **Validate** to see source errors in the editor.
 
 Choose a bundled example and select a condition when available. **Preview placement** shows seeded populations and named regions. **Run model** or **Ctrl+Enter** validates the draft and switches to Simulation when the model is ready. Watch the step counter in the experiment bar or use **Stop** to cancel. Use **Play** to start playback, drag to orbit, scroll to zoom, or use **Fit cells** to center the colony.
 
 The viewport has isometric, perspective, and axis-aligned views. Filter cells by population, arrest state, diameter, or region. Inspect a cell by its stable ID, use the ruler between two sampled points, or inspect a field node's concentration and gradient. Change the field palette, opacity, slice, and display range independently of the underlying values.
 
-Models with a `MEASUREMENTS` block open their saved charts in the left panel. The chart builder supports time-series lines, points, bars, tables, and paired scatter plots. Use **Save PNG** to export the current view with an optional transparent background, or include the recorded analysis charts. [Measurement syntax](docs/development/soma-language.md#measurements)
+For runs with a `MEASUREMENTS` block, use **+ Panel → Measurements** to open the saved charts. The chart builder supports time-series lines, points, bars, tables, and paired scatter plots. Use **Save PNG** to export the current view with an optional transparent background, or include the open analysis panels. [Measurement syntax](docs/development/soma-language.md#measurements)
 
 For ParaView, open `vtk/cells.pvd` and the `vtk/field-*.pvd` collection for each exported field. Studio reads the same full-resolution snapshots. See [verification and packaging](docs/verification.md) for tests and build commands.
 

@@ -1,5 +1,6 @@
 import { useRef, useState } from "react";
 import { Icon } from "../Icon";
+import { PathField } from "../studio/PathField";
 import { studioApi } from "../studioApi";
 
 export function ScreenshotDialog({ enabled, hasAnalysis, pause, capture, onDialogChange, onSaved }: {
@@ -28,14 +29,14 @@ export function ScreenshotDialog({ enabled, hasAnalysis, pause, capture, onDialo
     onDialogChange(true);
   }
 
-  async function save(overwrite: boolean) {
-    if (saving || !path.trim()) return;
+  async function save(overwrite: boolean, destination = path.trim()) {
+    if (saving || !destination) return;
     setSaving(true);
     setError("");
     try {
       const image = overwrite ? pending : await capture(analysis, !analysis && transparent);
       if (!image) throw new Error("The screenshot is no longer available.");
-      const status = await studioApi.saveScreenshot(path.trim(), image, overwrite);
+      const status = await studioApi.saveScreenshot(destination, image, overwrite);
       if (status === "exists") setPending(image);
       else {
         setPending(undefined);
@@ -68,9 +69,9 @@ export function ScreenshotDialog({ enabled, hasAnalysis, pause, capture, onDialo
           <input type="checkbox" checked={!analysis && transparent} disabled={saving || analysis}
             onChange={event => { setTransparent(event.target.checked); setPending(undefined); }} />Transparent background
         </label>
-        <label htmlFor="screenshot-path">File path</label>
-        <input id="screenshot-path" value={path} onChange={event => { setPath(event.target.value); setPending(undefined); }}
-          placeholder="Path to a new .png file" disabled={saving} autoFocus />
+        <PathField id="screenshot-path" label="PNG file" value={path} intent="save_png" disabled={saving}
+          onChange={value => { setPath(value); setPending(undefined); }}
+          onPick={value => void save(false, value)} placeholder="Path to a new .png file" />
         {error && <p className="error" role="alert">{error}</p>}
         {pending && <p className="description" role="status">A file already exists at this path. Replace it with this screenshot?</p>}
         <div className="button-row">

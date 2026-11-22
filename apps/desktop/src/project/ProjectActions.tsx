@@ -1,13 +1,14 @@
 // File controls share one dialog so open, create, and save-as use the same path workflow.
 import { useRef, useState } from "react";
 import { Icon } from "../Icon";
+import { PathField } from "../studio/PathField";
 import type { ActionFeedback } from "../studio/useActionFeedback";
 import type { ProjectState } from "./useProject";
 
 const fileActions = {
-  new: { label: "New project", submit: "Create project", icon: "newFile", notice: "Project created." },
-  open: { label: "Open model", submit: "Open", icon: "folder", notice: "Model opened." },
-  copy: { label: "Save as", submit: "Save copy", icon: "copy", notice: "Model copy saved." },
+  new: { label: "New project", submit: "Create project", icon: "newFile", intent: "new_project", notice: "Project created." },
+  open: { label: "Open model", submit: "Open", icon: "folder", intent: "open_model", notice: "Model opened." },
+  copy: { label: "Save as", submit: "Save copy", icon: "copy", intent: "save_model", notice: "Model copy saved." },
 } as const;
 
 type FileAction = keyof typeof fileActions;
@@ -50,9 +51,8 @@ export function ProjectActions({ project, feedback, onDocumentOpened, onDialogCh
     });
   }
 
-  async function submit() {
+  async function submit(path: string) {
     if (!action) return;
-    const path = destination.trim();
     if (action === "copy") {
       await project.saveCopy(path);
       closeDialog();
@@ -86,13 +86,14 @@ export function ProjectActions({ project, feedback, onDocumentOpened, onDialogCh
       onCancel={event => { event.preventDefault(); if (!busy) closeDialog(); }}>
       <form onSubmit={event => {
         event.preventDefault();
-        if (!busy && destination.trim()) void perform(submit);
+        if (!busy && destination.trim()) void perform(() => submit(destination.trim()));
       }}>
         <h2 id="file-dialog-heading"><Icon name={file.icon} />{file.label}</h2>
         {action === "new" && <p className="description">Start a .somaproj with the cell division example.</p>}
-        <label htmlFor="model-path">File path</label>
-        <input id="model-path" autoFocus value={destination} onChange={event => setDestination(event.target.value)}
-          placeholder={action === "new" ? "project.somaproj" : ".soma or .somaproj path"} disabled={busy} />
+        {action && <PathField id="model-path" label={action === "open" ? "Model file" : "Destination file"}
+          value={destination} onChange={setDestination}
+          onPick={path => void perform(() => submit(path))} intent={file.intent} current={project.path}
+          placeholder={action === "new" ? "project.somaproj" : ".soma or .somaproj path"} disabled={busy} />}
         {action && error && <p className="error" role="alert">{error}</p>}
         <div className="button-row">
           <button type="button" onClick={closeDialog} disabled={busy}>Cancel</button>
