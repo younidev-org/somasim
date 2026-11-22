@@ -59,6 +59,13 @@ The extinction fixture starts with one cell and an off-axis tracer pulse. It che
 
 ### Scientific playback in Studio
 
+To check authored chart creation, saved values, and both PNG modes through the installed app, run the native smoke test with the analytic measurement fixture and compare against the release CLI.
+
+```sh
+python3 tests/studio-smoke.py target/release/somasim-studio \
+  --measurements tests/fixtures/language/measurements.soma --compare-cli target/release/somasim
+```
+
 Studio selects sampled steps from `results/index.json`. The vtk.js readers load the associated VTP and VTI bytes through the native bridge. Playback overlays the authored boxes and spheres from `vtk/regions.json`. Older runs without serial cell exports still use their saved JSON cells. VTK IDs are decoded independently of vtk.js's 32-bit connectivity arrays so 64-bit IDs retain their exact values.
 
 Run the cross-reader comparison on either completed fixture. ParaView checks the full time series, cell IDs and values, counts, grid geometry, and region metadata. Its optional digest lets the Studio readers compare every field node byte for byte.

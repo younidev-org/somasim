@@ -34,6 +34,8 @@ use rand::rngs::SmallRng;
 use std::time::{Duration, Instant};
 
 // Keep lifecycle writes separate from phase ordering.
+/// Authored programs share the numerical kernels while adding transactional biological effects.
+pub(crate) mod authored;
 mod lifecycle;
 
 /// Identifies completed work reported by the scheduler in execution order.

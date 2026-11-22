@@ -9,6 +9,7 @@ use std::ops::Range;
 
 /// One ordered source item. The parser records its shape and wording.
 /// Lowering checks whether that form is allowed by the enclosing declaration.
+#[derive(Clone)]
 pub(crate) struct Node {
     /// Original logical line in bytes. This omits initial indentation and can span physical lines.
     pub span: Range<usize>,
@@ -20,6 +21,7 @@ pub(crate) struct Node {
 
 /// Keep structural source forms distinct so a block cannot be consumed as a
 /// property. The variant preserves structure before semantic checking.
+#[derive(Clone)]
 pub(crate) enum Body {
     /// The first field owns the normalized right-hand text. The second locates
     /// the original right-hand value as a half-open UTF-8 byte range.

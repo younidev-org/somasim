@@ -5,6 +5,7 @@ import "@kitware/vtk.js/Rendering/OpenGL/ImageMapper";
 import "@kitware/vtk.js/Rendering/OpenGL/ImageSlice";
 import vtkDataArray from "@kitware/vtk.js/Common/Core/DataArray";
 import type { vtkImageData as ImageData } from "@kitware/vtk.js/Common/DataModel/ImageData";
+import vtkPolyData, { type vtkPolyData as PolyData } from "@kitware/vtk.js/Common/DataModel/PolyData";
 import vtkCubeSource from "@kitware/vtk.js/Filters/Sources/CubeSource";
 import vtkSphereSource from "@kitware/vtk.js/Filters/Sources/SphereSource";
 import vtkActor from "@kitware/vtk.js/Rendering/Core/Actor";
@@ -21,6 +22,7 @@ import vtkMapper from "@kitware/vtk.js/Rendering/Core/Mapper";
 import vtkGenericRenderWindow from "@kitware/vtk.js/Rendering/Misc/GenericRenderWindow";
 import type { Region } from "../types";
 import type { CellDataset } from "./RunDataset";
+import { fieldPalettes, type FieldPalette } from "./FieldControls";
 import type { ViewDirection } from "./ViewportTools";
 import type { PickRay } from "./Probe";
 import { populationRgb } from "./populationColor";
@@ -68,7 +70,26 @@ function colorCells({ polyData }: CellDataset) {
   pointData.setScalars(vtkDataArray.newInstance({ name: "soma_color", numberOfComponents: 3, values: colors }));
 }
 
-function physicalCellBounds({ polyData }: CellDataset): Bounds {
+function compactCells(source: PolyData, visible: number[]): PolyData {
+  const points = source.getPoints().getData();
+  const diameters = source.getPointData().getArrayByName("diameter_um")!.getData();
+  const colors = source.getPointData().getScalars().getData();
+  const positions = new Float64Array(visible.length * 3);
+  const sizes = new Float64Array(visible.length);
+  const rgb = new Uint8Array(visible.length * 3);
+  visible.forEach((slot, index) => {
+    positions.set(points.subarray(slot * 3, slot * 3 + 3), index * 3);
+    sizes[index] = diameters[slot];
+    rgb.set(colors.subarray(slot * 3, slot * 3 + 3), index * 3);
+  });
+  const polyData = vtkPolyData.newInstance();
+  polyData.getPoints().setData(positions, 3);
+  polyData.getPointData().addArray(vtkDataArray.newInstance({ name: "diameter_um", values: sizes }));
+  polyData.getPointData().setScalars(vtkDataArray.newInstance({ name: "soma_color", numberOfComponents: 3, values: rgb }));
+  return polyData;
+}
+
+function physicalCellBounds(polyData: PolyData): Bounds {
   const points = polyData.getPoints().getData();
   const diameters = polyData.getPointData().getArrayByName("diameter_um")!.getData();
   const bounds: Bounds = [Infinity, -Infinity, Infinity, -Infinity, Infinity, -Infinity];
@@ -103,6 +124,18 @@ export function createVtkScene(host: HTMLElement) {
   cells.setVisibility(false);
   renderer.addActor(cells);
 
+  const rulerGeometry = vtkPolyData.newInstance();
+  const rulerMapper = vtkMapper.newInstance();
+  rulerMapper.setInputData(rulerGeometry);
+  const ruler = vtkActor.newInstance({ useBounds: false, pickable: false, visibility: false });
+  ruler.setMapper(rulerMapper);
+  ruler.getProperty().setColor(1, 0.35, 0.62);
+  ruler.getProperty().setAmbient(1);
+  ruler.getProperty().setDiffuse(0);
+  ruler.getProperty().setPointSize(7);
+  ruler.getProperty().setLineWidth(3);
+  renderer.addActor(ruler);
+
   const imageMapper = vtkImageMapper.newInstance();
   const slice = vtkImageSlice.newInstance();
   const colors = vtkColorTransferFunction.newInstance();
@@ -125,7 +158,9 @@ export function createVtkScene(host: HTMLElement) {
   orientation.setEnabled(true);
 
   let cellBounds: Bounds | undefined;
+  let filteredCells: PolyData | undefined;
   let sliceVisible = false;
+  let currentSkybox: SkyboxPreset = "off";
   let fittedSpan = 0;
   let autoFit = true;
   const interaction = window.getInteractor().onStartInteraction(() => { autoFit = false; });
@@ -205,23 +240,63 @@ export function createVtkScene(host: HTMLElement) {
       render();
     },
     setSkybox(preset: SkyboxPreset) {
+      currentSkybox = preset;
       skybox.setPreset(preset);
       render();
+    },
+    async capture(transparent = false) {
+      if (!host.clientWidth || !host.clientHeight) throw new Error("The viewport is unavailable.");
+      const background = renderer.getBackground();
+      if (transparent) {
+        skybox.setPreset("off");
+        renderer.setBackground(0, 0, 0, 0);
+      }
+      let capture: Promise<string> | undefined;
+      try {
+        // vtk captures during the render, before WebGL can clear the drawing buffer.
+        [capture] = window.getRenderWindow().captureImages("image/png");
+        if (!capture) throw new Error("The viewport could not be captured.");
+        render();
+      } finally {
+        if (transparent) {
+          renderer.setBackground(background);
+          skybox.setPreset(currentSkybox);
+          render();
+        }
+      }
+      const png = await capture;
+      return new Blob([Uint8Array.from(atob(png.slice(png.indexOf(",") + 1)), char => char.charCodeAt(0))], { type: "image/png" });
     },
     fit() {
       autoFit = true;
       draw(true);
     },
     replaceRegions,
-    setCells(data: CellDataset | null) {
-      if (data?.polyData.getNumberOfPoints()) {
+    setCells(data: CellDataset | null, visible?: number[]) {
+      const previous = filteredCells;
+      filteredCells = undefined;
+      cellBounds = undefined;
+      if (data?.polyData.getNumberOfPoints() && visible?.length !== 0) {
         colorCells(data);
-        spheres.setInputData(data.polyData);
-        cellBounds = physicalCellBounds(data);
-      } else cellBounds = undefined;
+        if (visible) filteredCells = compactCells(data.polyData, visible);
+        const input = filteredCells ?? data.polyData;
+        spheres.setInputData(input);
+        cellBounds = physicalCellBounds(input);
+      } else {
+        spheres.setInputData(null);
+      }
       cells.setVisibility(!!cellBounds);
+      previous?.delete();
     },
-    setSlice(image: ImageData | null, axis: number, index: number, range?: [number, number]) {
+    setRuler(points: Vector3[]) {
+      ruler.setVisibility(points.length > 0);
+      rulerGeometry.getPoints().setData(Float64Array.from(points.flat()), 3);
+      rulerGeometry.getVerts().setData(Uint32Array.from(points.length > 1 ? [1, 0, 1, 1] : points.length ? [1, 0] : []));
+      rulerGeometry.getLines().setData(Uint32Array.from(points.length > 1 ? [2, 0, 1] : []));
+      rulerGeometry.modified();
+      render();
+    },
+    setSlice(image: ImageData | null, axis: number, index: number, range: [number, number] | undefined, palette: FieldPalette) {
       sliceVisible = !!image && !!range;
       slice.setVisibility(sliceVisible);
       if (!image || !range) return;
@@ -230,8 +305,9 @@ export function createVtkScene(host: HTMLElement) {
       imageMapper.setSlice(index);
       const [low, high] = range;
       colors.removeAllPoints();
-      colors.addRGBPoint(low, 0.09, 0.18, 0.32);
-      colors.addRGBPoint(high === low ? low + 1 : high, 0.96, 0.80, 0.29);
+      const stops = fieldPalettes[palette].rgb;
+      const span = high - low || 1;
+      stops.forEach(([r, g, b], stop) => colors.addRGBPoint(low + span * stop / (stops.length - 1), r / 255, g / 255, b / 255));
     },
     delete() {
       resize.disconnect();
@@ -244,6 +320,10 @@ export function createVtkScene(host: HTMLElement) {
       skybox.delete();
       cells.delete();
       spheres.delete();
+      filteredCells?.delete();
+      ruler.delete();
+      rulerMapper.delete();
+      rulerGeometry.delete();
       slice.delete();
       imageMapper.delete();
       colors.delete();

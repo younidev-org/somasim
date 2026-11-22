@@ -1,19 +1,20 @@
 // Plots total cells at the recorded times and shows the selected population counts.
 
-import { useEffect, useRef } from "react";
+import { useLayoutEffect, useRef } from "react";
 import { populationColor } from "../viewer/populationColor";
 import type { Results, Snapshot, Theme } from "../types";
 
 export function Counts({ data, selected, theme }: { data: Results; selected: Snapshot; theme: Theme }) {
   const canvas = useRef<HTMLCanvasElement>(null);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     const element = canvas.current;
     const context = element?.getContext("2d");
     if (!element || !context) return;
     const draw = () => {
       const width = element.clientWidth;
       const height = element.clientHeight;
+      if (!width || !height) return;
       const pixelRatio = Math.min(devicePixelRatio, 2);
       element.width = width * pixelRatio;
       element.height = height * pixelRatio;
@@ -83,6 +84,7 @@ export function Counts({ data, selected, theme }: { data: Results; selected: Sna
       context.arc(x(selected.time_min), y(selected.total), 3.5, 0, 2 * Math.PI);
       context.fill();
     };
+    draw();
     const observer = new ResizeObserver(draw);
     observer.observe(element);
     return () => observer.disconnect();
@@ -94,7 +96,8 @@ export function Counts({ data, selected, theme }: { data: Results; selected: Sna
         <h2>Cell counts</h2><strong>{selected.total.toLocaleString()} total</strong>
       </div>
       <div className="counts-body">
-        <canvas ref={canvas} role="img" aria-label="Total cell count over time in minutes" />
+        <canvas ref={canvas} role="img" aria-label="Total cell count over time in minutes"
+          data-result-chart="" data-chart-title="Total cell count" data-chart-units="cells" />
         <table>
           <thead><tr><th scope="col">Population</th><th scope="col">Cells</th><th scope="col">Arrested</th></tr></thead>
           <tbody>{data.populations.map((name, index) => (

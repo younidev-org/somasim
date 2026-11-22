@@ -17,6 +17,8 @@ export const studioApi = {
   playbackAssets: (path: string) => invoke<PlaybackAssets>("playback_assets", { path }),
   playbackDataset: (path: string, step: number, field?: string) =>
     invoke<ArrayBuffer>("playback_dataset", { path, step, field }),
+  saveScreenshot: async (path: string, image: Blob, overwrite: boolean) =>
+    invoke<"saved" | "exists">("save_screenshot", { path, overwrite, bytes: Array.from(new Uint8Array(await image.arrayBuffer())) }),
   openExports: (path: string) => invoke<void>("open_exports", { path }),
   setWindowTheme: (theme: Theme) => invoke<void>("set_window_theme", { theme }),
 };

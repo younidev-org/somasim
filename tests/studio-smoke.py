@@ -1,6 +1,8 @@
 """Drive the extracted SomaSim Studio package with Tauri's native WebDriver."""
 import json
 from pathlib import Path
+from shutil import copytree
+import struct
 import sys
 import subprocess
 import time
@@ -307,10 +309,76 @@ def check_scientific_playback(path):
     print("Packaged Studio skybox, vtk.js probes, overlays, and empty-frame scrubbing passed.")
 
 
+def check_measurements(source):
+    """Run authored measurements, check synchronized replay, and save both capture types."""
+    assert click("Open model")
+    fill("#model-path", source)
+    wait(lambda: click("Open"))
+    wait(lambda: "Model opened" in text(".notice"))
+    wait(lambda: click("Run model"))
+    finish()
+    wait(lambda: run("return document.querySelectorAll('.measurement-charts figure').length === 7"))
+    assert "Count receivers In tissue" in text(".measurement-charts")
+    assert "Mean cue In tissue" in text(".measurement-charts")
+    assert "20 µM" in text(".measurement-charts")
+    record = check_rust_run("standard")
+
+    if run("return document.querySelector('.analysis-resize').getClientRects().length > 0"):
+        assert run("""
+        const divider = document.querySelector('.analysis-resize');
+        const before = Number(divider.getAttribute('aria-valuenow'));
+        divider.dispatchEvent(new KeyboardEvent('keydown', {key:'ArrowRight', bubbles:true}));
+        return before;
+        """) < wait(lambda: run("return Number(document.querySelector('.analysis-resize').getAttribute('aria-valuenow'))"))
+    fill('[aria-label="Snapshot timeline"]', "1")
+    wait(lambda: "16 µM" in text(".measurement-charts"))
+    for format in ("points", "bars", "table", "scatter"):
+        select(".measurement-builder select", format)
+        assert run("return document.querySelector('.measurement-builder select').value") == format
+    select(".measurement-builder select", "line")
+    select('[aria-label="Scalar field"]', "cue")
+    wait(lambda: "Z = 0" in text(".slice-position"))
+
+    def png_size(path):
+        header = path.read_bytes()[:24]
+        assert header[:8] == b"\x89PNG\r\n\x1a\n"
+        return struct.unpack(">II", header[16:24])
+
+    for mode in ("viewport", "analysis"):
+        wait(lambda: click("Save PNG"))
+        select(".screenshot-dialog select", mode)
+        if mode == "viewport":
+            run("document.querySelector('.screenshot-dialog input[type=checkbox]').click()")
+        output = work / f"{mode}.png"
+        fill("#screenshot-path", str(output))
+        run("document.querySelector('.screenshot-dialog form').requestSubmit()")
+        wait(lambda: output.is_file() and "Screenshot saved" in text(".notice"))
+        assert min(png_size(output)) > 200
+    viewport_size = png_size(work / "viewport.png")
+    analysis_size = png_size(work / "analysis.png")
+    assert analysis_size[0] >= viewport_size[0] and analysis_size[1] > viewport_size[1]
+
+    assert click("Hide measurements")
+    wait(lambda: run("return document.querySelector('.measurement-panel').getClientRects().length === 0"))
+    assert click("Show measurements")
+    wait(lambda: "16 µM" in text(".measurement-charts"))
+
+    relocated = work / "relocated-run"
+    copytree(record, relocated)
+    run("document.querySelector('#run-files').open = true")
+    fill("#run-path", str(relocated))
+    wait(lambda: click("Open run"))
+    wait(lambda: "20 µM" in text(".measurement-charts"))
+    print(f"Packaged authored measurements and both PNG captures passed ({work}).")
+
+
 try:
     wait(lambda: enabled("Run model"))
     if "--playback" in sys.argv:
         check_scientific_playback(str(Path(sys.argv[sys.argv.index("--playback") + 1]).resolve()))
+        raise SystemExit(0)
+    if "--measurements" in sys.argv:
+        check_measurements(str(Path(sys.argv[sys.argv.index("--measurements") + 1]).resolve()))
         raise SystemExit(0)
     assert run("return document.querySelector('#example').value") == "cell-division"
     assert run("return !document.querySelector('[aria-label=Backend]')"), "Studio still offers backend selection"

@@ -41,6 +41,8 @@ pub enum DiagnosticCode {
     CellCapacity,
     /// The next completed-step index cannot be represented.
     StepIndexOverflow,
+    /// Resolved rule data or a dynamically computed value is invalid.
+    InvalidRuleValue,
 }
 
 // Attach context at the check site and keep rendered codes stable.
@@ -103,6 +105,7 @@ impl DiagnosticCode {
             Self::CellCapacity => "CELL_CAPACITY",
             // Identify exhaustion of the completed-step counter.
             Self::StepIndexOverflow => "STEP_INDEX_OVERFLOW",
+            Self::InvalidRuleValue => "INVALID_RULE_VALUE",
         }
     }
 }

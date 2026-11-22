@@ -145,7 +145,7 @@ impl Unit {
     ///
     /// # Returns
     /// The multiplier to canonical units, or `None` if dimensions differ.
-    fn scale(self, symbol: &str) -> Option<f64> {
+    pub(crate) fn scale(self, symbol: &str) -> Option<f64> {
         // One micrometer is 10⁻⁶ meters. Reuse this scale for powers of length.
         let length = |symbol| metric(symbol, unit::METER, 1e-6);
         // Keep both concentration spellings consistent for concentrations and their rates.
@@ -248,7 +248,7 @@ fn rate(symbol: &str) -> Option<(&str, f64)> {
 ///
 /// # Returns
 /// The number of minutes per unit, or `None` for a non-time unit.
-fn minutes(symbol: &str) -> Option<f64> {
+pub(crate) fn minutes(symbol: &str) -> Option<f64> {
     // Match customary time spellings before treating the symbol as prefixed seconds.
     match symbol {
         // Minutes are already in model units.
@@ -272,7 +272,7 @@ fn minutes(symbol: &str) -> Option<f64> {
 ///
 /// # Returns
 /// Conversion to the canonical unit, or `None` for an unknown unit or prefix.
-fn metric(symbol: &str, base: &str, canonical: f64) -> Option<f64> {
+pub(crate) fn metric(symbol: &str, base: &str, canonical: f64) -> Option<f64> {
     // Require the exact trailing base symbol to keep units such as `m` and `M` distinct.
     let prefix = symbol.strip_suffix(base)?;
     // Match the entire remainder to one prefix, including the empty spelling.

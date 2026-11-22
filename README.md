@@ -40,7 +40,9 @@ Choose a bundled example and select a condition when available. **Preview placem
 
 In Simulation, use the timeline to scrub sampled steps. Select an exported **Field** and an X, Y, or Z plane to inspect concentrations. Field colors use one scale across the run, and arrested cells appear darker than other cells in their population. Use **Show regions** to toggle authored outlines.
 
-The viewport has isometric, perspective, and axis-aligned views. Use **Probe → Cell** to inspect a cell's stable ID, population, position, diameter, and arrest state. **Probe → Field node** reads a concentration from the selected plane. Adjust field opacity to inspect cells and concentrations together.
+The viewport has isometric, perspective, and axis-aligned views. Filter cells by population, arrest state, diameter, or region. Inspect a cell by its stable ID, use the ruler between two sampled points, or inspect a field node's concentration and gradient. Change the field palette, opacity, slice, and display range independently of the underlying values.
+
+Models with a `MEASUREMENTS` block open their saved charts in the left panel. The chart builder supports time-series lines, points, bars, tables, and paired scatter plots. Use **Save PNG** to export the current view with an optional transparent background, or include the recorded analysis charts. [Measurement syntax](docs/development/soma-language.md#measurements)
 
 For ParaView, open `vtk/cells.pvd` and the `vtk/field-*.pvd` collection for each exported field. Studio reads the same full-resolution snapshots. See [verification and packaging](docs/verification.md) for tests and build commands.
 

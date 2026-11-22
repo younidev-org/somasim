@@ -1,0 +1,35 @@
+.viewport > .viewport-tools { max-width: calc(100% - 20px); color: var(--text); }
+.viewer-filters > summary, .field-display-options > summary {
+  cursor: pointer;
+  padding: 3px 6px;
+  border: 1px solid var(--line);
+  background: var(--pane);
+  white-space: nowrap;
+}
+.viewer-filter-panel, .field-display-settings {
+  display: grid;
+  gap: 8px;
+  padding: 10px;
+  border: 1px solid var(--line);
+  background: var(--pane);
+}
+.viewer-filter-panel {
+  position: absolute;
+  z-index: 1;
+  top: calc(100% + 4px);
+  right: 0;
+  width: min(290px, 100%);
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+.viewer-filter-panel label, .cell-id-lookup label { display: grid; gap: 3px; min-width: 0; }
+.viewer-filter-panel :is(input, select), .cell-id-lookup input { width: 100%; min-width: 0; }
+.viewer-filter-panel .filter-region { grid-column: 1 / -1; }
+.filter-visible { align-self: center; color: var(--muted); }
+.field-display-options[open] { flex-basis: 100%; }
+.field-display-options[open] > summary { width: fit-content; }
+.field-display-settings { display: flex; align-items: center; flex-wrap: wrap; }
+.field-display-settings input { width: 6.5rem; }
+.field-scale .field-ramp { width: clamp(38px, 6vw, 85px); }
+.viewport > .viewer-inspection { pointer-events: auto; max-width: min(300px, calc(100% - 20px)); }
+.cell-id-lookup { display: flex; align-items: end; gap: 6px; margin-top: 6px; }
+.viewer-inspection button { font-family: inherit; }

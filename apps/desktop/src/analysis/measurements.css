@@ -1,0 +1,39 @@
+.measurement-content { display: grid; gap: 12px; padding: 9px; min-width: 0; }
+.measurement-charts {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 17rem), 1fr));
+  gap: 8px;
+}
+.measurement-card { margin: 0; min-width: 0; }
+.measurement-card figcaption {
+  display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between;
+  gap: 3px 10px; padding: 6px 8px; border: 1px solid var(--line); border-bottom: 0; background: var(--pane);
+}
+.measurement-card h3, .measurement-builder h3 { margin: 0; font-size: 1rem; font-weight: 650; overflow-wrap: anywhere; }
+.measurement-card strong, .measurement-current strong { color: var(--accent); font: 600 .85rem var(--mono); }
+.measurement-plot {
+  display: block; width: 100%; height: 12rem; border: 1px solid var(--line); background: var(--sheet);
+}
+.measurement-builder { min-width: 0; padding: 8px; border: 1px solid var(--line); background: var(--pane); }
+.measurement-builder h3 { margin-bottom: 8px; }
+.measurement-builder-controls { display: flex; flex-wrap: wrap; gap: 5px 8px; }
+.measurement-builder-controls label { flex: 1 1 11rem; min-width: 0; }
+.measurement-builder-controls select { display: block; width: 100%; margin-top: 3px; }
+.measurement-builder .measurement-plot { height: 15rem; }
+.measurement-overlays {
+  display: flex; flex-wrap: wrap; gap: 3px 12px; min-width: 0; margin: 5px 0 0;
+  padding: 3px 6px 5px; border: 1px solid var(--rule);
+}
+.measurement-overlays legend { padding-inline: 3px; color: var(--muted); font-size: .93rem; }
+.measurement-overlays label { display: flex; align-items: baseline; gap: 5px; margin: 0; overflow-wrap: anywhere; }
+.measurement-overlays input { flex: none; margin: 0; accent-color: var(--accent); }
+.measurement-current {
+  display: flex; flex-wrap: wrap; gap: 4px 12px; margin: 6px 0; padding: 0;
+  color: var(--muted); list-style: none; overflow-wrap: anywhere;
+}
+.measurement-current strong { margin-left: 4px; }
+.measurement-table-scroll { max-height: 18rem; overflow: auto; }
+.measurement-table-scroll table { margin: 0; }
+.measurement-table-scroll caption { padding-block: 3px; text-align: left; font-size: .92rem; color: var(--muted); }
+.measurement-table-scroll thead { position: sticky; top: 0; }
+.measurement-table-scroll tbody tr[aria-current="true"] { background: var(--active-control); }

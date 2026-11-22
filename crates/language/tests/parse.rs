@@ -333,3 +333,126 @@ fn duplicate_declarations_retain_primary_and_related_byte_ranges() {
         assert_eq!(related.label, "first declared here");
     }
 }
+
+#[test]
+fn compiles_forward_parameters_in_founder_configuration() {
+    let source = include_str!("../examples/founder.soma");
+    let diameter = source
+        .lines()
+        .find(|line| line.trim().starts_with("Diameter ="))
+        .unwrap();
+    let (_, initial) = diameter.split_once('=').unwrap();
+    let source = format!(
+        "PARAMETERS:\n    size = base * 2\n    base = {} / 2\n\n{}",
+        initial.trim(),
+        source.replace(diameter, "    Diameter = size")
+    );
+    let baseline = somasim_language::parse_model(include_str!("../examples/founder.soma")).unwrap();
+    let parsed = somasim_language::parse_model(&source).unwrap();
+    assert_eq!(
+        parsed.cells.types[0].diameter_um,
+        baseline.cells.types[0].diameter_um
+    );
+}
+
+#[test]
+fn requires_an_existence_guard_for_optional_action_targets() {
+    let source = include_str!("../examples/founder.soma");
+    let start = source.find("CELL ").unwrap();
+    let head = source[start..].lines().next().unwrap();
+    let ty = head
+        .trim_end_matches(':')
+        .split_whitespace()
+        .nth(1)
+        .unwrap();
+    let rule = format!(
+        "{head}\n    Rule clean:\n        Observe:\n            selected = Nearest({ty}, 10 um)\n        Remove selected"
+    );
+    let source = source.replace(head, &rule);
+    assert_eq!(
+        somasim_language::parse_model(&source).unwrap_err().code,
+        "UNGUARDED_TARGET"
+    );
+    let source = source.replace(
+        "        Remove selected",
+        "        When selected exists:\n            Remove selected",
+    );
+    assert!(somasim_language::parse_model(&source).is_ok());
+}
+
+/// A child declared first inherits stable state and rule slots from its abstract base.
+#[test]
+fn resolves_inherited_state_and_explicit_rule_overrides() {
+    use somasim_model::rules::{Action, Expr, Lifecycle, Statement, Value};
+    let founder = include_str!("../examples/founder.soma");
+    let source = founder.replace(
+        "CELL founder:",
+        "CELL founder EXTENDS sterile:\n    State:\n        reserve = 2 fmol\n    Override Rule reset:\n        On Creation:\n            Set State(reserve) = 3 fmol\n\nCELL sterile:\n    Abstract = true\n    State:\n        reserve = 1 fmol\n        active = true\n    Rule reset:\n        On Creation:\n            Set State(reserve) = 0 fmol\n    Rule retire:\n        When Not State(active):\n            Remove",
+    ).replace("    Diameter = 8 um", "    Diameter = 8000 nm")
+    .replace("Count colony In Environment", "Count founder In Environment Where State(reserve) >= 1 fmol");
+    let model = somasim_language::parse_model(&source).unwrap();
+    let child = &model.rules.types[0];
+    assert_eq!(child.parent, Some(1));
+    assert!(!child.is_abstract);
+    assert_eq!(child.state[0].initial, Value::Scalar(2.0));
+    assert_eq!(child.state[1].initial, Value::Bool(true));
+    assert_eq!(child.rules[0].name, "reset");
+    assert_eq!(child.rules[0].event, Some(Lifecycle::Creation));
+    assert!(matches!(
+        child.rules[0].statements.as_slice(),
+        [Statement::Action(Action::Set {
+            slot: 0,
+            value: Expr::Literal(Value::Scalar(3.0))
+        })]
+    ));
+    assert_eq!(child.rules[1].name, "retire");
+    assert!(model.rules.types[1].is_abstract);
+    assert_eq!(model.cells.types[0].diameter_um, 8.0);
+    assert_eq!(model.measurements.len(), 1);
+
+    let implicit = source.replace("Override Rule reset", "Rule reset");
+    assert_eq!(
+        somasim_language::parse_model(&implicit).unwrap_err().code,
+        "RULE_OVERRIDE"
+    );
+    let abstract_founder = source.replace("OF founder:", "OF sterile:");
+    assert_eq!(
+        somasim_language::parse_model(&abstract_founder)
+            .unwrap_err()
+            .code,
+        "ABSTRACT_TYPE"
+    );
+}
+
+/// Configuration checks both physical dimensions and evaluation context.
+#[test]
+fn rejects_invalid_parameter_dependencies_and_compiles_compound_units() {
+    let founder = include_str!("../examples/founder.soma");
+    for (parameters, code) in [
+        ("    left = right\n    right = left", "PARAMETER_CYCLE"),
+        ("    left = Age", "RUNTIME_EXPRESSION"),
+        ("    left = 1 nN", "INVALID_UNIT"),
+    ] {
+        let source = format!(
+            "PARAMETERS:\n{parameters}\n{}",
+            founder.replace("8 um", "left")
+        );
+        assert_eq!(
+            somasim_language::parse_model(&source).unwrap_err().code,
+            code
+        );
+    }
+    let source = format!(
+        "PARAMETERS:\n    concentration = 1 fmol / 1 um3\n    rate = 0.2 1/(uM*min)\n{}",
+        founder.replace("40 uM", "concentration").replace(
+            "CELL founder:",
+            "CELL founder:\n    FieldHazard oxygen:\n        Sensitivity = rate"
+        ),
+    );
+    let model = somasim_language::parse_model(&source).unwrap();
+    assert_eq!(
+        model.experiment.conditions[0].fields.as_ref().unwrap()["oxygen"].initial_um,
+        1e6
+    );
+    assert_eq!(model.rules.types[0].field_hazards[0].sensitivity, 0.2);
+}

@@ -2,7 +2,7 @@
 import { useState } from "react";
 
 const storageKey = "somasim.skybox";
-export const skyboxOptions = { off: "Off", studio: "Studio", light: "Light" } as const;
+export const skyboxOptions = { off: "Off", studio: "Studio", light: "Light", midnight: "Midnight" } as const;
 export type SkyboxPreset = keyof typeof skyboxOptions;
 
 export function useSkybox() {

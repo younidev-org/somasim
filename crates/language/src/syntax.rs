@@ -58,6 +58,8 @@ pub mod symbol {
         BLOCK_START = ':';
         /// Separates a property name or binding from its value.
         ASSIGN = '=';
+        /// Begins the inequality operator.
+        BANG = '!';
         /// Starts a list, a coordinate vector, or a bounds pair.
         OPEN_BRACKET = '[';
         /// Ends a list, a coordinate vector, or a bounds pair.
@@ -179,6 +181,8 @@ pub mod word {
         STATE = "State";
         /// Introduces a named agent rule.
         RULE = "Rule";
+        /// Replaces an inherited rule in its original slot.
+        OVERRIDE = "Override";
         /// Selects the lifecycle event that triggers a rule.
         ON = "On";
         /// Introduces division settings or names a parent division event.
@@ -380,6 +384,10 @@ pub mod word {
 
 /// Case-sensitive unit symbols and metric prefixes.
 pub mod unit {
+    /// Unicode spelling of the SI micro prefix.
+    pub const MICRO_SYMBOL: char = 'µ';
+    /// ASCII spelling of the SI micro prefix.
+    pub const MICRO_PREFIX: &str = "u";
     tokens!(&str;
         // Metric base symbols and unprefixed time units.
         /// Base symbol of an SI-prefixed length.

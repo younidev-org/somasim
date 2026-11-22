@@ -6,7 +6,7 @@
 
 **Stack.** Rust, the existing `nalgebra` geometry and `ndarray` field grids, and Nextest. Use the bounded Rayon path from the [multicore milestone](../MVP_CHECKLIST.md#multicore-cpu) once the sequential semantics are verified.
 
-**Specification.** Use the [language contract](../../crates/language/README.md), [EBNF](../../crates/language/src/grammar.ebnf), [language execution design](soma-language.md#proposed-agent-rule-execution), and [tissue repair feature case](../../crates/language/examples/tissue-repair.soma). The [standalone slice](soma-language.md#run-the-standalone-slice) runs headerless founder and coupled models against the fixed engine. Each numbered task below has an independent acceptance check.
+**Specification.** Use the [language contract](../../crates/language/README.md), [EBNF](../../crates/language/src/grammar.ebnf), [language execution design](soma-language.md#authored-agent-rule-execution), and [tissue repair feature case](../../crates/language/examples/tissue-repair.soma). The [standalone slice](soma-language.md#run-the-standalone-slice) runs headerless founder and coupled models against the fixed engine. Each numbered task below has an independent acceptance check.
 
 ## Current implementation and gaps
 

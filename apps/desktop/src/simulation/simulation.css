@@ -6,6 +6,18 @@
 }
 .result-dock { min-width: 0; overflow: auto; background: var(--pane); }
 .result-dock { border-left: 1px solid var(--line); }
+.simulation-workspace.with-measurements {
+  grid-template-columns: clamp(245px, var(--analysis-width), min(620px, 50vw)) 6px minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr);
+}
+.with-measurements .result-dock { border: 0; }
+.with-measurements .counts-body { display: block; }
+.result-dock.measurements-collapsed { order: 1; }
+.analysis-resize {
+  z-index: 1; cursor: col-resize; touch-action: none;
+  background: var(--chrome); border-inline: 1px solid var(--line);
+}
+.analysis-resize:is(:hover, :focus-visible) { background: var(--hover); border-color: var(--hover-line); }
 
 .workspace-body { min-height: 0; height: 100%; }
 .workspace-body .viewport { height: 100%; }
@@ -13,6 +25,8 @@
 
 .view-units, .timeline output, .counts strong { font-family: var(--mono); font-size: .85rem; }
 .view-units { color: var(--muted); }
+.viewer-heading-actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 4px 10px; }
+.screenshot-dialog .inline-control { gap: 8px; }
 .run-details details { margin-top: 8px; }
 .run-details details summary { font-size: .92rem; }
 
@@ -77,6 +91,11 @@ table { border-collapse: collapse; width: 100%; margin-top: 8px; background: var
 }
 @media (max-width: 650px) {
   .simulation-workspace { grid-template-rows: minmax(340px, 55vh) auto; }
+  .simulation-workspace.with-measurements {
+    grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(340px, 55vh) auto;
+  }
+  .with-measurements .result-dock { grid-row: 2; border-top: 1px solid var(--line); }
+  .analysis-resize { display: none; }
 }
 @media (max-width: 400px) {
   .counts-body { display: block; }

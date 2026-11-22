@@ -7,7 +7,9 @@
 
 // Share the model version, declaration grammar helpers, and diagnostic anchors.
 use super::{
-    DeclarationSpans, MODEL_SCHEMA_VERSION, at, keyword, name, named, reference,
+    DeclarationSpans, MODEL_SCHEMA_VERSION, at,
+    expression::Parameters,
+    keyword, name, named, reference,
     section::{Section, unsupported, value},
     unique,
 };
@@ -30,6 +32,7 @@ use std::collections::BTreeMap;
 ///
 /// # Parameters
 /// - `node`: Unique `ENVIRONMENT` block with bounds, fields, and optional regions.
+/// - `params`: Compile-time parameters in canonical model units.
 ///
 /// # Returns
 /// A named-field environment with integral cubic wall coordinates in µm.
@@ -37,9 +40,9 @@ use std::collections::BTreeMap;
 /// # Errors
 /// Reports unsupported block forms, malformed or duplicate properties, invalid
 /// names or wall coordinates, and duplicate fields or regions.
-pub(super) fn environment(node: &Node) -> Result<Environment, Diagnostic> {
+pub(super) fn environment(node: &Node, params: &Parameters) -> Result<Environment, Diagnostic> {
     // Permit only the domain bounds and the two named declaration families.
-    let scope = Section::checked(node, &[word::BOUNDS], &[word::FIELD, word::REGION])?;
+    let scope = Section::checked(params, node, &[word::BOUNDS], &[word::FIELD, word::REGION])?;
     // Both wall coordinates are shared by all three axes of the cube.
     let bounds = scope.vector::<2>(word::BOUNDS, Unit::Length)?;
     // Check the shared model's integer representation before casting the wall positions.
@@ -72,12 +75,12 @@ pub(super) fn environment(node: &Node) -> Result<Environment, Diagnostic> {
                 // Require exactly one valid grid identifier in the head.
                 let name = named(item)?;
                 // Append only a complete field so indices follow the source.
-                fields.push(field(item, name)?);
+                fields.push(field(item, name, params)?);
             }
             // Every region block supplies geometry for use by seeds and fields.
             word::REGION => {
                 // Parse the constructor and its properties to obtain the region and name.
-                let region = region(item)?;
+                let region = region(item, params)?;
                 // Append the declared geometry for later containment and membership checks.
                 regions.push(region);
             }
@@ -107,6 +110,7 @@ pub(super) fn environment(node: &Node) -> Result<Environment, Diagnostic> {
 /// # Parameters
 /// - `node`: Field block with required resolution, transport, and face policy.
 /// - `name`: Field identity reserved by the parent scope.
+/// - `params`: Compile-time parameters in canonical model units.
 ///
 /// # Returns
 /// Nodes per axis, diffusion in µm²/min, decay in min⁻¹, and the face policy.
@@ -114,9 +118,10 @@ pub(super) fn environment(node: &Node) -> Result<Environment, Diagnostic> {
 /// # Errors
 /// Reports missing, duplicate, or malformed properties, unsupported face
 /// policies, or incompatible units.
-fn field(node: &Node, name: &str) -> Result<Field, Diagnostic> {
+fn field(node: &Node, name: &str, params: &Parameters) -> Result<Field, Diagnostic> {
     // Limit the block to settings that define the underlying scalar grid.
     let scope = Section::checked(
+        params,
         // Keep the field block as the anchor for missing settings.
         node,
         &[
@@ -182,6 +187,7 @@ fn field(node: &Node, name: &str) -> Result<Field, Diagnostic> {
 ///
 /// # Parameters
 /// - `node`: Region declaration with a name, constructor, and shape-specific block.
+/// - `params`: Compile-time parameters in canonical model units.
 ///
 /// # Returns
 /// A named box or sphere with world x, y, z coordinates and distances in µm.
@@ -189,7 +195,7 @@ fn field(node: &Node, name: &str) -> Result<Field, Diagnostic> {
 /// # Errors
 /// Reports a malformed region head or name, unsupported shape, or missing,
 /// duplicate, or invalid property.
-fn region(node: &Node) -> Result<Region, Diagnostic> {
+fn region(node: &Node, params: &Parameters) -> Result<Region, Diagnostic> {
     let (id, shape) = region_header(node)?;
     // Preserve the declared name for region lookups.
     let id = id.to_owned();
@@ -198,7 +204,7 @@ fn region(node: &Node) -> Result<Region, Diagnostic> {
         // A box is defined by opposite axis-aligned corners.
         word::BOX => {
             // A box schema accepts only its two corner vectors.
-            let scope = Section::checked(node, &[word::MIN, word::MAX], &[])?;
+            let scope = Section::checked(params, node, &[word::MIN, word::MAX], &[])?;
             // Emit the corners for validation of positive extent and domain containment.
             Ok(Region::Box {
                 // Preserve the identity referenced by seed and supply blocks.
@@ -212,7 +218,7 @@ fn region(node: &Node) -> Result<Region, Diagnostic> {
         // A sphere uses a single center and the same radius in every direction.
         word::SPHERE => {
             // Sphere membership needs only the coordinates and extent.
-            let scope = Section::checked(node, &[word::CENTER, word::RADIUS], &[])?;
+            let scope = Section::checked(params, node, &[word::CENTER, word::RADIUS], &[])?;
             // Emit the shared spherical geometry used for membership and containment.
             Ok(Region::Sphere {
                 // Preserve the same identifier contract as for boxes.
@@ -236,6 +242,7 @@ fn region(node: &Node) -> Result<Region, Diagnostic> {
 /// - `id`: Condition identifier already checked and reserved by the caller.
 /// - `fields`: Fields in declaration order, with their shared face policies.
 /// - `regions`: Declared regions available to localized supplies.
+/// - `params`: Compile-time parameters in canonical model units.
 ///
 /// # Returns
 /// A condition with supplies keyed by field name. Shared validation resolves
@@ -249,9 +256,10 @@ pub(super) fn condition(
     id: &str,
     fields: &[Field],
     regions: &[Region],
+    params: &Parameters,
 ) -> Result<Condition, Diagnostic> {
     // The executable condition schema consists of field-qualified supply blocks.
-    let scope = Section::checked(node, &[], &[word::FOR])?;
+    let scope = Section::checked(params, node, &[], &[word::FOR])?;
     // Keep each supply with its heading until uniqueness checks are complete.
     let mut supplies: BTreeMap<String, (FieldSupply, &Node)> = BTreeMap::new();
     // Keep the original order for source checks and duplicate diagnostics.
@@ -291,7 +299,10 @@ pub(super) fn condition(
             .with_related(first.span.clone(), "first declared here"));
         }
         // Attach the supply only once its face and regional settings are checked.
-        supplies.insert(field_name.into(), (supply(item, field, regions)?, item));
+        supplies.insert(
+            field_name.into(),
+            (supply(item, field, regions, params)?, item),
+        );
     }
     // Report the first unsupplied field in declaration order for a deterministic error.
     if let Some(field) = fields
@@ -340,6 +351,7 @@ pub(super) fn condition(
 /// - `node`: A field-qualified supply block inside a condition.
 /// - `field`: Shared grid definition whose face policy governs this supply.
 /// - `regions`: Declared regions available as targets for the local supplies.
+/// - `params`: Compile-time parameters in canonical model units.
 ///
 /// # Returns
 /// Concentrations in µM and source rates in µM/min. Regional entries retain
@@ -348,9 +360,14 @@ pub(super) fn condition(
 /// # Errors
 /// Reports a boundary mismatch, missing or invalid properties, and unknown or
 /// repeated region references.
-fn supply(node: &Node, field: &Field, regions: &[Region]) -> Result<FieldSupply, Diagnostic> {
+fn supply(
+    node: &Node,
+    field: &Field,
+    regions: &[Region],
+    params: &Parameters,
+) -> Result<FieldSupply, Diagnostic> {
     // Accept base concentrations and region-qualified overrides for this grid.
-    let scope = Section::checked(node, &[word::INITIAL, word::BOUNDARY], &[word::IN])?;
+    let scope = Section::checked(params, node, &[word::INITIAL, word::BOUNDARY], &[word::IN])?;
     // Match construction-time concentrations to the field's declared face behavior.
     let boundary_um = match field.boundary_policy {
         // Reservoir faces require a separate, explicit concentration.
@@ -389,7 +406,7 @@ fn supply(node: &Node, field: &Field, regions: &[Region]) -> Result<FieldSupply,
         // Detect repeats while allowing different named regions to overlap.
         unique(item, &mut seen, region)?;
         // A local block can set an initial override, a source, or both.
-        let local = Section::checked(item, &[word::INITIAL, word::SOURCE], &[])?;
+        let local = Section::checked(params, item, &[word::INITIAL, word::SOURCE], &[])?;
         // Preserve application order for initial overrides and summed source rates.
         localized.push(RegionalSupply {
             // Keep the name for resolution to a shared region index.

@@ -140,3 +140,41 @@ fn rejects_invalid_spherical_presets_and_overrides() {
         rejects(model, expected);
     }
 }
+
+/// Only a uniquely seeded daughter type can receive transitioned agents.
+#[test]
+fn checks_authored_division_destination_and_stores() {
+    let founder = include_str!("../../language/examples/founder.soma");
+    let source = founder.replace(
+        "CELL founder:",
+        "CELL founder:\n    State:\n        reserve = 10 fmol\n    DivisionTransition:\n        DaughterType = daughter\n        Probability = 1",
+    )
+    .replace("POPULATION colony", "CELL daughter:\n    Diameter = 5 um\n    State:\n        reserve = 0 fmol\n\nPOPULATION colony");
+    rejects(parse_model(&source).unwrap(), "exactly one population");
+    let source = source.replace("EXPERIMENT:", "POPULATION daughters OF daughter:\n    Count = 1\n    Center = [10, 0, 0] um\n    Radius = 0 um\n\nEXPERIMENT:");
+    validate(parse_model(&source).unwrap()).unwrap();
+    rejects(
+        parse_model(&source.replace("reserve = 0 fmol", "other = 0 fmol")).unwrap(),
+        "drops amount-valued state reserve",
+    );
+}
+
+/// Directly assembled instructions must respect the compiler's slot contract.
+#[test]
+fn rejects_invalid_authored_expression_slots() {
+    use somasim_model::rules::{Expr, Statement};
+    let founder = include_str!("../../language/examples/founder.soma");
+    let source = founder.replace(
+        "CELL founder:",
+        "CELL founder:\n    Rule remove_late:\n        When Age >= 100 min:\n            Remove",
+    );
+    let mut model = parse_model(&source).unwrap();
+    let Statement::When(guard, _) = &mut model.rules.types[0].rules[0].statements[0] else {
+        unreachable!();
+    };
+    *guard = Expr::State(0);
+    rejects(
+        model,
+        "invalid action, guard, or nested stochastic instructions",
+    );
+}

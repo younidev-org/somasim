@@ -1,7 +1,9 @@
 //! Persistent run supervision shared by the CLI and Studio.
 
 // Keep format selection upstream of simulation and run archiving.
+mod authored;
 mod input;
+mod measurements;
 mod playback;
 mod results;
 mod simulation;
@@ -211,12 +213,7 @@ impl Run {
                 .as_ref()
                 .map(|fields| fields.iter().map(|field| field.name.clone()).collect())
                 .unwrap_or_default(),
-            populations: model
-                .cells
-                .populations
-                .iter()
-                .map(|population| population.id.clone())
-                .collect(),
+            populations: authored::population_names(&model),
             language_version: Some(somasim_language::LANGUAGE_VERSION),
             inputs: "inputs".into(),
             native: "vtk".into(),

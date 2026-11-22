@@ -10,8 +10,9 @@ import type { SkyboxPreset } from "./useSkybox";
 const palettes = {
   studio: { lower: [39, 45, 54], upper: [89, 109, 131] },
   light: { lower: [169, 182, 196], upper: [232, 237, 242] },
+  midnight: { lower: [11, 14, 24], upper: [37, 54, 75] },
 };
-const faceSize = 32;
+const faceSize = 64;
 
 function makeTexture(preset: Exclude<SkyboxPreset, "off">) {
   const { lower, upper } = palettes[preset];
@@ -24,7 +25,8 @@ function makeTexture(preset: Exclude<SkyboxPreset, "off">) {
       const y = face === 2 ? 1 : face === 3 ? -1 : v;
       for (let column = 0; column < faceSize; column++) {
         const u = 2 * (column + 0.5) / faceSize - 1;
-        const light = 0.5 + 0.5 * y / Math.hypot(u, v, 1);
+        const height = 0.5 + 0.5 * y / Math.hypot(u, v, 1);
+        const light = height * height * (3 - 2 * height);
         const index = (row * faceSize + column) * 4;
         for (let channel = 0; channel < 3; channel++) {
           pixels[index + channel] = Math.round(lower[channel] + light * (upper[channel] - lower[channel]));

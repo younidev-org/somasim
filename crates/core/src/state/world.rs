@@ -11,9 +11,12 @@
 
 // Compose the same colony and fields used by the shared scheduler.
 use crate::diagnostic::DiagnosticCode;
-use crate::{Cell, Colony, Population, ScalarField, SphericalMechanics};
+use crate::{
+    Cell, Colony, Population, ScalarField, SphericalMechanics, scheduler::authored::Program,
+};
 // Report step-index overflow before advancing the state.
 use anyhow::{Context, Result};
+use somasim_model::rules::{Expr, RuleProgram, Value};
 
 /// Owns both sides of the cell–field exchange so the runtime reads matching
 /// cells, concentrations, and time from a single completed transition.
@@ -30,6 +33,117 @@ pub struct World {
 
 // Expose observation and transition through one owner so cells, fields, and time stay aligned.
 impl World {
+    /// Install checked rule definitions at step zero. Runtime callers supply native rule
+    /// slots for named populations followed by slots for newly created agent types.
+    ///
+    /// # Parameters
+    /// - `definitions`: Compiler-checked types, expressions, and action targets.
+    /// - `type_slots`: Type index of every native population slot.
+    /// - `creation_slots`: Optional generated native slot for each type.
+    /// - `diameters`: Validated initial diameters in type order, in µm.
+    /// - `named_populations`: Number of authored founder populations.
+    /// - `time_step_min`: Physical interval of one transition.
+    ///
+    /// # Returns
+    /// World with an initialized authored state layout.
+    ///
+    /// # Errors
+    /// Reports an inconsistent slot binding or late installation.
+    pub fn with_authored(
+        mut self,
+        definitions: RuleProgram,
+        type_slots: Vec<usize>,
+        creation_slots: Vec<Option<usize>>,
+        diameters: Vec<f64>,
+        named_populations: usize,
+        time_step_min: f64,
+    ) -> Result<Self> {
+        anyhow::ensure!(
+            self.step_index == 0 && self.colony.authored.is_none(),
+            DiagnosticCode::InvalidRuleValue
+                .error("authored state must be installed once at step zero")
+        );
+        self.colony.authored = Some(Program::new(
+            definitions,
+            type_slots,
+            creation_slots,
+            diameters,
+            named_populations,
+            time_step_min,
+            self.cells(),
+        )?);
+        Ok(self)
+    }
+
+    /// Resolve a live agent's concrete authored type. Fixed worlds omit this metadata.
+    ///
+    /// # Parameters
+    /// - `self`: Completed world supplying the immutable type layout.
+    /// - `id`: Run-local stable agent ID.
+    ///
+    /// # Returns
+    /// The slot in the installed type program, if the agent is live and has authored state.
+    pub fn agent_type(&self, id: u64) -> Option<usize> {
+        // Match the current rule slot so a daughter transition can change its concrete type.
+        let program = self.colony.authored.as_ref()?;
+        self.cell(id).map(|cell| program.ty(cell))
+    }
+
+    /// Resolve a live agent's immediate container by stable ID at the completed step.
+    ///
+    /// # Parameters
+    /// - `self`: Completed world owning containment edges.
+    /// - `id`: Run-local stable agent ID.
+    ///
+    /// # Returns
+    /// The direct container ID when present. Test live lookup to distinguish absence from a free agent.
+    pub fn agent_container(&self, id: u64) -> Option<u64> {
+        // Return a single ownership edge so callers can measure direct contents.
+        self.colony.authored.as_ref()?.parent(id)
+    }
+
+    /// Borrow persistent state values in the live agent's compiled type-layout order.
+    ///
+    /// # Parameters
+    /// - `self`: Completed world holding the committed values.
+    /// - `id`: Run-local stable agent ID.
+    ///
+    /// # Returns
+    /// An immutable ordered slice, or no value when the ID or authored program is absent.
+    pub fn agent_state(&self, id: u64) -> Option<&[Value]> {
+        // Consumers share the type definition instead of cloning a state name map per agent.
+        self.colony.authored.as_ref()?.values(id)
+    }
+
+    /// Evaluate a checked Boolean predicate over the published world without drawing randomness.
+    ///
+    /// # Parameters
+    /// - `self`: Completed world supplying agents, field grids, and the step index.
+    /// - `id`: Live agent selected by a count declaration.
+    /// - `predicate`: Boolean expression compiled for this agent's concrete layout.
+    ///
+    /// # Returns
+    /// Whether this agent contributes to the measured count.
+    ///
+    /// # Errors
+    /// Reports missing authored state or a numerical evaluation failure.
+    pub fn measurement_predicate(&self, id: u64, predicate: &Expr) -> Result<bool> {
+        let program = self
+            .colony
+            .authored
+            .as_ref()
+            .context("measurement predicate requires an authored program")?;
+        let cell = self
+            .cell(id)
+            .context("measurement agent is no longer live")?;
+        program.predicate(
+            self.cells(),
+            cell,
+            self.fields(),
+            self.step_index,
+            predicate,
+        )
+    }
     /// Validate resolved experiment inputs and construct step zero. Use this
     /// entry point when loading a run through an adapter such as the shared runtime.
     ///
@@ -219,9 +333,10 @@ impl World {
             // Return a specific error while the world still holds the preceding state.
             .context(DiagnosticCode::StepIndexOverflow.error("step index overflow"))?;
         // Publish neither a new index nor a snapshot if the transition is rejected.
-        self.colony.step_with_mechanics(
+        self.colony.step_world(
             &mut self.fields,
             self.spherical_mechanics,
+            self.step_index,
             &mut observe,
         )?;
         // Readers use this index to associate both cell and field snapshots with time.

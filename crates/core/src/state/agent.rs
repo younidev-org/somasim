@@ -21,6 +21,7 @@ use std::collections::HashMap;
 /// A cell ID survives growth and identifies the retained parent after division.
 /// Volume is the state used for growth and division. Geometry and export
 /// derive diameter from it so both use the same size.
+#[derive(Clone)]
 pub struct Cell {
     /// Run-local cell identity retained across movement, growth, and parent division.
     pub id: u64,

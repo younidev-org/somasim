@@ -1,0 +1,645 @@
+//! Transactional rule execution for authored models.
+//!
+//! The fixed scheduler keeps its baseline draw order. Authored programs reuse the same
+//! field, movement, division and contact kernels, with private agent drafts and sparse
+//! field writes until capacity and expression checks have passed.
+
+mod effects;
+mod observe;
+
+use super::{StepPhase, advance_fields, apply_mechanics, lifecycle, validate_dependencies};
+use crate::{
+    Cell, MAX_CELLS, ScalarField, SphericalMechanics,
+    behavior::{ActiveEffects, CellState, Rules, killed_cells, observe_fates},
+    diagnostic::DiagnosticCode,
+    environment::spatial::SpatialGrid,
+    math::sphere_volume,
+    state::agent::Agents,
+};
+use anyhow::{Context, Result, ensure};
+use effects::{Group, Working};
+use observe::Snapshot;
+use rand::{RngExt, rngs::SmallRng};
+use somasim_model::rules::{Dimension, Expr, Lifecycle, RuleProgram, Value, ValueType};
+use std::{
+    collections::{BTreeSet, HashMap},
+    time::{Duration, Instant},
+};
+
+/// State shared by the scheduler and completed-state measurements.
+pub(crate) struct Program {
+    definitions: RuleProgram,
+    type_slots: Vec<usize>,
+    creation_slots: Vec<Option<usize>>,
+    diameters: Vec<f64>,
+    named_populations: usize,
+    dt: f64,
+    live: HashMap<u64, AgentState>,
+}
+
+/// Owned per-agent data separates persistent state from immutable rule definitions.
+#[derive(Clone)]
+struct AgentState {
+    parent: Option<u64>,
+    born: u32,
+    values: Vec<Value>,
+    events: Vec<Lifecycle>,
+}
+
+impl Program {
+    /// Bind an authored program to prepared population and field slots.
+    ///
+    /// # Parameters
+    /// - `definitions`: Checked definitions in compiler type order.
+    /// - `type_slots`: The type occupying each native rule slot.
+    /// - `creation_slots`: Optional internal slot of each directly creatable type.
+    /// - `diameters`: Validated initial sphere diameters in type order, in µm.
+    /// - `named_populations`: Count of authored populations preceding the internal slots.
+    /// - `dt`: Physical time per step in minutes.
+    /// - `cells`: Founders already seeded by the standard initializer.
+    ///
+    /// # Returns
+    /// Program with state defaults and creation events for the founders.
+    ///
+    /// # Errors
+    /// Rejects inconsistent slot bindings before the first transition.
+    pub(crate) fn new(
+        definitions: RuleProgram,
+        type_slots: Vec<usize>,
+        creation_slots: Vec<Option<usize>>,
+        diameters: Vec<f64>,
+        named_populations: usize,
+        dt: f64,
+        cells: &[Cell],
+    ) -> Result<Self> {
+        let count = definitions.types.len();
+        ensure!(
+            count > 0
+                && named_populations <= type_slots.len()
+                && type_slots.iter().all(|&ty| ty < count)
+                && creation_slots.len() == count
+                && diameters.len() == count
+                && diameters
+                    .iter()
+                    .all(|value| value.is_finite() && *value > 0.0)
+                && creation_slots
+                    .iter()
+                    .enumerate()
+                    .all(|(ty, slot)| slot.is_none_or(
+                        |slot| slot >= named_populations && type_slots.get(slot) == Some(&ty)
+                    ))
+                && cells
+                    .iter()
+                    .all(|cell| cell.population.index() < named_populations)
+                && dt.is_finite()
+                && dt > 0.0,
+            DiagnosticCode::InvalidRuleValue
+                .error("inconsistent authored program slots or time step")
+        );
+        let mut program = Self {
+            definitions,
+            type_slots,
+            creation_slots,
+            diameters,
+            named_populations,
+            dt,
+            live: HashMap::new(),
+        };
+        program.live = cells
+            .iter()
+            .map(|cell| (cell.id, program.initial(program.ty(cell), 0, None)))
+            .collect();
+        Ok(program)
+    }
+
+    /// Resolve a concrete type from a native rule slot so type transitions require no duplicated live metadata.
+    ///
+    /// # Parameters
+    /// - `self`: Installed slot mapping.
+    /// - `cell`: A member of this program in a starting or tentative generation.
+    ///
+    /// # Returns
+    /// Index in the compiled type definitions.
+    pub(crate) fn ty(&self, cell: &Cell) -> usize {
+        self.type_slots[cell.population.index()]
+    }
+
+    /// Inspect the direct containment edge from the last committed state.
+    ///
+    /// # Parameters
+    /// - `self`: Program owning agent state.
+    /// - `id`: Stable agent identity.
+    ///
+    /// # Returns
+    /// The direct parent ID, when present.
+    pub(crate) fn parent(&self, id: u64) -> Option<u64> {
+        self.live.get(&id)?.parent
+    }
+
+    /// Expose committed state with the type layout that supplies its field names.
+    pub(crate) fn values(&self, id: u64) -> Option<&[Value]> {
+        Some(&self.live.get(&id)?.values)
+    }
+
+    /// Read a measurement guard through the same evaluator as behavioral rules.
+    ///
+    /// # Parameters
+    /// - `self`: Program with committed state and type layouts.
+    /// - `cells`: Ordered live cells from the completed boundary.
+    /// - `cell`: Agent selected by the measurement.
+    /// - `fields`: Grid slots at the same boundary.
+    /// - `step`: Completed step index.
+    /// - `expr`: Boolean expression checked for the selected agent.
+    ///
+    /// # Returns
+    /// Whether the agent satisfies the predicate.
+    ///
+    /// # Errors
+    /// Returns a field or expression evaluation error.
+    pub(crate) fn predicate(
+        &self,
+        cells: &[Cell],
+        cell: &Cell,
+        fields: &[Option<ScalarField>],
+        step: u32,
+        expr: &Expr,
+    ) -> Result<bool> {
+        Ok(Snapshot {
+            program: self,
+            cells,
+            fields,
+            step,
+            cell,
+        }
+        .eval(expr, &[])?
+        .boolean())
+    }
+
+    /// Create independent state defaults and queue a creation event without exposing the new agent to current decisions.
+    ///
+    /// # Parameters
+    /// - `self`: Program storing immutable defaults.
+    /// - `ty`: Concrete type slot.
+    /// - `born`: Step index at which the agent becomes live.
+    /// - `parent`: Immediate containing agent if created in a compartment.
+    ///
+    /// # Returns
+    /// Owned state for the new agent.
+    fn initial(&self, ty: usize, born: u32, parent: Option<u64>) -> AgentState {
+        AgentState {
+            parent,
+            born,
+            events: vec![Lifecycle::Creation],
+            values: self.definitions.types[ty]
+                .state
+                .iter()
+                .map(|slot| slot.initial)
+                .collect(),
+        }
+    }
+
+    /// Walk parent links to match a type selector, including descendants.
+    ///
+    /// # Parameters
+    /// - `self`: Program whose parent table was cycle-checked.
+    /// - `ty`: Actual concrete type.
+    /// - `requested`: Candidate type or ancestor.
+    ///
+    /// # Returns
+    /// Whether the actual type satisfies the selector.
+    fn matches(&self, mut ty: usize, requested: usize) -> bool {
+        loop {
+            if ty == requested {
+                return true;
+            }
+            let Some(parent) = self.definitions.types[ty].parent else {
+                return false;
+            };
+            ty = parent;
+        }
+    }
+
+    /// Resolve a possible daughter transition on an accepted division. A missing transition takes no random draw.
+    ///
+    /// # Parameters
+    /// - `self`: Program with validated target populations.
+    /// - `cell`: Retained parent before the split.
+    /// - `rng`: Tentative run stream following the parent’s motion.
+    ///
+    /// # Returns
+    /// Native rule slot inherited or selected for the daughter.
+    fn daughter_slot(&self, cell: &Cell, rng: &mut SmallRng) -> usize {
+        let Some(rule) = self.definitions.types[self.ty(cell)].division_transition else {
+            return cell.population.index();
+        };
+        if rng.random::<f64>() >= rule.probability {
+            return cell.population.index();
+        }
+        self.type_slots[..self.named_populations]
+            .iter()
+            .position(|&ty| ty == rule.daughter_type)
+            .expect("validated unique transition population")
+    }
+}
+
+/// Advance one authored step while keeping the committed state available on failure.
+///
+/// # Parameters
+/// - `agents`: Live cells and their ID allocator.
+/// - `program`: Authored state and compiled rule definitions.
+/// - `rules`: Fixed mechanisms in native population-slot order.
+/// - `fields`: Ordered scalar fields read by both rule paths.
+/// - `bounds`: Cubic domain limits in µm.
+/// - `mechanics`: Selected contact solver settings.
+/// - `rng`: Committed random stream.
+/// - `step`: Index of the starting completed state.
+/// - `observe`: Phase duration callback.
+///
+/// # Returns
+/// Success after agent and field commits, contact and transport.
+///
+/// # Errors
+/// Returns a missing field, invalid expression, or capacity error without publishing a partial step.
+pub(crate) fn step(
+    agents: &mut Agents,
+    program: &mut Program,
+    rules: &[Rules],
+    fields: &mut [Option<ScalarField>],
+    bounds: [f64; 2],
+    mechanics: Option<SphericalMechanics>,
+    rng: &mut SmallRng,
+    step: u32,
+    observe: &mut dyn FnMut(StepPhase, Duration),
+) -> Result<()> {
+    let started = Instant::now();
+    validate_dependencies(rules, fields)?;
+    for ty in &program.definitions.types {
+        let required = ty.field_hazards.iter().map(|hazard| hazard.field).chain(
+            ty.interaction
+                .as_ref()
+                .and_then(|rule| rule.modulation)
+                .map(|modulation| modulation.field),
+        );
+        for slot in required {
+            ensure!(
+                fields.get(slot).is_some_and(Option::is_some),
+                DiagnosticCode::UnavailableField.error(format_args!(
+                    "authored type {} needs field slot {slot}",
+                    ty.id
+                ))
+            );
+        }
+    }
+    observe(StepPhase::Validation, started.elapsed());
+    let mut trial = rng.clone();
+
+    let started = Instant::now();
+    let killed = attacks(program, &agents.cells, rules, fields, &mut trial);
+    observe(StepPhase::LocalInteractions, started.elapsed());
+    let started = Instant::now();
+    let states = fates(program, &agents.cells, rules, fields, &killed, &mut trial);
+    observe(StepPhase::FieldSensing, started.elapsed());
+
+    let started = Instant::now();
+    let mut working = Working::new(agents, program, &states);
+    let mut active = Vec::new();
+    let max_volume = sphere_volume(bounds[1] - bounds[0]);
+    for (cell, state) in agents.cells.iter().zip(states) {
+        if working.exchanges(program, cell.id, state) {
+            working.fixed_exchange(cell, rules, fields);
+        }
+        // A slot removed by a previous authored group still observes the starting
+        // snapshot and draws for enabled groups. Its proposals fail at resolution.
+        if working.died_before_rules(cell.id) {
+            continue;
+        }
+        if state == CellState::Growing {
+            active.push((
+                cell.id,
+                rules[cell.population.index()].active_effects(cell, fields, max_volume),
+            ));
+        }
+        let snapshot = Snapshot {
+            program,
+            cells: &agents.cells,
+            fields,
+            step,
+            cell,
+        };
+        for rule in &program.definitions.types[program.ty(cell)].rules {
+            // A nested release can queue more than one event of the same kind.
+            // Each committed event gets a separate invocation and stochastic draw.
+            let invocations = rule.event.map_or(1, |event| {
+                program.live[&cell.id]
+                    .events
+                    .iter()
+                    .filter(|&&queued| queued == event)
+                    .count()
+            });
+            if invocations == 0 {
+                continue;
+            }
+            let locals = rule
+                .observations
+                .iter()
+                .try_fold(Vec::new(), |mut values, expr| -> Result<_> {
+                    values.push(snapshot.eval(expr, &values)?);
+                    Ok(values)
+                })
+                .with_context(|| format!("observing rule {} on agent {}", rule.name, cell.id))?;
+            for _ in 0..invocations {
+                for group in Group::evaluate(&snapshot, &locals, &rule.statements, &mut trial)
+                    .with_context(|| {
+                        format!("evaluating rule {} on agent {}", rule.name, cell.id)
+                    })?
+                {
+                    working.apply(group, program, fields, cell, bounds, step + 1, &mut trial)?;
+                }
+            }
+        }
+    }
+    let plan_elapsed = started.elapsed();
+
+    let started = Instant::now();
+    let births = active
+        .iter()
+        .filter(|(id, effect)| effect.divide && working.agents.contains_key(id))
+        .count();
+    ensure!(
+        working.agents.len() + births <= MAX_CELLS,
+        DiagnosticCode::CellCapacity.error(format_args!(
+            "authored transition exceeds {MAX_CELLS} live agents"
+        ))
+    );
+    observe(StepPhase::CapacityCheck, started.elapsed());
+    let started = Instant::now();
+    for ((field, node), value) in working.nodes.drain() {
+        fields[field]
+            .as_mut()
+            .expect("validated field")
+            .commit_exchange(node, value);
+    }
+    observe(
+        StepPhase::ExchangeAndRemoval,
+        started.elapsed() + plan_elapsed,
+    );
+
+    let started = Instant::now();
+    apply_active(&mut working, program, active, bounds, step + 1, &mut trial);
+    observe(StepPhase::MovementGrowthDivision, started.elapsed());
+    let started = Instant::now();
+    let mut visible: Vec<_> = working
+        .agents
+        .values()
+        .filter(|agent| agent.state.parent.is_none())
+        .map(|agent| agent.cell.clone())
+        .collect();
+    apply_mechanics(&mut visible, bounds, mechanics, &mut trial);
+    for cell in visible {
+        working.agents.get_mut(&cell.id).unwrap().cell.position_um = cell.position_um;
+    }
+    working.sync_positions();
+    let mut replacement = Agents::new();
+    replacement.next_id = working.next_id;
+    program.live.clear();
+    replacement.append(working.agents.into_values().map(|agent| {
+        program.live.insert(agent.cell.id, agent.state);
+        agent.cell
+    }));
+    *agents = replacement;
+    *rng = trial;
+    observe(StepPhase::Mechanics, started.elapsed());
+    advance_fields(fields, observe);
+    Ok(())
+}
+
+/// Stage native and extended local attacks on free agents. Return marks in the original slot order for fate evaluation.
+///
+/// # Parameters
+/// - `program`: Type definitions and starting containment.
+/// - `cells`: Ordered starting generation.
+/// - `rules`: Fixed attack settings indexed by native slot.
+/// - `fields`: Pre-exchange grids for attack modulation.
+/// - `rng`: Tentative run stream.
+///
+/// # Returns
+/// One kill flag per starting cell, including false for contained agents.
+fn attacks(
+    program: &Program,
+    cells: &[Cell],
+    rules: &[Rules],
+    fields: &[Option<ScalarField>],
+    rng: &mut SmallRng,
+) -> Vec<bool> {
+    let visible: Vec<_> = cells
+        .iter()
+        .enumerate()
+        .filter(|(_, cell)| program.parent(cell.id).is_none())
+        .collect();
+    let geometry: Vec<_> = visible.iter().map(|(_, cell)| (*cell).clone()).collect();
+    let mut staged = killed_cells(&geometry, rules, rng);
+    staged.resize(visible.len(), false);
+    let max_radius = program
+        .definitions
+        .types
+        .iter()
+        .filter_map(|ty| ty.interaction.as_ref())
+        .map(|rule| rule.radius_um)
+        .fold(0.0, f64::max);
+    if max_radius > 0.0 {
+        let spatial = SpatialGrid::new(geometry.iter().map(|cell| cell.position_um), max_radius);
+        for (slot, cell) in geometry.iter().enumerate() {
+            let Some(rule) = &program.definitions.types[program.ty(cell)].interaction else {
+                continue;
+            };
+            let multiplier = rule.modulation.map_or(1.0, |modulation| {
+                let value = fields[modulation.field]
+                    .as_ref()
+                    .expect("validated field")
+                    .sample(cell.position_um);
+                (1.0 + modulation.gain * value).min(modulation.max_multiplier)
+            });
+            let chance = (rule.kill_probability * multiplier).min(1.0);
+            for target in spatial.candidates(slot) {
+                let local = &geometry[target];
+                if target != slot
+                    && !staged[target]
+                    && rule
+                        .target_types
+                        .iter()
+                        .any(|&ty| program.matches(program.ty(local), ty))
+                    && observe::distance_squared(cell.position_um, local.position_um)
+                        < rule.radius_um.powi(2)
+                    && rng.random::<f64>() < chance
+                {
+                    staged[target] = true;
+                }
+            }
+        }
+    }
+    let mut result = vec![false; cells.len()];
+    for ((original, _), killed) in visible.into_iter().zip(staged) {
+        result[original] = killed;
+    }
+    result
+}
+
+/// Apply fixed thresholds before additional hazard draws. A cell with a fixed lethal fate needs no stochastic hazard test.
+///
+/// # Parameters
+/// - `program`: Authored hazard definitions and step duration.
+/// - `cells`: Ordered starting generation.
+/// - `rules`: Fixed field responses.
+/// - `fields`: Starting concentration grids.
+/// - `killed`: Earlier contact kill marks by starting slot.
+/// - `rng`: Tentative run stream.
+///
+/// # Returns
+/// Staged fate for every starting cell.
+fn fates(
+    program: &Program,
+    cells: &[Cell],
+    rules: &[Rules],
+    fields: &[Option<ScalarField>],
+    killed: &[bool],
+    rng: &mut SmallRng,
+) -> Vec<CellState> {
+    let mut fates = observe_fates(cells, rules, fields, killed);
+    fates.resize(cells.len(), CellState::Growing);
+    for (cell, fate) in cells.iter().zip(&mut fates) {
+        if matches!(fate, CellState::Dead | CellState::Killed) {
+            continue;
+        }
+        for hazard in &program.definitions.types[program.ty(cell)].field_hazards {
+            let concentration = fields[hazard.field]
+                .as_ref()
+                .expect("validated field")
+                .sample(cell.position_um);
+            if rng.random::<f64>() < -(-hazard.sensitivity * concentration * program.dt).exp_m1() {
+                *fate = CellState::Dead;
+                break;
+            }
+        }
+    }
+    fates
+}
+
+/// Commit motion, growth, and division for agents remaining after resolved actions. Newborns enter after the parent traversal.
+///
+/// # Parameters
+/// - `working`: Validated tentative generation.
+/// - `program`: Type transitions and inheritance policy.
+/// - `active`: Native effects aligned by stable ID.
+/// - `bounds`: Cubic wall limits in µm.
+/// - `completed`: Step index that will own the new births.
+/// - `rng`: Tentative stream for movement and division.
+///
+/// # Returns
+/// Updates live drafts and their queued lifecycle events.
+fn apply_active(
+    working: &mut Working,
+    program: &Program,
+    active: Vec<(u64, ActiveEffects)>,
+    bounds: [f64; 2],
+    completed: u32,
+    rng: &mut SmallRng,
+) {
+    let mut newborns = Vec::new();
+    for (id, effect) in active {
+        let Some(agent) = working.agents.get_mut(&id) else {
+            continue;
+        };
+        // The containing agent supplies a world position; internal coordinates are undefined.
+        if agent.state.parent.is_none() {
+            lifecycle::move_cell(&mut agent.cell, &effect, bounds, rng);
+        }
+        agent.cell.volume_um3 = effect.volume_um3;
+        if !effect.divide {
+            continue;
+        }
+        let slot = program.daughter_slot(&agent.cell, rng);
+        let mut daughter =
+            lifecycle::divide(&mut agent.cell, working.next_id, effect.division, rng);
+        working.next_id += 1;
+        daughter.population = crate::PopulationId::from_index(slot);
+        let mut state = program.initial(program.ty(&daughter), completed, agent.state.parent);
+        inherit(program, agent, &daughter, &mut state);
+        agent.state.events.push(Lifecycle::Division);
+        newborns.push(effects::Draft {
+            cell: daughter,
+            state,
+        });
+    }
+    for newborn in newborns {
+        working.agents.insert(newborn.cell.id, newborn);
+    }
+}
+
+/// Copy compatible inherited state by name. Split stores independently of spherical volume to conserve the modeled amount.
+///
+/// # Parameters
+/// - `program`: Checked parent and daughter layouts.
+/// - `parent`: Retained parent whose amount stores are debited.
+/// - `daughter`: Newborn carrying the selected native slot.
+/// - `state`: Newborn defaults that receive compatible inherited values.
+///
+/// # Returns
+/// Updates both state records without mutating their shared definitions.
+fn inherit(
+    program: &Program,
+    parent: &mut effects::Draft,
+    daughter: &Cell,
+    state: &mut AgentState,
+) {
+    let parent_layout = &program.definitions.types[program.ty(&parent.cell)].state;
+    let daughter_layout = &program.definitions.types[program.ty(daughter)].state;
+    for (slot, child) in daughter_layout.iter().enumerate() {
+        let Some(index) = parent_layout
+            .iter()
+            .position(|entry| entry.name == child.name)
+        else {
+            continue;
+        };
+        let parent_value = &mut parent.state.values[index];
+        if child.value_type == ValueType::Scalar(Dimension::AMOUNT) {
+            let Value::Scalar(amount) = parent_value else {
+                unreachable!("checked inheritance")
+            };
+            let share = *amount / 2.0;
+            *amount -= share;
+            state.values[slot] = Value::Scalar(share);
+        } else {
+            state.values[slot] = *parent_value;
+        }
+    }
+}
+
+/// Project the removal of built-in victims and their entire ownership subtrees before rules resolve any targets.
+///
+/// # Parameters
+/// - `cells`: Starting generation in stable order.
+/// - `states`: Built-in fate for every starting slot.
+/// - `program`: Starting containment edges.
+///
+/// # Returns
+/// Stable IDs for all agents removed by built-in fates.
+fn dead_agents(cells: &[Cell], states: &[CellState], program: &Program) -> BTreeSet<u64> {
+    let mut dead: BTreeSet<_> = cells
+        .iter()
+        .zip(states)
+        .filter(|(_, state)| matches!(state, CellState::Dead | CellState::Killed))
+        .map(|(cell, _)| cell.id)
+        .collect();
+    // Follow the full ownership chain so a host's removal drops its subtree in one commit.
+    for cell in cells {
+        let mut parent = program.parent(cell.id);
+        while let Some(id) = parent {
+            if dead.contains(&id) {
+                dead.insert(cell.id);
+                break;
+            }
+            parent = program.parent(id);
+        }
+    }
+    dead
+}

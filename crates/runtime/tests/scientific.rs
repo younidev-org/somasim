@@ -641,3 +641,164 @@ fn model_input(source: &str) -> ModelInput {
         label: "fixture.soma".into(),
     }
 }
+
+/// Check authored counts and field means against known positions and grid values.
+#[test]
+fn samples_authored_measurements_at_export_times() {
+    let work = tempfile::tempdir().unwrap();
+    let output = work.path().join("measurements");
+    let model = include_str!("../../../tests/fixtures/language/export.soma");
+    let source = format!(
+        "{model}\nMEASUREMENTS:\n    Count colony In Environment\n    Count colony In pulse\n    Mean tracer In pulse\n"
+    );
+    run_soma(&source, &output, None);
+    let index: Value =
+        serde_json::from_slice(&fs::read(output.join("results/index.json")).unwrap()).unwrap();
+    assert_eq!(
+        index["measurements"],
+        serde_json::json!([
+            {"label": "Count colony In Environment", "unit": "cells"},
+            {"label": "Count colony In pulse", "unit": "cells"},
+            {"label": "Mean tracer In pulse", "unit": "µM"}
+        ])
+    );
+    assert_eq!(
+        index["snapshots"][0]["measurements"],
+        serde_json::json!([1.0, 0.0, 8.0])
+    );
+    assert_eq!(index["snapshots"][2]["measurements"][0].as_f64(), Some(0.0));
+}
+
+/// Exercise typed state, transactional exchange, stochastic release and nested live identities.
+#[test]
+fn authored_rules_and_measurements_share_completed_state() {
+    let work = tempfile::tempdir().unwrap();
+    let first = work.path().join("first");
+    let replay = work.path().join("replay");
+    let model = include_str!("../../../tests/fixtures/language/measurements.soma");
+    run_soma(model, &first, None);
+    run_soma(model, &replay, None);
+
+    let run = Run::open(&first).unwrap();
+    let index = run.results().unwrap();
+    let samples: Vec<_> = index
+        .snapshots
+        .iter()
+        .map(|sample| &sample.measurements)
+        .collect();
+    assert_eq!(
+        samples[0],
+        &[
+            Some(1.0),
+            Some(20.0),
+            Some(0.0),
+            Some(0.0),
+            Some(0.0),
+            Some(0.0),
+            None
+        ]
+    );
+    assert_eq!(
+        samples[1],
+        &[
+            Some(1.0),
+            Some(16.0),
+            Some(1.0),
+            Some(1.0),
+            Some(0.0),
+            Some(0.0),
+            None
+        ]
+    );
+    assert_eq!(&samples[2][3..6], &[Some(0.0), Some(0.0), Some(1.0)]);
+    assert_eq!(&samples[3][3..6], &[Some(0.0), Some(1.0), Some(1.0)]);
+    let before_release = run.frame(1).unwrap();
+    assert_eq!(before_release.cells.len(), 1);
+    assert_eq!(before_release.agents[1].container, Some(1));
+    assert_eq!(before_release.agents[0].state["store"], 0.004);
+    let after_release = run.frame(3).unwrap();
+    assert_eq!(after_release.cells.len(), 2);
+    assert_eq!(after_release.agents[1].id, 2);
+    assert_eq!(after_release.agents[2].container, Some(2));
+
+    for path in [
+        "results/index.json",
+        "results/3.json",
+        "vtk/cells-3.vtp",
+        "vtk/field-cue-3.vti",
+    ] {
+        assert_eq!(
+            fs::read(first.join(path)).unwrap(),
+            fs::read(replay.join(path)).unwrap(),
+            "{path}"
+        );
+    }
+}
+
+/// Sub-resolution field debits must not create persistent intracellular amounts.
+#[test]
+fn uptake_credits_only_the_amount_removed_from_the_grid() {
+    let work = tempfile::tempdir().unwrap();
+    let output = work.path().join("tiny-debit");
+    let source = include_str!("../../../tests/fixtures/language/measurements.soma")
+        .replace("0.004 fmol", "1e-30 fmol");
+    run_soma(&source, &output, None);
+    let run = Run::open(&output).unwrap();
+    assert_eq!(
+        run.results().unwrap().snapshots[1].measurements[1],
+        Some(20.0)
+    );
+    assert_eq!(run.frame(1).unwrap().agents[0].state["store"], 0.0);
+}
+
+/// Parent events are delayed one step and amount-valued stores split at division.
+#[test]
+fn division_splits_stores_and_delivers_one_deferred_event() {
+    let work = tempfile::tempdir().unwrap();
+    let output = work.path().join("division");
+    let source = include_str!("../../../examples/projects/cell-division/model.soma")
+        .replace("Growth = 16", "Growth = 130")
+        .replace("Steps = 120", "Steps = 3")
+        .replace("SnapshotInterval = 2", "SnapshotInterval = 1")
+        .replace("    DivideAt = 10 um", concat!(
+            "    DivideAt = 10 um\n",
+            "    State:\n        reserve = 10 fmol\n        divided = false\n",
+            "    Rule flag_division:\n        On Division:\n            Set State(divided) = true",
+        ))
+        .replace("    Count colony In Environment", concat!(
+            "    Count colony In Environment Where State(divided)\n",
+            "    Count founder In Environment Where Age >= 1 min",
+        ));
+    run_soma(&source, &output, None);
+    let run = Run::open(&output).unwrap();
+    let division = run.frame(2).unwrap();
+    assert_eq!(division.cells.len(), 2);
+    for (index, agent) in division.agents.iter().enumerate() {
+        assert_eq!(agent.id, index as u64 + 1);
+        assert_eq!(agent.state["reserve"], 5.0);
+        assert_eq!(agent.state["divided"], false);
+    }
+    let result = run.results().unwrap();
+    assert_eq!(result.snapshots[2].measurements, [Some(0.0), Some(1.0)]);
+    assert_eq!(result.snapshots[3].measurements, [Some(1.0), Some(2.0)]);
+}
+
+/// Rupture removes the host and releases its direct contents with stable IDs.
+#[test]
+fn rupture_preserves_released_identity_and_nested_contents() {
+    let work = tempfile::tempdir().unwrap();
+    let output = work.path().join("ruptured");
+    let source = include_str!("../../../tests/fixtures/language/measurements.soma")
+        .replace("Release target", "Rupture");
+    run_soma(&source, &output, None);
+    let run = Run::open(&output).unwrap();
+    let result = run.frame(3).unwrap();
+    assert_eq!(result.cells.len(), 1);
+    assert_eq!(result.cells[0].id, Some(2));
+    assert_eq!(result.agents[0].container, None);
+    assert_eq!(result.agents[1].container, Some(2));
+    assert_eq!(
+        run.results().unwrap().snapshots[3].measurements[0],
+        Some(0.0)
+    );
+}

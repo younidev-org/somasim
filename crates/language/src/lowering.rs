@@ -1,7 +1,7 @@
 //! Lower standalone Soma source into the shared typed model.
 //!
 //! Parsing reconstructs ordered declarations and source spans. Lowering checks each block
-//! against the fixed execution subset, converts literals to canonical units, and resolves
+//! against the executable grammar, compiles expressions in canonical units, and resolves
 //! references while their source locations are still available. The shared validator checks
 //! numerical ranges and solver constraints before a run can construct a world.
 //!
@@ -13,19 +13,23 @@
 mod cells;
 // Resolve geometry, fields, and condition overrides before engine validation.
 mod environment;
+// Compile authored rules and completed-state selectors against shared slots.
+mod expression;
+mod measurements;
+mod rules;
 // Share block shape, property, and source-diagnostic handling across lowering passes.
 mod section;
 
 // Read parsed source shapes and use the language's shared spellings and dimensions.
 use crate::{
     Diagnostic,
-    ast::{Body, Node},
+    ast::Node,
     parser::parse,
     quantity::Unit,
     syntax::{symbol, word},
 };
 // Delegate cell mechanisms and founder placement to their lowerers.
-use cells::{cell, population, population_header};
+use cells::{population, population_header};
 // Delegate domain geometry and per-condition field settings to their lowerers.
 use environment::{condition, environment, region_header};
 // Keep top-level dispatch and diagnostics consistent with nested declarations.
@@ -126,7 +130,8 @@ fn check_declaration_names(nodes: &[Node]) -> Result<(), Diagnostic> {
     for node in nodes {
         // Only definition sites reserve names. Field rules, supplies, and OF are references.
         match keyword(node) {
-            word::CELL | word::CONDITION => unique(node, &mut seen, named(node)?)?,
+            word::AGENT | word::CELL => unique(node, &mut seen, rules::header(node)?.0)?,
+            word::CONDITION => unique(node, &mut seen, named(node)?)?,
             word::POPULATION => unique(node, &mut seen, population_header(node)?.0)?,
             word::ENVIRONMENT if node.head == word::ENVIRONMENT => {
                 // Fields and regions are model-level names declared inside the environment.
@@ -161,40 +166,50 @@ fn lower(nodes: &[Node], source_end: usize) -> Result<SpannedModel, Diagnostic> 
     let singleton = |name| singleton(nodes, name, source_end);
     // Register declarations in source order before resolving typed references.
     check_declaration_names(nodes)?;
+    let params = if nodes.iter().any(|node| node.head == word::PARAMETERS) {
+        expression::parameters(singleton(word::PARAMETERS)?)?
+    } else {
+        expression::Parameters::new()
+    };
     // Resolve fields and regions first so their users can precede them in the document.
-    let environment = environment(singleton(word::ENVIRONMENT)?)?;
+    let environment = environment(singleton(word::ENVIRONMENT)?, &params)?;
     // Treat omitted field storage as an empty namespace during reference checks.
     let fields = environment.fields.as_deref().unwrap_or_default();
-    // Keep cell definitions in source order independently of their name index.
-    let mut types = Vec::new();
     // Hold population declarations and their source nodes until references are checked.
     let mut populations = Vec::new();
     // Preserve the first authored condition as the runtime's default selection.
     let mut conditions = Vec::new();
     // Keep type membership independent of the vector used for authored order.
     let mut seen_types = DeclarationSpans::new();
-    // Keep population identity separate from cell type names.
-    let mut seen_populations = DeclarationSpans::new();
-    // Index type names before lowering so a contact target may refer forward.
-    for node in nodes.iter().filter(|node| keyword(node) == word::CELL) {
-        // Keep a typed lookup for references after the global uniqueness check.
-        seen_types.insert(named(node)?.into(), node.span.clone());
+    // Resolve all type names first so inheritance and authored targets can refer forward.
+    for node in nodes
+        .iter()
+        .filter(|node| matches!(keyword(node), word::AGENT | word::CELL))
+    {
+        seen_types.insert(rules::header(node)?.0.into(), node.span.clone());
     }
+    let measurement_node = nodes
+        .iter()
+        .any(|node| node.head == word::MEASUREMENTS)
+        .then(|| singleton(word::MEASUREMENTS))
+        .transpose()?;
+    let needs_predicates = match measurement_node {
+        Some(node) => Section::body(node)?
+            .iter()
+            .any(|item| item.head.split_whitespace().any(|word| word == word::WHERE)),
+        None => false,
+    };
+    let (types, program) = rules::lower(nodes, fields, &params, &seen_types, needs_predicates)?;
     // Traverse the parsed declarations in order so vector slots follow the source.
     for node in nodes {
         // Dispatch on the first word and leave the complete header to each lowerer.
         match keyword(node) {
-            // Cell names were indexed above, including those of later declarations.
-            word::CELL => {
-                // Lower behavior against the complete field and type namespaces.
-                types.push(cell(node, named(node)?, fields, &seen_types)?);
-            }
+            // The complete type table is already resolved.
+            word::AGENT | word::CELL => {}
             // Founder settings depend on known regions and retain their cell type by name.
             word::POPULATION => {
                 // Lower placement against the resolved geometry before checking type references.
-                let population = population(node, &environment.regions)?;
-                // Keep a typed lookup for measurements.
-                seen_populations.insert(population.id.clone(), node.span.clone());
+                let population = population(node, &environment.regions, &params)?;
                 // Save the use-site node until the separate reference pass.
                 populations.push((node, population));
             }
@@ -203,10 +218,10 @@ fn lower(nodes: &[Node], source_end: usize) -> Result<SpannedModel, Diagnostic> 
                 // Read the condition ID from its own declaration header.
                 let name = named(node)?;
                 // Keep condition order while converting field supply settings.
-                conditions.push(condition(node, name, fields, &environment.regions)?);
+                conditions.push(condition(node, name, fields, &environment.regions, &params)?);
             }
             // Dedicated singleton lookups handle these declarations and their children.
-            word::ENVIRONMENT | word::EXPERIMENT | word::MEASUREMENTS
+            word::ENVIRONMENT | word::EXPERIMENT | word::MEASUREMENTS | word::PARAMETERS
                 // Extra header text would otherwise bypass those exact-name lookups.
                 if node.head == keyword(node) => {}
             // Reject source forms that have no top-level lowering path.
@@ -224,40 +239,32 @@ fn lower(nodes: &[Node], source_end: usize) -> Result<SpannedModel, Diagnostic> 
             // The name index includes types declared later in the document.
             seen_types.keys().map(String::as_str),
             // Distinguish this namespace from population, region, and field references.
-            "cell type",
+            "agent type",
         )?;
-    }
-    // Measurements are optional, but when supplied their singleton heading must be unique.
-    if nodes.iter().any(|node| node.head == word::MEASUREMENTS) {
-        // Use the singleton check to label a second measurements declaration at its source.
-        let node = singleton(word::MEASUREMENTS)?;
-        // Check statement forms directly because they use a counting grammar rather than keys.
-        for item in Section::body(node)? {
-            // Compare whole words so the accepted count form can have variable whitespace.
-            let words: Vec<_> = item.head.split_whitespace().collect();
-            // Accept the population-wide counts already emitted by every sampled run.
-            if let (Body::Statement, [word::COUNT, name, word::IN, word::ENVIRONMENT_SCOPE]) =
-                // Restrict the form to bare statements with the exact four-part shape.
-                (&item.body, words.as_slice())
-            {
-                // A population typo would otherwise silently select no sampled count.
-                reference(
-                    // Label the count statement that names the missing population.
-                    item,
-                    // Use the count's target word from the structural match.
-                    name,
-                    // Only founder population IDs identify the sampled population totals.
-                    seen_populations.keys().map(String::as_str),
-                    // Show the author the namespace expected by this measurement.
-                    "population",
-                )?;
-            // Other forms have no result interface in the current engine.
-            } else {
-                // Surface unsupported requests rather than silently omit the measurement.
-                return Err(unsupported(item));
-            }
+        if program
+            .types
+            .iter()
+            .any(|ty| ty.id == population.cell_type && ty.is_abstract)
+        {
+            return Err(at(
+                node,
+                "ABSTRACT_TYPE",
+                format!("cannot seed abstract type {}", population.cell_type),
+            ));
         }
     }
+    let measurements = match measurement_node {
+        Some(node) => measurements::lower(
+            node,
+            &populations,
+            &types,
+            &environment.regions,
+            fields,
+            &program,
+            |text, span, slot| rules::predicate(text, span, slot, &program, fields, &params),
+        )?,
+        None => Vec::new(),
+    };
     // Build the cell model after completing the reference checks for cells and measurements.
     let cells = Cells {
         // Identify the shared schema used by the validator.
@@ -277,6 +284,7 @@ fn lower(nodes: &[Node], source_end: usize) -> Result<SpannedModel, Diagnostic> 
     let node = singleton(word::EXPERIMENT)?;
     // Reject unknown and repeated settings before converting their assigned values.
     let scope = Section::checked(
+        &params,
         // Label the experiment heading if the declaration body has the wrong form.
         node,
         // Each allowed setting is a singleton scalar with no execution defaults here.
@@ -327,6 +335,8 @@ fn lower(nodes: &[Node], source_end: usize) -> Result<SpannedModel, Diagnostic> 
             environment,
             // Carry the ordered type and founder settings together.
             cells,
+            rules: program,
+            measurements,
             // Carry run settings and conditions alongside their referenced declarations.
             experiment,
         },

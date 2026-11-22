@@ -12,7 +12,7 @@ cargo run --locked --release -p somasim-cli -- validate crates/language/examples
 cargo run --locked --release -p somasim-cli -- run crates/language/examples/founder.soma runs/founder-soma --condition standard
 ```
 
-The runtime archives the original text in `inputs/model.soma` and records `language_version` in `run.json`. The [coupled execution fixture](../../tests/fixtures/language/coupled.soma) exercises named fields and fixed cell behaviors. The executable subset accepts literal quantities, box and sphere regions, and environmental counts of named populations. It uses the existing positional contact solver. Explicit physical force coefficients, general rules, parameters and expressions, containment, and custom measurement output require further work.
+The runtime archives the original text in `inputs/model.soma` and records `language_version` in `run.json`. The [coupled fixture](../../tests/fixtures/language/coupled.soma) exercises named fields and fixed cell behaviors. The [measurement fixture](../../tests/fixtures/language/measurements.soma) exercises typed state, rule inheritance, containment, and completed-state observations. Explicit physical force coefficients, timed delivery, and recruitment remain separate milestones.
 
 The CLI renders lexer, parser, and lowering diagnostics with Miette in both `validate` and `run`. Recovered parser errors appear in source order. When a structural error invalidates a statement, the parser skips its indented children and resumes at a sibling or enclosing block. Duplicate assignments and declarations label the conflicting line and the original occurrence. Both locations are half-open UTF-8 byte ranges in the same model file, available to the future Monaco adapter. Lowering begins only after the source passes lexical and structural checks. The lexer and lowering still report one error at a time.
 
@@ -135,7 +135,7 @@ population. The cylinder represents a static source footprint. Blood flow
 requires a separate transport mechanism. Regional counts use agent centers
 from the completed snapshot.
 
-## Proposed agent rule execution
+## Authored agent rule execution
 
 The [general biology sketch](../../crates/language/examples/general-biology-design.soma)
 expresses an agent's local observations, decisions, and actions. For this proposed
@@ -208,13 +208,20 @@ That model permits history-dependent and nondeterministic environments, and
 does not prescribe the snapshot or conflict policy above. Agent memory must be
 represented explicitly in state when a rule depends on past observations.
 
-These are future rule-language semantics. The current core implements its
-documented fixed mechanisms and does not yet implement general rules,
-containment, or user-defined agent state.
-
-In proposed rule syntax, `Release amount Of field` stages an amount added
+In rule syntax, `Release amount Of field` stages an amount added
 to the local field node. This represents production or secretion, with the
 model responsible for its source. `Release target` stages release of an
 identified contained agent. The type and units of the arguments determine which
-form applies. Existing fixed field secretion is implemented by the core;
-general rule actions and contained-agent release still need implementation.
+form applies.
+
+## Measurements
+
+```soma
+MEASUREMENTS:
+    Count receivers In tissue
+    Mean cue In tissue
+```
+
+`Count` accepts a named founder population or a type including its descendants. `In Environment` selects free agents, and a named region tests the center of each free agent against its inclusive surface. `In Contents(host)` selects the direct contents of all live containers of the named type or its descendants. In each scope, optional `Where` applies a typed Boolean expression to each selected agent's completed state. Use `target exists` to guard optional handles in rules; in measurements, a comparison involving an absent handle evaluates to false.
+
+`Mean` averages field concentrations at lattice nodes in the named region with equal weights, including nodes on the region surface. An empty mask produces a missing value. Saved samples appear at the same steps and times as the cell and field exports. Studio reads the saved series in declaration order, including when reopening a run. [Executable example](../../tests/fixtures/language/measurements.soma)

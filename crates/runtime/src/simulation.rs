@@ -1,7 +1,7 @@
 //! Resolves a validated biological model and samples the simulation for output.
 
 use crate::{
-    Record,
+    Record, authored, measurements,
     results::{self, Cell, Frame},
     vtk::{Series, write_cells, write_field, write_regions},
 };
@@ -88,22 +88,33 @@ pub(crate) fn initial_world(
     // Resolve the selected condition once for population overrides and field supplies.
     let condition = &model.experiment.conditions[condition_index];
     let dt = model.experiment.time_step_min;
-    let populations = model
+    let named_populations = model.cells.populations.len();
+    let created = authored::creation_types(model);
+    let mut slots: Vec<_> = model
         .cells
         .populations
         .iter()
         .map(|population| {
-            let (type_index, cell) = model
+            let ty = model
                 .cells
                 .types
                 .iter()
-                .enumerate()
-                .find(|(_, cell)| cell.id == population.cell_type)
-                .expect("validated cell type reference");
+                .position(|ty| ty.id == population.cell_type)
+                .expect("validated founder type");
+            (ty, Some(population))
+        })
+        .collect();
+    slots.extend(created.iter().copied().map(|ty| (ty, None)));
+    let bounds = model.environment.bounds_um.map(f64::from);
+    let center = [(bounds[0] + bounds[1]) * 0.5; 3];
+    let populations = slots
+        .iter()
+        .map(|&(type_index, population)| {
+            let cell = &model.cells.types[type_index];
             Population {
-                count: population.count,
-                center_um: population.center_um,
-                radius_um: population.radius_um,
+                count: population.map_or(0, |population| population.count),
+                center_um: population.map_or(center, |population| population.center_um),
+                radius_um: population.map_or(0.0, |population| population.radius_um),
                 diameter_um: cell.diameter_um,
                 growth_um3_per_step: cell.growth_um3_per_min * dt,
                 divide_at_um: cell.divide_at_um,
@@ -143,13 +154,11 @@ pub(crate) fn initial_world(
                         .get(&cell.id)
                         .copied()
                         .unwrap_or(rule.kill_probability),
-                    target_populations: model
-                        .cells
-                        .populations
+                    target_populations: slots
                         .iter()
                         .enumerate()
-                        .filter_map(|(index, candidate)| {
-                            (candidate.cell_type == rule.target_type)
+                        .filter_map(|(index, (ty, _))| {
+                            (model.cells.types[*ty].id == rule.target_type)
                                 .then_some(PopulationId::from_index(index))
                         })
                         .collect(),
@@ -168,7 +177,6 @@ pub(crate) fn initial_world(
             }
         })
         .collect::<Vec<_>>();
-    let bounds = model.environment.bounds_um.map(f64::from);
     let legacy = model.environment.field.is_some();
     let declarations = model.fields();
     let supplies = model.field_supplies(condition_index);
@@ -239,6 +247,22 @@ pub(crate) fn initial_world(
         fields,
         mechanics,
     )?;
+    let world = if model.rules.types.is_empty() {
+        world
+    } else {
+        let mut creation_slots = vec![None; model.rules.types.len()];
+        for (index, ty) in created.into_iter().enumerate() {
+            creation_slots[ty] = Some(named_populations + index);
+        }
+        world.with_authored(
+            model.rules.clone(),
+            slots.into_iter().map(|(ty, _)| ty).collect(),
+            creation_slots,
+            model.cells.types.iter().map(|ty| ty.diameter_um).collect(),
+            named_populations,
+            dt,
+        )?
+    };
     Ok((world, populations))
 }
 
@@ -253,6 +277,7 @@ pub(crate) fn sample_cells(world: &World) -> Vec<Cell> {
     world
         .cells()
         .iter()
+        .filter(|cell| world.agent_container(cell.id).is_none())
         .map(|cell| Cell {
             id: Some(cell.id),
             position_um: cell.position_um,
@@ -376,9 +401,14 @@ pub(crate) fn run(
             }),
         )?;
         // Identify the failed export stage even when a system I/O error omits the path.
-        let mut output =
-            results::Writer::new(root, record, if legacy { &[] } else { declarations })
-                .context("creating scientific results")?;
+        let observations = measurements::plan(model, &world);
+        let mut output = results::Writer::new(
+            root,
+            record,
+            if legacy { &[] } else { declarations },
+            measurements::definitions(model),
+        )
+        .context("creating scientific results")?;
         let directory = root.join("vtk");
         // Reserve the directory before any VTK file is published.
         fs::create_dir(&directory).context("creating VTK output directory")?;
@@ -460,8 +490,9 @@ pub(crate) fn run(
                             .collect()
                     },
                     cells: sample_cells(&world),
+                    agents: authored::sample(&world, model),
                 };
-                output.frame(&frame)?;
+                output.frame(&frame, observations.sample(&world)?)?;
                 let name = format!("cells-{step}.vtp");
                 write_cells(&directory.join(&name), &frame)?;
                 series.frame(frame.time_min, &name)?;

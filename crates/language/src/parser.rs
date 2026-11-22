@@ -169,7 +169,19 @@ fn statement(
             body: Body::Block(block(lines, child_indent, depth + 1, diagnostics)),
         })
     // Split once so lowering can interpret the entire right-hand value.
-    } else if let Some((raw_key, rest)) = line.text.split_once(symbol::ASSIGN) {
+    } else if let Some(index) = line
+        .text
+        .match_indices(symbol::ASSIGN)
+        .find_map(|(index, _)| {
+            let before = &line.text[..index];
+            let after = &line.text[index + symbol::ASSIGN.len_utf8()..];
+            (!before.ends_with([symbol::ASSIGN, symbol::BANG, symbol::LESS, symbol::GREATER])
+                && !after.starts_with(symbol::ASSIGN))
+            .then_some(index)
+        })
+    {
+        let (raw_key, assignment) = line.text.split_at(index);
+        let rest = &assignment[symbol::ASSIGN.len_utf8()..];
         // Whitespace around a key is layout and cannot change its identity.
         let key = raw_key.trim();
         // Exclude padding after the delimiter from the eventual value span.

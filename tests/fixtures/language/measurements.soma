@@ -1,0 +1,90 @@
+# A sterile tracer fixture verifies field exchange, lifecycle and nested measurements.
+PARAMETERS:
+    grid_size = 5
+    take_amount = 0.004 fmol
+
+ENVIRONMENT:
+    Bounds = [-20, 20] um
+
+    Region tissue = Box:
+        Min = [-5, -5, -5] um
+        Max = [5, 5, 5] um
+
+    Region between_nodes = Box:
+        Min = [1, 1, 1] um
+        Max = [2, 2, 2] um
+
+    Field cue:
+        Resolution = grid_size
+        Diffusion = 0 um2/min
+        Decay = 0 1/min
+        Boundary = @ZeroFlux
+
+AGENT tag:
+    Diameter = 1 um
+
+AGENT marker:
+    Diameter = 1 um
+    State:
+        released = false
+    Rule tag_creation:
+        On Creation:
+            Create tag In Contents
+    Rule mark_release:
+        On Release:
+            Set State(released) = true
+
+CELL host_base:
+    Abstract = true
+    Diameter = 2 um
+    State:
+        ready = false
+        store = 0 fmol
+    Rule initialize:
+        On Creation:
+            Set State(ready) = false
+
+CELL host EXTENDS host_base:
+    Override Rule initialize:
+        On Creation:
+            Set State(ready) = true
+            Create marker In Contents
+            Take take_amount From cue Into State(store)
+
+    # The second write conflicts. Neither this group's withdrawal nor the first write commits.
+    Rule conflicting:
+        On Creation:
+            Take take_amount From cue
+            Set State(ready) = false
+
+    Rule release_marker:
+        Observe:
+            target = Contained(marker)
+        When Age >= 1 min And State(ready) And target exists:
+            Chance 1:
+                Release target
+
+POPULATION receivers OF host:
+    Count = 1
+    Center = [0, 0, 0] um
+    Radius = 0 um
+
+EXPERIMENT:
+    Seed = 42
+    Threads = 1
+    TimeStep = 1 min
+    Steps = 3
+    SnapshotInterval = 1
+
+CONDITION standard:
+    For cue:
+        Initial = 20 uM
+
+MEASUREMENTS:
+    Count receivers In tissue
+    Mean cue In tissue
+    Count host_base In Environment Where State(ready)
+    Count marker In Contents(host)
+    Count marker In Environment Where State(released)
+    Count tag In Contents(marker)
+    Mean cue In between_nodes

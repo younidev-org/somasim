@@ -107,12 +107,7 @@ impl ModelInput {
         // Preview only assembles data in memory, so it never reserves a run directory.
         Ok(PlacementPreview {
             cells: simulation::sample_cells(&world),
-            populations: model
-                .cells
-                .populations
-                .iter()
-                .map(|entry| entry.id.clone())
-                .collect(),
+            populations: crate::authored::population_names(&model),
             regions: model.environment.regions.clone(),
         })
     }

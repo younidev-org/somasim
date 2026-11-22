@@ -8,6 +8,7 @@
 //! the value, child statement, or enclosing block that best identifies a failure.
 
 // Keep source spans through literal conversion and report failures at the useful location.
+use super::expression::{self, Parameters};
 use crate::{
     Diagnostic,
     ast::{Body, Node},
@@ -24,6 +25,7 @@ pub(super) struct Section<'a> {
     pub anchor: &'a Node,
     /// Accepted immediate children in source order. Nested contents are checked separately.
     pub items: &'a [Node],
+    pub params: &'a Parameters,
 }
 
 // Keep shape and typed reads together so mechanism-specific lowerers share diagnostics.
@@ -33,6 +35,7 @@ impl<'a> Section<'a> {
     /// lowerers for complete head and body validation.
     ///
     /// # Parameters
+    /// - `params`: Resolved compile-time parameter values.
     /// - `node`: Parsed node expected to contain a block.
     /// - `keys`: Complete names of accepted assignments, each allowed once.
     /// - `blocks`: Accepted first words of nested block headings.
@@ -43,7 +46,12 @@ impl<'a> Section<'a> {
     /// # Errors
     /// Reports a non-block node, repeated assignment, or child outside the accepted
     /// shape or name list. Repeated assignments label the first occurrence as well.
-    pub fn checked(node: &'a Node, keys: &[&str], blocks: &[&str]) -> Result<Self, Diagnostic> {
+    pub fn checked(
+        params: &'a Parameters,
+        node: &'a Node,
+        keys: &[&str],
+        blocks: &[&str],
+    ) -> Result<Self, Diagnostic> {
         // Reject an assignment or bare statement before trying to inspect children.
         let items = Self::body(node)?;
         // Remember the first assignment node so duplicate errors can label both locations.
@@ -74,6 +82,7 @@ impl<'a> Section<'a> {
             anchor: node,
             // Preserve source traversal order for nested declarations and use-site errors.
             items,
+            params,
         })
     }
 
@@ -158,7 +167,7 @@ impl<'a> Section<'a> {
     /// Reports a missing assignment, malformed literal, or incompatible unit.
     pub fn number(self, name: &str, unit: Unit) -> Result<f64, Diagnostic> {
         // Apply the same literal conversion and span selection used by optional properties.
-        self.required(name, |node| number(node, unit))
+        self.required(name, |node| number(node, unit, self.params))
     }
 
     /// Read a literal when present, leaving the default to the calling mechanism.
@@ -176,7 +185,9 @@ impl<'a> Section<'a> {
     /// Reports an invalid supplied value.
     pub fn optional(self, name: &str, unit: Unit) -> Result<Option<f64>, Diagnostic> {
         // Separate omission from a conversion error so defaults apply only to omission.
-        self.find(name).map(|node| number(node, unit)).transpose()
+        self.find(name)
+            .map(|node| number(node, unit, self.params))
+            .transpose()
     }
 
     /// Read a fixed-size vector or pair in canonical units when the model stores
@@ -197,18 +208,10 @@ impl<'a> Section<'a> {
         self.required(name, |node| {
             // Keep the right-hand span so vector syntax errors point at the supplied value.
             let (text, span) = value(node)?;
-            // Convert all components with one unit and require the model's fixed arity.
-            vector(text, unit).ok_or_else(|| {
-                // Use a single diagnostic for failures in vector shape, values, and dimension.
-                Diagnostic::new(
-                    // Match the scalar conversion's stable code for literal failures.
-                    "INVALID_UNIT",
-                    // A present vector can be labeled more narrowly than its enclosing block.
-                    span,
-                    // Include the expected arity so the author can distinguish pairs from vectors.
-                    format!("expected {N} components and a compatible unit for {name}"),
-                )
-            })
+            if let Some(literal) = vector(text, unit) {
+                return Ok(literal);
+            }
+            expression::vector(text, span, unit, self.params)
         })
     }
 
@@ -230,7 +233,7 @@ impl<'a> Section<'a> {
         // Use the shared missing-property diagnostic before interpreting the number.
         self.required(name, |node| {
             // Counts accept the numeric literal grammar with no physical suffix.
-            let count = number(node, Unit::Scalar)?;
+            let count = number(node, Unit::Scalar, self.params)?;
             // Both u32 bounds are exact in f64. Check the range and fraction before casting.
             if (0.0..=f64::from(u32::MAX)).contains(&count) && count.fract() == 0.0 {
                 // The checked cast preserves the parsed value without truncation or saturation.
@@ -283,21 +286,12 @@ pub(super) fn value(node: &Node) -> Result<(&str, std::ops::Range<usize>), Diagn
 ///
 /// # Errors
 /// Reports a missing assignment form, malformed literal, or incompatible unit.
-pub(super) fn number(node: &Node, unit: Unit) -> Result<f64, Diagnostic> {
-    // Extract the right-hand span so the converter can report a precise value error.
+pub(super) fn number(node: &Node, unit: Unit, params: &Parameters) -> Result<f64, Diagnostic> {
     let (text, span) = value(node)?;
-    // Reject unsupported expression syntax and dimensions before storing the value.
-    quantity(text, unit).ok_or_else(|| {
-        // Report a conversion failure only when an assignment supplied text to convert.
-        Diagnostic::new(
-            // Use the same stable diagnostic family as vector conversion.
-            "INVALID_UNIT",
-            // Highlight the literal and its suffix rather than the property name.
-            span,
-            // Name the property whose schema determines the required dimension.
-            format!("expected a literal with compatible units for {}", node.head),
-        )
-    })
+    if let Some(literal) = quantity(text, unit) {
+        return Ok(literal);
+    }
+    expression::scalar(text, span, expression::property_dimension(unit), params)
 }
 
 /// Read the first word when choosing a lowering rule. The selected rule must

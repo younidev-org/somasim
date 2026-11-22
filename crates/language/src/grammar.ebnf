@@ -39,7 +39,7 @@ cell_item      = agent_item
                | division | chemotaxis | interaction | field_rule
                | field_hazard | division_transition ;
 state          = "State", ":", NEWLINE, INDENT, { binding }, DEDENT ;
-rule           = "Rule", name, ":", NEWLINE, INDENT, (rule_body | lifecycle), DEDENT ;
+rule           = [ "Override" ], "Rule", name, ":", NEWLINE, INDENT, (rule_body | lifecycle), DEDENT ;
 rule_body      = [ observe ], statements ;
 lifecycle      = "On", ("Division" | "Creation" | "Release"), ":", NEWLINE,
                  INDENT, rule_body, DEDENT ;

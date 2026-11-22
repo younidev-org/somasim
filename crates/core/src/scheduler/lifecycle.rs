@@ -81,7 +81,12 @@ pub(super) fn move_grow_and_divide(
 ///
 /// # Returns
 /// Updates the center in place.
-fn move_cell(cell: &mut Cell, effect: &ActiveEffects, bounds_um: [f64; 2], rng: &mut SmallRng) {
+pub(super) fn move_cell(
+    cell: &mut Cell,
+    effect: &ActiveEffects,
+    bounds_um: [f64; 2],
+    rng: &mut SmallRng,
+) {
     // Consume a random movement sample only for enabled motion.
     if effect.movement_um > 0.0 || effect.directed_um != [0.0; 3] {
         // Use the same center bounds along all three axes.
@@ -113,7 +118,12 @@ fn move_cell(cell: &mut Cell, effect: &ActiveEffects, bounds_um: [f64; 2], rng: 
 ///
 /// # Returns
 /// Active daughter with the same population and its assigned volume and center.
-fn divide(cell: &mut Cell, id: u64, rule: Option<DivisionRule>, rng: &mut SmallRng) -> Cell {
+pub(super) fn divide(
+    cell: &mut Cell,
+    id: u64,
+    rule: Option<DivisionRule>,
+    rng: &mut SmallRng,
+) -> Cell {
     // Select placement from the configured policy while preserving its draw order.
     let (position_um, daughter_volume) = match rule {
         // Explicit events use the configured ratio and placement policy.

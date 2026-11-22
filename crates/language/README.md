@@ -5,8 +5,8 @@ Each project keeps its model declarations in one `.soma` document.
 The CLI runs the standalone subset beginning with declarations, as shown
 by [founder division](examples/founder.soma) and the
 [coupled execution fixture](../../tests/fixtures/language/coupled.soma).
-Run metadata records the language version. The general agent rule engine and
-some authoring constructs remain implementation targets. See the
+Run metadata records the language version. The standalone path also accepts
+typed parameters, agent definitions, and authored rules. See the
 [execution guide](../../docs/development/soma-language.md#run-the-standalone-slice).
 
 - [Tissue repair feature case](examples/tissue-repair.soma)
@@ -42,14 +42,15 @@ accepted.
 `AGENT` is the common agent declaration. `CELL` adds native cell mechanisms.
 Use cell declarations for growth, division, chemotaxis, field response, and
 interaction settings. Both declarations accept state and rules.
-Each declaration can use one `EXTENDS parent`. A parent must be a compatible
-agent type, and inheritance cycles are invalid. Children inherit parent
-properties and rules. `Abstract` applies only to its own declaration and
+Each declaration can use one `EXTENDS parent`. An `AGENT` can extend an
+`AGENT`. A `CELL` can extend either kind. Inheritance cycles are invalid.
+Children inherit native properties, state, and rules. An assignment in the
+child replaces the inherited property or supplies a new default for the same
+state type. Use `Override Rule name:` to replace an inherited rule in its
+existing position. New state slots and rules follow inherited ones in
+declaration order. `Abstract` applies only to its own declaration and
 defaults to `false`. Populations, creation actions, and division transitions
-must instantiate concrete types. A child can explicitly override a property or named rule.
-Reject duplicate definitions without an explicit override and incompatible
-property types. The override spelling remains to be defined. Further native
-biological categories need their own defined properties before being exposed.
+instantiate concrete types.
 
 `POPULATION particles OF virus:` identifies the type instantiated by a named
 population. The same type can have several populations. `Region` on a
@@ -71,10 +72,12 @@ available where applicable in rules and agent measurement filters.
 
 `Field(oxygen)` samples the local concentration. `State(infected)` reads the
 acting agent's state. `Observe` optionally binds rule-local observations.
-`Nearest(type, distance)` returns an optional target, with stable-ID tie
-breaking. A list of types may replace one type. `Contained(type)`
-selects the direct contained agent with the lowest stable ID. Existence must be checked before
-using a potentially absent target.
+`Nearest(type, distance)` returns an optional target among agents in the
+environment, with stable-ID tie breaking. A list of types may replace one
+type. Both `Nearest` and `Contained` include descendants of named types.
+`Contained(type)` selects the direct contained agent with the lowest stable
+ID. Before using a target in an action, guard its observation with
+`When target exists:` or a Boolean condition that implies its existence.
 `Inside()` is true when the acting agent has a container.
 `Inside(type)` checks whether its immediate container matches the named
 type or a descendant. `Gradient(field)` returns the local concentration
@@ -142,7 +145,7 @@ Resolve withdrawals in stable agent order, with each agent's built-in field
 exchange before its authored action groups. Withdrawals receive at most the
 remaining local amount. An accepted `Remove` or `Rupture` cancels pending
 movement, growth, and division for the removed agent. See the
-[proposed phase order](../../docs/development/soma-language.md#proposed-agent-rule-execution).
+[proposed phase order](../../docs/development/soma-language.md#authored-agent-rule-execution).
 
 A contained agent keeps its identity and can evaluate rules, grow, and divide.
 Its daughters enter the same container. It observes the outermost container's
@@ -234,8 +237,8 @@ seed overrides, and disabled recruitment. A seed override changes only its
 listed properties. Schedules, delivery, and recruitment
 follow the semantics in the language development guide.
 
-Models can declare reusable measurements. Experiments and Studio can select
-which to record. Measurements use `Count type In Environment`,
+Models can declare measurements. Runs record every declaration in source order,
+and Studio can select which series to combine in charts. Measurements use `Count type In Environment`,
 `Count type In Contents(container_type)`, `Count type In region`, or
 `Mean field In region`. A regional count includes environmental agents
 whose centers lie in the named region at measurement time.

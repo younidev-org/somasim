@@ -50,6 +50,8 @@ pub struct Colony {
     bounds_um: [f64; 2],
     /// Run-local random state shared by seeding and all stochastic step phases.
     rng: SmallRng,
+    /// Additional authored state exists only when a program needs it.
+    pub(super) authored: Option<scheduler::authored::Program>,
 }
 
 // Expose initialization and stepping while keeping mutable state owned by the colony.
@@ -80,6 +82,8 @@ impl Colony {
             bounds_um,
             // Widen the input seed without changing its value.
             rng: SmallRng::seed_from_u64(u64::from(seed)),
+            // Keep the fixed-rule path independent of authored state allocations.
+            authored: None,
         };
         // Bind both the founders and their rules to the same declaration slot.
         for (index, population) in populations.iter().enumerate() {
@@ -208,6 +212,41 @@ impl Colony {
             // Forward timings without changing phase order.
             observe,
         )
+    }
+
+    /// Advance the optional authored program at the world's starting step index.
+    ///
+    /// # Parameters
+    /// - `fields`: Field grids owned by the world.
+    /// - `mechanics`: The selected contact integration policy.
+    /// - `step`: The last committed step.
+    /// - `observe`: Phase-duration observer.
+    ///
+    /// # Errors
+    /// Propagates planning failures without changing the committed generation.
+    pub(super) fn step_world(
+        &mut self,
+        fields: &mut [Option<ScalarField>],
+        mechanics: Option<SphericalMechanics>,
+        step: u32,
+        observe: &mut dyn FnMut(crate::StepPhase, std::time::Duration),
+    ) -> Result<()> {
+        // Choose the added transaction only when an authored state layout exists.
+        if let Some(program) = &mut self.authored {
+            scheduler::authored::step(
+                &mut self.agents,
+                program,
+                &self.rules,
+                fields,
+                self.bounds_um,
+                mechanics,
+                &mut self.rng,
+                step,
+                observe,
+            )
+        } else {
+            self.step_with_mechanics(fields, mechanics, observe)
+        }
     }
 }
 

@@ -22,7 +22,9 @@ use std::{
 };
 mod authoring;
 mod playback;
+mod screenshot;
 use playback::{playback_assets, playback_dataset};
+use screenshot::save_screenshot;
 
 use authoring::{preview_model, validate_model};
 use tauri::{AppHandle, Manager, State, Theme, WebviewWindow};
@@ -351,6 +353,7 @@ fn main() {
             snapshot,
             playback_assets,
             playback_dataset,
+            save_screenshot,
             open_exports
         ])
         .on_window_event(|window, event| {

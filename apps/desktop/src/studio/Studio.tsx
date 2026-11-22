@@ -128,7 +128,8 @@ export function Studio() {
     </header>
     <main className="workbench">
       <EditorWorkspace project={project} visible={editing} mounted={editorMounted} theme={theme} readOnly={busy} onEdit={editSource} />
-      <SimulationWorkspace run={run} visible={!editing} theme={theme} skybox={skybox} />
+      <SimulationWorkspace run={run} visible={!editing} theme={theme} skybox={skybox} onDialogChange={setModalOpen}
+        onScreenshotSaved={() => { setError(""); setNotice("Screenshot saved."); }} />
     </main>
     <footer className="status-bar">
       <span role="status" className={`status ${phase ?? run.status ?? ""}`}>{phase ?? run.status ?? (run.active ? "preparing" : "ready")}</span>

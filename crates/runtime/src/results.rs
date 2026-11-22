@@ -57,6 +57,9 @@ pub struct Frame {
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub field_ranges_um: BTreeMap<String, [f64; 2]>,
     pub cells: Vec<Cell>,
+    /// Authored type, containment, and state records for all live agents.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub agents: Vec<crate::authored::AgentDetails>,
 }
 
 /// Counts and field summary for one frame.
@@ -71,6 +74,16 @@ pub struct Snapshot {
     pub field_range_um: Option<[f64; 2]>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub field_ranges_um: BTreeMap<String, [f64; 2]>,
+    /// Values in the index's declaration order. A null represents an empty scope.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub measurements: Vec<Option<f64>>,
+}
+
+/// Stable label and display unit for one authored result column.
+#[derive(Debug, Deserialize, Serialize)]
+pub struct MeasurementSeries {
+    pub label: String,
+    pub unit: String,
 }
 
 /// Snapshot order and population names shared by the CLI and desktop.
@@ -81,6 +94,8 @@ pub struct Results {
     pub schema_version: u32,
     pub populations: Vec<String>,
     pub snapshots: Vec<Snapshot>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub measurements: Vec<MeasurementSeries>,
 }
 
 impl Results {
@@ -108,7 +123,23 @@ impl Results {
             version.schema_version
         );
         // Version one can deserialize both tagged and historical untagged indexes.
-        serde_json::from_slice(&bytes).with_context(|| format!("reading {}", path.display()))
+        let results: Self = serde_json::from_slice(&bytes)
+            .with_context(|| format!("reading {}", path.display()))?;
+        ensure!(
+            results
+                .snapshots
+                .iter()
+                .all(
+                    |sample| sample.measurements.len() == results.measurements.len()
+                        && sample
+                            .measurements
+                            .iter()
+                            .flatten()
+                            .all(|value| value.is_finite())
+                ),
+            "inconsistent measurement series in result index"
+        );
+        Ok(results)
     }
 }
 
@@ -128,6 +159,7 @@ impl Writer {
         root: &Path,
         record: &Record,
         fields: &[somasim_model::Field],
+        measurements: Vec<MeasurementSeries>,
     ) -> Result<Self> {
         let path = root.join("results");
         fs::create_dir(&path)?;
@@ -153,6 +185,7 @@ impl Writer {
                 schema_version: SCHEMA_VERSION,
                 populations: record.populations.clone(),
                 snapshots: Vec::new(),
+                measurements,
             },
         })
     }
@@ -160,8 +193,13 @@ impl Writer {
     /// Write one completed frame and its population summary. Call in increasing sampled-step
     /// order with the declared field ranges, so playback and CSV counts describe the same cell
     /// state and time.
-    pub(crate) fn frame(&mut self, frame: &Frame) -> Result<()> {
+    pub(crate) fn frame(&mut self, frame: &Frame, measurements: Vec<Option<f64>>) -> Result<()> {
         let step = frame.step;
+        ensure!(
+            measurements.len() == self.results.measurements.len()
+                && measurements.iter().flatten().all(|value| value.is_finite()),
+            "invalid measurements at step {step}"
+        );
         for &[min, max] in frame
             .field_range_um
             .iter()
@@ -207,6 +245,7 @@ impl Writer {
             arrested,
             field_range_um: frame.field_range_um,
             field_ranges_um: frame.field_ranges_um.clone(),
+            measurements,
         });
         Ok(())
     }

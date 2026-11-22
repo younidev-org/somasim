@@ -7,7 +7,9 @@
 
 // Use the same name, reference, shape, and diagnostic helpers as other declarations.
 use super::{
-    DeclarationSpans, at, keyword, name, named, reference,
+    DeclarationSpans, at,
+    expression::{self, Parameters},
+    keyword, name, named, reference,
     section::{Section, unsupported, value},
 };
 // Read parsed children and convert authored literal units through the language schema.
@@ -31,6 +33,7 @@ use somasim_model::{
 /// - `id`: Cell type name already checked and reserved by the caller.
 /// - `fields`: Declared fields in model order, available to chemotaxis and responses.
 /// - `types`: Complete cell type namespace, including forward contact targets.
+/// - `params`: Compile-time parameters in canonical model units.
 ///
 /// # Returns
 /// A shared cell type with all distances in µm and volume growth in µm³/min.
@@ -43,9 +46,11 @@ pub(super) fn cell(
     id: &str,
     fields: &[Field],
     types: &DeclarationSpans,
+    params: &Parameters,
 ) -> Result<CellType, Diagnostic> {
     // Check child forms before extracting properties so unfamiliar behavior fails at its source.
     let scope = Section::checked(
+        params,
         // Retain the declaration as the anchor for any missing property.
         node,
         &[
@@ -126,7 +131,7 @@ pub(super) fn cell(
                 // Restrict the block to the ratio and direction that the model can represent.
                 let block =
                     // Validate the block before looking for optional settings.
-                    Section::checked(item, &[word::DAUGHTER_TO_PARENT_RATIO, word::AXIS], &[])?;
+                    Section::checked(params, item, &[word::DAUGHTER_TO_PARENT_RATIO, word::AXIS], &[])?;
                 // A fixed world-space direction is optional for each type.
                 let axis = block
                     // Check for presence so omission retains the seeded isotropic direction.
@@ -150,7 +155,8 @@ pub(super) fn cell(
             // Chemotaxis needs a scalar field to provide the direction of movement.
             word::CHEMOTAXIS => {
                 // Only the field name and per-step displacement are defined for this behavior.
-                let block = Section::checked(item, &[word::FIELD, word::MOVEMENT_PER_STEP], &[])?;
+                let block =
+                    Section::checked(params, item, &[word::FIELD, word::MOVEMENT_PER_STEP], &[])?;
                 // Require the field property and retain its node for reference diagnostics.
                 let field_key = block.required(word::FIELD, Ok)?;
                 // Use the literal field name as the lookup key.
@@ -178,6 +184,7 @@ pub(super) fn cell(
             word::INTERACTION => {
                 // Reject extra settings before extracting the supported contact rule.
                 let block = Section::checked(
+                    params,
                     // Anchor missing contact properties to this block.
                     item,
                     // The engine needs a target, search distance, and probability.
@@ -213,7 +220,9 @@ pub(super) fn cell(
             // A field-rule head includes a name, so its leading keyword selects the schema.
             _ if keyword(item) == word::FIELD_RULE => {
                 // Append the checked rule so later validation sees the authored sequence.
-                model.field_rules.push(field_rule(item, rule_name, fields)?);
+                model
+                    .field_rules
+                    .push(field_rule(item, rule_name, fields, params)?);
             }
             // Reject any block whose complete head cannot configure a supported behavior.
             _ => return Err(unsupported(item)),
@@ -231,6 +240,7 @@ pub(super) fn cell(
 /// - `node`: Rule head and child properties associated with one field.
 /// - `field`: Field name parsed from the rule heading.
 /// - `fields`: Declared fields in model order, used to check the rule's target.
+/// - `params`: Compile-time parameters in canonical model units.
 ///
 /// # Returns
 /// A response with each supplied exchange expressed in µM/min or fmol/min
@@ -239,7 +249,12 @@ pub(super) fn cell(
 /// # Errors
 /// Reports an unknown field name, unsupported or duplicate properties, or
 /// incompatible units.
-fn field_rule(node: &Node, field: &str, fields: &[Field]) -> Result<FieldResponse, Diagnostic> {
+fn field_rule(
+    node: &Node,
+    field: &str,
+    fields: &[Field],
+    params: &Parameters,
+) -> Result<FieldResponse, Diagnostic> {
     // Check the field name while the response block can still label the use site.
     reference(
         // Anchor an unknown target to the block that names it.
@@ -253,6 +268,7 @@ fn field_rule(node: &Node, field: &str, fields: &[Field]) -> Result<FieldRespons
     )?;
     // Only literal exchange rates and concentration thresholds lower into a field response.
     let scope = Section::checked(
+        params,
         // Use this rule as the source anchor for the checked block.
         node,
         &[
@@ -277,27 +293,33 @@ fn field_rule(node: &Node, field: &str, fields: &[Field]) -> Result<FieldRespons
         };
         // Keep the original value range for a dimension or literal error.
         let (text, span) = value(item)?;
-        // Preserve which dimension was supplied so validation can use grid node volume.
-        let rates = [
-            // The concentration slot already describes a change per minute at a node.
-            quantity(text, Unit::ConcentrationRate),
-            // The amount slot needs conversion using the node volume.
-            quantity(text, Unit::AmountRate),
-        ];
-        // Unit spellings distinguish the dimensions, so both slots can be empty only on failure here.
-        if rates == [None; 2] {
-            // Mark the supplied literal when neither exchange dimension was valid.
-            return Err(Diagnostic::new(
-                // Use the same stable code as the other incompatible-unit paths.
-                "INVALID_UNIT",
-                // Highlight the exact rate text.
-                span,
-                // Name the property and both allowed rate dimensions.
-                format!("expected concentration or amount per time for {key}"),
-            ));
+        // Keep fixed literal conversion bit-for-bit compatible, then resolve a
+        // general expression only once so contextual diagnostics survive.
+        if let Some(rate) = quantity(text, Unit::ConcentrationRate) {
+            return Ok([Some(rate), None]);
         }
-        // Return the two slots in concentration-then-amount order.
-        Ok(rates)
+        if let Some(rate) = quantity(text, Unit::AmountRate) {
+            return Ok([None, Some(rate)]);
+        }
+        let rate = expression::initializer(item, params)?;
+        use somasim_model::rules::{Value, ValueType};
+        match (rate.value, rate.ty) {
+            (Value::Scalar(rate), ValueType::Scalar(dimension))
+                if dimension == expression::property_dimension(Unit::ConcentrationRate) =>
+            {
+                Ok([Some(rate), None])
+            }
+            (Value::Scalar(rate), ValueType::Scalar(dimension))
+                if dimension == expression::property_dimension(Unit::AmountRate) =>
+            {
+                Ok([None, Some(rate)])
+            }
+            _ => Err(Diagnostic::new(
+                "INVALID_UNIT",
+                span,
+                format!("expected concentration or amount per time for {key}"),
+            )),
+        }
     };
     // Keep uptake's optional concentration and amount settings in their respective slots.
     let [consume_um_per_min, consume_fmol_per_min] = exchange(word::CONSUME)?;
@@ -329,6 +351,7 @@ fn field_rule(node: &Node, field: &str, fields: &[Field]) -> Result<FieldRespons
 /// # Parameters
 /// - `node`: `POPULATION name OF type` with literal seeding settings.
 /// - `regions`: Declared regions available to constrain the seed sphere.
+/// - `params`: Compile-time parameters in canonical model units.
 ///
 /// # Returns
 /// The named population, selected type, founder count, and seed sphere in µm.
@@ -336,10 +359,15 @@ fn field_rule(node: &Node, field: &str, fields: &[Field]) -> Result<FieldRespons
 ///
 /// # Errors
 /// Reports malformed headers, unknown regions, and invalid settings.
-pub(super) fn population(node: &Node, regions: &[Region]) -> Result<Population, Diagnostic> {
+pub(super) fn population(
+    node: &Node,
+    regions: &[Region],
+    params: &Parameters,
+) -> Result<Population, Diagnostic> {
     let (id, cell_type) = population_header(node)?;
     // Accept only the literal seed geometry, founder count, and optional region reference.
     let scope = Section::checked(
+        params,
         // Missing seed settings are labeled on the population block.
         node,
         // The sphere is required even when a region is supplied.

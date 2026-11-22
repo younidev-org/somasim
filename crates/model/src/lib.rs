@@ -1,7 +1,12 @@
 //! Typed SomaSim inputs shared by the language, validator, and runtime.
 
+mod measurements;
 mod microenvironment;
 
+/// Compiled authored type definitions and rules.
+pub mod rules;
+
+pub use measurements::{CountScope, CountTarget, Measurement, MeasurementKind};
 pub use microenvironment::Region;
 
 use anyhow::Result;
@@ -13,7 +18,11 @@ use std::collections::BTreeMap;
 pub struct Model {
     pub environment: Environment,
     pub cells: Cells,
+    /// Authored types and rule instructions aligned with the native type table.
+    pub rules: rules::RuleProgram,
     pub experiment: Experiment,
+    /// Ordered observations requested at completed result samples.
+    pub measurements: Vec<Measurement>,
 }
 
 /// A cube with the same lower and upper bound on all three axes.

@@ -18,6 +18,8 @@ export interface Snapshot {
   arrested: number[];
   field_range_um?: [number, number];
   field_ranges_um?: Record<string, [number, number]>;
+  /** Measurements by declaration index. Null means the selected scope supplied no value. */
+  measurements?: (number | null)[];
 }
 
 export interface Results {
@@ -25,6 +27,7 @@ export interface Results {
   schema_version: number;
   populations: string[];
   snapshots: Snapshot[];
+  measurements?: { label: string; unit: "cells" | "µM" }[];
 }
 
 export interface Frame {

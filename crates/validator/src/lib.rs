@@ -1,5 +1,7 @@
 //! Validation of model invariants and the biological simulator's capabilities.
 
+mod authored;
+
 use anyhow::{Result, ensure};
 use somasim_core::diagnostic::DiagnosticCode;
 use somasim_core::limits::{
@@ -116,6 +118,7 @@ pub fn validate(model: Model) -> Result<ValidatedModel> {
         environment,
         cells,
         experiment,
+        ..
     } = &model;
     for (file, version) in [
         ("environment", environment.schema_version),
@@ -628,6 +631,8 @@ pub fn validate(model: Model) -> Result<ValidatedModel> {
             );
         }
     }
+    authored::validate(&model.rules, cells, fields.len(), width)?;
+    authored::measurements(&model, fields.len())?;
     Ok(ValidatedModel {
         model,
         field_supplies,

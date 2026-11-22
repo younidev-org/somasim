@@ -189,18 +189,42 @@ impl ScalarField {
     /// # Returns
     /// Updates the selected node in place unless it lies on a fixed face.
     pub(crate) fn exchange(&mut self, position_um: [f64; 3], consume: f64, secrete: f64) {
-        // Use the observation mapping before checking the boundary policy.
+        // Fixed and authored exchanges use the same writable-node policy.
+        if let Some(index) = self.exchange_node(position_um) {
+            // Limit uptake to available concentration, then deposit secretion.
+            self.values[index] = (self.values[index] - consume).max(0.0) + secrete;
+        }
+    }
+
+    /// Resolve a writable exchange node in array order, using the sensing lookup.
+    ///
+    /// # Parameters
+    /// - `self`: Field whose boundary policy controls writes.
+    /// - `position_um`: Starting position in physical x, y, z order.
+    ///
+    /// # Returns
+    /// The node address, or `None` at a prescribed face.
+    pub(crate) fn exchange_node(&self, position_um: [f64; 3]) -> Option<[usize; 3]> {
+        // Compute the same node used for concentration observations.
         let index = self.node(position_um);
-        // Reject exchange when any index lies on a fixed face.
-        if index
+        index
             // Check all three array axes.
             .into_iter()
             // Allow exchange at sealed faces and protect fixed reservoirs.
             .all(|axis| (self.first_mutable..self.resolution - self.first_mutable).contains(&axis))
-        {
-            // Limit uptake to available concentration, then deposit secretion.
-            self.values[index] = (self.values[index] - consume).max(0.0) + secrete;
-        }
+            .then_some(index)
+    }
+
+    /// Read a node resolved by `exchange_node` when initializing a pending write.
+    pub(crate) fn exchange_value(&self, node: [usize; 3]) -> f64 {
+        // Keep internal indexing out of the scheduler's exchange overlay.
+        self.values[node]
+    }
+
+    /// Publish a previously validated exchange value at a writable node.
+    pub(crate) fn commit_exchange(&mut self, node: [usize; 3], concentration: f64) {
+        // The scheduler validates bounds and finiteness before reaching commit.
+        self.values[node] = concentration;
     }
 }
 

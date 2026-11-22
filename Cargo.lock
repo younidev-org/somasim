@@ -3581,6 +3581,7 @@ dependencies = [
  "ndarray",
  "proptest",
  "rand",
+ "somasim-model",
 ]
 
 [[package]]
