@@ -135,7 +135,7 @@ fn runs_the_division_example_without_external_commands() {
 fn runs_the_tumor_and_immune_model() {
     let tmp = tempfile::tempdir().unwrap();
     let output = tmp.path().join("tumor");
-    let model = include_str!("../../../models/tumor-spheroid/model.soma");
+    let model = include_str!("../../../tests/fixtures/engine/tumor-spheroid/model.soma");
     run_soma(model, output.as_ref(), Some("reduced"));
     let index: Value =
         serde_json::from_slice(&fs::read(output.join("results/index.json")).unwrap()).unwrap();
@@ -153,7 +153,7 @@ fn runs_the_tumor_and_immune_model() {
 #[test]
 fn runs_both_oxygen_supplies_and_exports_the_field() {
     let tmp = tempfile::tempdir().unwrap();
-    let model = include_str!("../../../models/oxygen-spheroid/model.soma");
+    let model = include_str!("../../../tests/fixtures/engine/oxygen-spheroid/model.soma");
     for (condition, supply) in [("normal", 40.0), ("reduced", 8.0)] {
         let output = tmp.path().join(condition);
         run_soma(model, output.as_ref(), Some(condition));
@@ -294,7 +294,7 @@ fn regional_supply_changes_cell_response_in_the_same_model() {
 #[test]
 fn renal_tumor_example_combines_regional_supply_and_immune_killing() {
     let tmp = tempfile::tempdir().unwrap();
-    let model = include_str!("../../../models/renal-tumor/model.soma");
+    let model = include_str!("../../../tests/fixtures/engine/renal-tumor/model.soma");
     for (condition, near_arrested) in [("supplied", false), ("unsupplied", true)] {
         let output = tmp.path().join(condition);
         run_soma(model, output.as_ref(), Some(condition));

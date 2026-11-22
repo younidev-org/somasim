@@ -215,13 +215,30 @@ impl ScalarField {
             .then_some(index)
     }
 
-    /// Read a node resolved by `exchange_node` when initializing a pending write.
+    /// Read the committed concentration as the starting value of an exchange
+    /// overlay. Later writes at the same node use the staged concentration.
+    ///
+    /// # Parameters
+    /// - `self`: Field at the starting observation boundary.
+    /// - `node`: Lattice index in z, y, x order returned by `exchange_node`.
+    ///
+    /// # Returns
+    /// Starting node concentration in µM.
     pub(crate) fn exchange_value(&self, node: [usize; 3]) -> f64 {
         // Keep internal indexing out of the scheduler's exchange overlay.
         self.values[node]
     }
 
-    /// Publish a previously validated exchange value at a writable node.
+    /// Publish an accepted exchange only after planning succeeds. Transport
+    /// uses the resulting concentration when advancing the field.
+    ///
+    /// # Parameters
+    /// - `self`: Field being advanced at the current world boundary.
+    /// - `node`: Writable lattice index in z, y, x order.
+    /// - `concentration`: Finite, nonnegative concentration in µM after exchange.
+    ///
+    /// # Returns
+    /// Replaces the node concentration in place.
     pub(crate) fn commit_exchange(&mut self, node: [usize; 3], concentration: f64) {
         // The scheduler validates bounds and finiteness before reaching commit.
         self.values[node] = concentration;

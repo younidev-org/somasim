@@ -99,10 +99,11 @@ pub(super) fn lower(
                             }
                         }
                         // A selector with no possible live instances still needs a valid predicate.
-                        if predicates.is_empty() {
-                            if let CountTarget::Type(base) = target {
-                                predicate(&expression, span, base)?;
-                            }
+                        if predicates.is_empty()
+                            && let CountTarget::Type(base) = target
+                        {
+                            // The declaration itself supplies state names for an abstract base.
+                            predicate(&expression, span, base)?;
                         }
                     }
                     MeasurementKind::Count {
@@ -121,7 +122,16 @@ pub(super) fn lower(
         .collect()
 }
 
-/// Walk inheritance after the compiler checks that it is acyclic.
+/// Walk the validated inheritance chain to identify each layout needed by a measurement predicate.
+/// The type itself satisfies its selector.
+///
+/// # Parameters
+/// - `program`: Resolved type layouts and parent links.
+/// - `candidate`: Concrete candidate index.
+/// - `base`: Selected type index.
+///
+/// # Returns
+/// Whether the candidate is the selected type or its descendant.
 fn matches_type(program: &RuleProgram, mut candidate: usize, base: usize) -> bool {
     loop {
         if candidate == base {
@@ -134,7 +144,20 @@ fn matches_type(program: &RuleProgram, mut candidate: usize, base: usize) -> boo
     }
 }
 
-/// Resolve spatial and containment scopes in their own namespaces.
+/// Resolve the environment, geometric region, or containment scope in its own namespace. Keep the
+/// result typed so runtime readers cannot confuse a region slot with a type slot.
+///
+/// # Parameters
+/// - `item`: Authored Count statement used for diagnostics.
+/// - `words`: Scope tokens before an optional predicate.
+/// - `regions`: Named regions in declaration order.
+/// - `types`: Agent type table in declaration order.
+///
+/// # Returns
+/// The selected completed-state scope.
+///
+/// # Errors
+/// Reports malformed scope syntax or an unknown region or type.
 fn count_scope(
     item: &Node,
     words: &[&str],
@@ -165,7 +188,20 @@ fn count_scope(
     slot(item, words[0], regions.iter().map(Region::name), "region").map(CountScope::Region)
 }
 
-/// Resolve one source reference to its declaration slot.
+/// Resolve a source name in an ordered measurement namespace. Keep the diagnostic tied to the
+/// statement that needs the reference.
+///
+/// # Parameters
+/// - `item`: Authored measurement location.
+/// - `name`: Identifier to find.
+/// - `names`: Candidate names in runtime slot order.
+/// - `kind`: Namespace description for the diagnostic.
+///
+/// # Returns
+/// Index in the supplied declaration table.
+///
+/// # Errors
+/// Reports an unresolved name.
 fn slot<'a>(
     item: &Node,
     name: &str,

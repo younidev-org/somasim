@@ -1,4 +1,8 @@
 //! Type-check authored expressions and lower names to immutable model slots.
+//!
+//! Static expressions fold before world construction. Runtime expressions retain only
+//! typed observations and canonical quantities, so actor rules and measurements use
+//! the same operator semantics without resolving source names during a time step.
 
 use super::{
     name,
@@ -16,20 +20,35 @@ use somasim_model::{
 };
 use std::{collections::HashMap, ops::Range};
 
+/// Compile-time constants keyed by the authored names available to an expression.
 pub(super) type Parameters = HashMap<String, Constant>;
 
+/// One folded value paired with its physical dimension or primitive type.
 #[derive(Clone, Copy)]
 pub(super) struct Constant {
+    /// Boolean, vector, or scalar already normalized to its canonical units.
     pub value: Value,
+    /// Dimensional metadata retained even when the value is zero.
     pub ty: ValueType,
 }
 
+/// The inferred type remains next to the expression until its caller checks it.
 struct Typed {
+    /// Operations with resolved names and canonical scale conversions.
     expr: Expr,
+    /// Inferred type used to check operator operands and receiving contexts.
     ty: ValueType,
 }
 
 impl Constant {
+    /// Embed an already folded constant in a typed expression. This is how parameter references
+    /// become independent of source name lookups after lowering.
+    ///
+    /// # Parameters
+    /// - `self`: Constant in the engine's canonical units.
+    ///
+    /// # Returns
+    /// A literal expression with its original type and dimensions.
     fn literal(self) -> Typed {
         Typed {
             expr: Expr::Literal(self.value),
@@ -38,8 +57,20 @@ impl Constant {
     }
 }
 
-/// Compile configuration expressions using a forward-resolving parameter namespace.
+/// Collect the complete parameter namespace before resolving any value. This supports forward
+/// references while reporting errors in declaration order.
+///
+/// # Parameters
+/// - `node`: The single parameter block and its ordered bindings.
+///
+/// # Returns
+/// Resolved constants keyed by authored identifiers.
+///
+/// # Errors
+/// Reports malformed bindings, duplicate or missing names, cyclic or over-deep resolution, and
+/// invalid constant expressions.
 pub(super) fn parameters(node: &Node) -> Result<Parameters, Diagnostic> {
+    // Collect every name first so references may point at later declarations.
     let bindings = Section::body(node)?;
     let mut declarations = HashMap::new();
     let mut spans = super::DeclarationSpans::new();
@@ -49,6 +80,7 @@ pub(super) fn parameters(node: &Node) -> Result<Parameters, Diagnostic> {
         value(binding)?;
         declarations.insert(id, binding);
     }
+    // Cache successful results and track only the active dependency path.
     let mut values = Parameters::new();
     let mut resolving = Vec::new();
     for binding in bindings {
@@ -58,18 +90,37 @@ pub(super) fn parameters(node: &Node) -> Result<Parameters, Diagnostic> {
             &mut values,
             &mut resolving,
             &binding.span,
+            0,
         )?;
     }
     Ok(values)
 }
 
+/// Resolve and cache one parameter on demand. Pending names track the current forward dependency
+/// chain for diagnostics.
+///
+/// # Parameters
+/// - `id`: Name to resolve.
+/// - `declarations`: All authored parameter bindings.
+/// - `values`: Completed values memoized for this model.
+/// - `resolving`: Names currently on the resolution stack, outermost first.
+/// - `span`: Original byte range of the requesting expression.
+/// - `depth`: Expression frames still active in the calling parameter.
+///
+/// # Returns
+/// The value and type of the named parameter.
+///
+/// # Errors
+/// Reports an unknown name, dependency cycle, depth limit, or invalid constant.
 fn resolve_parameter(
     id: &str,
     declarations: &HashMap<&str, &Node>,
     values: &mut Parameters,
     resolving: &mut Vec<String>,
     span: &Range<usize>,
+    depth: usize,
 ) -> Result<Constant, Diagnostic> {
+    // A completed constant needs neither a new parser nor a dependency frame.
     if let Some(resolved) = values.get(id) {
         return Ok(*resolved);
     }
@@ -90,30 +141,69 @@ fn resolve_parameter(
             ),
         ));
     }
+    // A forward reference can start a fresh parser, so expression nesting alone
+    // cannot bound the combined call stack.
+    if resolving.len() >= super::MAX_PENDING_DECLARATIONS {
+        // Point at the declaration that could not be entered.
+        return Err(at(
+            binding,
+            "PARAMETER_DEPTH",
+            format!(
+                "more than {} parameters need resolution at once",
+                super::MAX_PENDING_DECLARATIONS
+            ),
+        ));
+    }
     resolving.push(id.to_owned());
     let (text, value_span) = value(binding)?;
-    let result = Parser::new(text, value_span.clone(), None, &mut |id| {
-        resolve_parameter(id, declarations, values, resolving, &value_span)
+    // Keep active syntax frames in the depth budget across parameter boundaries.
+    let result = Parser::new(text, value_span.clone(), None, depth, &mut |id, depth| {
+        resolve_parameter(id, declarations, values, resolving, &value_span, depth)
     })
     .finish()?;
     let result = constant(result, value_span)?;
+    // Commit only after the complete expression has folded to a finite value.
     resolving.pop();
     values.insert(id.to_owned(), result);
     Ok(result)
 }
 
-/// Compile a pure value using already resolved parameters.
+/// Compile a property or state initializer with access to resolved constants only. Initial values
+/// cannot observe agents or field grids.
+///
+/// # Parameters
+/// - `node`: Assignment whose value and span supply the expression.
+/// - `params`: Resolved constants for this model.
+///
+/// # Returns
+/// A folded and dimensioned initializer.
+///
+/// # Errors
+/// Propagates malformed assignments, unknown names, and invalid constant expressions.
 pub(super) fn initializer(node: &Node, params: &Parameters) -> Result<Constant, Diagnostic> {
     let (text, span) = value(node)?;
     static_value(text, span, params)
 }
 
+/// Parse and fold text outside a runtime scope. Embed parameter values before evaluating so no model
+/// state can enter the calculation.
+///
+/// # Parameters
+/// - `text`: Authored expression spelling.
+/// - `span`: Half-open byte range of the expression in source.
+/// - `params`: Canonical constants visible to static expressions.
+///
+/// # Returns
+/// The finite value and inferred type.
+///
+/// # Errors
+/// Reports unknown parameters, syntax or type errors, and nonfinite results.
 fn static_value(
     text: &str,
     span: Range<usize>,
     params: &Parameters,
 ) -> Result<Constant, Diagnostic> {
-    let mut get = |id: &str| {
+    let mut get = |id: &str, _depth| {
         params.get(id).copied().ok_or_else(|| {
             Diagnostic::new(
                 "UNKNOWN_REFERENCE",
@@ -123,11 +213,25 @@ fn static_value(
         })
     };
     constant(
-        Parser::new(text, span.clone(), None, &mut get).finish()?,
+        Parser::new(text, span.clone(), None, 0, &mut get).finish()?,
         span,
     )
 }
 
+/// Read a constant of the required physical dimension. Property types use this boundary before
+/// numerical validation checks their ranges.
+///
+/// # Parameters
+/// - `text`: Authored quantity expression.
+/// - `span`: Original expression range in bytes.
+/// - `expected`: Physical dimension required by the property.
+/// - `params`: Resolved parameter namespace.
+///
+/// # Returns
+/// The numeric value in canonical units.
+///
+/// # Errors
+/// Reports invalid constant expressions or incompatible type or dimension.
 pub(super) fn scalar(
     text: &str,
     span: Range<usize>,
@@ -147,6 +251,14 @@ pub(super) fn scalar(
     }
 }
 
+/// Map literal-property unit categories into the dimension algebra used by expressions. This lets
+/// properties accept parameters and inline quantities under one contract.
+///
+/// # Parameters
+/// - `unit`: Literal unit category of the receiving property.
+///
+/// # Returns
+/// Exponents for length, time, amount, and force.
 pub(super) fn property_dimension(unit: Unit) -> Dimension {
     match unit {
         Unit::Scalar => Dimension::SCALAR,
@@ -161,7 +273,20 @@ pub(super) fn property_dimension(unit: Unit) -> Dimension {
     }
 }
 
-/// Lower a dimensional pair or vector with the grammar's common trailing unit.
+/// Compile a property vector or interval with one shared trailing unit. Components are dimensionless
+/// until the suffix scales all of them.
+///
+/// # Parameters
+/// - `text`: Bracketed components and their common suffix.
+/// - `span`: Original byte range of the entire property value.
+/// - `unit`: Required unit family for the suffix.
+/// - `params`: Resolved parameters visible inside components.
+///
+/// # Returns
+/// Exactly N coordinates in canonical units in the authored order.
+///
+/// # Errors
+/// Reports invalid delimiters, component count, incompatible units, or nonfinite values.
 pub(super) fn vector<const N: usize>(
     text: &str,
     span: Range<usize>,
@@ -212,12 +337,31 @@ pub(super) fn vector<const N: usize>(
 
 /// Names shared by an agent's rule or a completed-state measurement filter.
 pub(super) struct Scope<'a> {
+    /// State layout of the concrete actor, in compiled order.
     pub states: &'a [StateSlot],
+    /// Earlier observation names and types in their evaluation order.
     pub locals: &'a [(String, ValueType)],
+    /// Agent type names in shared program order.
     pub types: &'a [&'a str],
+    /// Environment fields in native lattice-slot order.
     pub fields: &'a [Field],
 }
 
+/// Lower a runtime expression to immutable observation slots. If the caller supplies a type, enforce
+/// the contract of its guard, action, or binding.
+///
+/// # Parameters
+/// - `text`: Authored expression text.
+/// - `span`: Original UTF-8 byte range available for diagnostics.
+/// - `scope`: States, observations, types, and grids available to the actor.
+/// - `params`: Constants eligible for literal substitution.
+/// - `expected`: Optional type required by the caller.
+///
+/// # Returns
+/// The compiled expression and its inferred type.
+///
+/// # Errors
+/// Reports source syntax, lookup, unit, or expected-type diagnostics.
 pub(super) fn compile(
     text: &str,
     span: Range<usize>,
@@ -225,7 +369,7 @@ pub(super) fn compile(
     params: &Parameters,
     expected: Option<ValueType>,
 ) -> Result<(Expr, ValueType), Diagnostic> {
-    let mut get = |id: &str| {
+    let mut get = |id: &str, _depth| {
         params.get(id).copied().ok_or_else(|| {
             Diagnostic::new(
                 "UNKNOWN_REFERENCE",
@@ -234,33 +378,56 @@ pub(super) fn compile(
             )
         })
     };
-    let typed = Parser::new(text, span.clone(), Some(scope), &mut get).finish()?;
-    if expected.is_some_and(|expected| typed.ty != expected) {
+    let typed = Parser::new(text, span.clone(), Some(scope), 0, &mut get).finish()?;
+    // Compare against a caller-supplied type only when it requests one.
+    if let Some(expected) = expected
+        && typed.ty != expected
+    {
+        // Keep the authored extent so an editor can mark the incompatible expression.
         return Err(Diagnostic::new(
             "TYPE_MISMATCH",
             span,
-            format!("expected {:?}, got {:?}", expected.unwrap(), typed.ty),
+            format!("expected {expected:?}, got {:?}", typed.ty),
         ));
     }
     Ok((typed.expr, typed.ty))
 }
 
+/// Pratt parser whose borrowed suffix shrinks as tokens are consumed.
 struct Parser<'a, 's, 'p, F> {
+    /// Remaining UTF-8 expression suffix.
     rest: &'a str,
+    /// Authored range reported even when logical text was layout-normalized.
     span: Range<usize>,
+    /// Observation namespace present only in runtime expressions.
     scope: Option<&'s Scope<'s>>,
+    /// Resolves constants on demand during a forward-reference pass.
     parameter: &'p mut F,
+    /// Active syntax frames shared across any nested parameter parses.
     depth: usize,
 }
 
 impl<'a, 's, 'p, F> Parser<'a, 's, 'p, F>
 where
-    F: FnMut(&str) -> Result<Constant, Diagnostic>,
+    F: FnMut(&str, usize) -> Result<Constant, Diagnostic>,
 {
+    /// Start a parser for one complete expression with an explicit evaluation context. Static and
+    /// dynamic callers share syntax and differ in the names they can resolve.
+    ///
+    /// # Parameters
+    /// - `rest`: Unconsumed expression text.
+    /// - `span`: Original byte range used for diagnostics.
+    /// - `scope`: Runtime names, when evaluation may observe the world.
+    /// - `depth`: Already active expression frames, including calling parameters.
+    /// - `parameter`: Resolver for constant names found while consuming tokens.
+    ///
+    /// # Returns
+    /// A cursor at the start of the expression with the inherited depth budget.
     fn new(
         rest: &'a str,
         span: Range<usize>,
         scope: Option<&'s Scope<'s>>,
+        depth: usize,
         parameter: &'p mut F,
     ) -> Self {
         Self {
@@ -268,14 +435,35 @@ where
             span,
             scope,
             parameter,
-            depth: 0,
+            depth,
         }
     }
 
+    /// Attach a parser failure to the expression's authored range. The caller owns the range because
+    /// logical text may have been normalized across physical lines.
+    ///
+    /// # Parameters
+    /// - `self`: Parser holding the current source range.
+    /// - `code`: Stable machine-readable diagnostic code.
+    /// - `message`: Human-readable cause or expected form.
+    ///
+    /// # Returns
+    /// A diagnostic suitable for the CLI or editor.
     fn error(&self, code: &'static str, message: impl Into<String>) -> Diagnostic {
         Diagnostic::new(code, self.span.clone(), message)
     }
 
+    /// Parse one expression and require full consumption. This prevents a valid prefix from masking a
+    /// mistyped suffix.
+    ///
+    /// # Parameters
+    /// - `self`: Parser with the complete expression still unread.
+    ///
+    /// # Returns
+    /// A typed tree covering the complete expression.
+    ///
+    /// # Errors
+    /// Reports expression failures or unexpected trailing input.
     fn finish(mut self) -> Result<Typed, Diagnostic> {
         let expr = self.expression(0)?;
         if !self.rest.trim().is_empty() {
@@ -289,6 +477,15 @@ where
 
     // Both numbers and clauses use complete source tokens. Compounds must be
     // checked before their single-character prefixes in the operator table.
+    /// Consume an operator or keyword without matching a prefix of a longer identifier. Call it with
+    /// complete spellings from the shared syntax table.
+    ///
+    /// # Parameters
+    /// - `self`: Cursor that advances on a match.
+    /// - `token`: Nonempty keyword or compound operator.
+    ///
+    /// # Returns
+    /// Whether the whole token matched and was consumed.
     fn token(&mut self, token: &str) -> bool {
         let rest = self.rest.trim_start();
         let Some(suffix) = rest.strip_prefix(token) else {
@@ -303,6 +500,15 @@ where
         true
     }
 
+    /// Consume a single punctuation operator after optional spacing. Callers test compound operators
+    /// first when their prefixes overlap.
+    ///
+    /// # Parameters
+    /// - `self`: Cursor that advances on a match.
+    /// - `token`: Shared punctuation character to recognize.
+    ///
+    /// # Returns
+    /// Whether the character was consumed.
     fn punct(&mut self, token: char) -> bool {
         let rest = self.rest.trim_start();
         if let Some(suffix) = rest.strip_prefix(token) {
@@ -312,12 +518,35 @@ where
         false
     }
 
+    /// Require punctuation at a mandatory grammatical boundary. Keep the delimiter check beside the
+    /// production that depends on it.
+    ///
+    /// # Parameters
+    /// - `self`: Cursor positioned after the preceding expression text.
+    /// - `token`: Required punctuation character.
+    ///
+    /// # Returns
+    /// Success after consuming the delimiter.
+    ///
+    /// # Errors
+    /// Reports the required punctuation when it is absent.
     fn require(&mut self, token: char) -> Result<(), Diagnostic> {
         self.punct(token)
             .then_some(())
             .ok_or_else(|| self.error("INVALID_EXPRESSION", format!("expected {token:?}")))
     }
 
+    /// Read one expression name. Retain dashes within identifiers, so binary subtraction needs a
+    /// separate operator token.
+    ///
+    /// # Parameters
+    /// - `self`: Cursor positioned before a name or operand.
+    ///
+    /// # Returns
+    /// The name slice borrowed from expression text.
+    ///
+    /// # Errors
+    /// Reports a missing or invalid leading name character.
     fn identifier(&mut self) -> Result<&'a str, Diagnostic> {
         let rest = self.rest.trim_start();
         let end = rest.find(|ch| !identifier_char(ch)).unwrap_or(rest.len());
@@ -336,7 +565,18 @@ where
         Ok(id)
     }
 
-    /// Pratt parser. Larger binding powers bind more tightly.
+    /// Parse one precedence level and type-check as operators attach. The depth and operator limits
+    /// keep incomplete or oversized editor input bounded.
+    ///
+    /// # Parameters
+    /// - `self`: Cursor carrying the current nesting depth.
+    /// - `minimum`: Lowest binding power admitted by this invocation.
+    ///
+    /// # Returns
+    /// A typed precedence subtree ending before the next weaker operator.
+    ///
+    /// # Errors
+    /// Reports syntax, type, depth, or chained-comparison failures.
     fn expression(&mut self, minimum: u8) -> Result<Typed, Diagnostic> {
         if self.depth >= 128 {
             return Err(self.error("INVALID_EXPRESSION", "expression nesting exceeds 128"));
@@ -363,6 +603,7 @@ where
         } else {
             self.primary()?
         };
+        // A comparison produces a Boolean, so this precedence level admits only one.
         let mut compared = false;
         let mut operators = 0;
         loop {
@@ -396,6 +637,15 @@ where
         Ok(lhs)
     }
 
+    /// Match a binary operator at the current precedence floor. Compound operators are checked before
+    /// single-character prefixes.
+    ///
+    /// # Parameters
+    /// - `self`: Cursor to advance only when an eligible operator matches.
+    /// - `minimum`: Lowest binding power permitted by the caller.
+    ///
+    /// # Returns
+    /// The binding power and operation, when recognized.
     fn operator(&mut self, minimum: u8) -> Option<(u8, BinaryOp)> {
         use BinaryOp::*;
         let words = [
@@ -427,6 +677,19 @@ where
         None
     }
 
+    /// Confirm that a compiled expression supplies the type required by its context. Exact
+    /// dimensional agreement avoids implicit unit coercions.
+    ///
+    /// # Parameters
+    /// - `self`: Parser carrying the expression location.
+    /// - `value`: Already inferred expression.
+    /// - `expected`: Required scalar dimension, vector, Boolean, or handle type.
+    ///
+    /// # Returns
+    /// Success when the types agree.
+    ///
+    /// # Errors
+    /// Reports the expected and actual type.
     fn require_type(&self, value: &Typed, expected: ValueType) -> Result<(), Diagnostic> {
         if value.ty == expected {
             return Ok(());
@@ -437,6 +700,18 @@ where
         ))
     }
 
+    /// Extract dimensions for an arithmetic operand. Logical values and agent handles cannot be
+    /// promoted to numbers.
+    ///
+    /// # Parameters
+    /// - `self`: Parser carrying the diagnostic range.
+    /// - `value`: Already inferred operand.
+    ///
+    /// # Returns
+    /// The physical dimension of the scalar operand.
+    ///
+    /// # Errors
+    /// Reports a type mismatch for a nonscalar operand.
     fn numeric(&self, value: &Typed) -> Result<Dimension, Diagnostic> {
         match value.ty {
             ValueType::Scalar(dimension) => Ok(dimension),
@@ -444,6 +719,20 @@ where
         }
     }
 
+    /// Apply the type and unit rules for a binary node. Insert a scale factor for products and ratios
+    /// when the canonical basis of the result differs from the operands.
+    ///
+    /// # Parameters
+    /// - `self`: Parser carrying the diagnostic range.
+    /// - `op`: Operation selected by precedence parsing.
+    /// - `lhs`: Typed left operand.
+    /// - `rhs`: Typed right operand.
+    ///
+    /// # Returns
+    /// A typed binary expression in canonical units.
+    ///
+    /// # Errors
+    /// Reports incompatible operands, dimension overflow, or nonrepresentable scale conversion.
     fn binary(&self, op: BinaryOp, lhs: Typed, rhs: Typed) -> Result<Typed, Diagnostic> {
         use BinaryOp::*;
         let mut conversion = 1.0;
@@ -474,6 +763,7 @@ where
                         "quantity dimension exceeds the supported range",
                     )
                 })?;
+                // Convert through a coherent basis before expressing the result canonically.
                 conversion = if op == Divide {
                     canonical_scale(left) / canonical_scale(right) / canonical_scale(dimension)
                 } else {
@@ -499,6 +789,18 @@ where
         Ok(Typed { expr, ty })
     }
 
+    /// Compile an atomic value, delimited expression, or observation. Runtime names are resolved to
+    /// slots before leaving this boundary.
+    ///
+    /// # Parameters
+    /// - `self`: Cursor positioned at the first character of an operand.
+    ///
+    /// # Returns
+    /// A typed primary subtree.
+    ///
+    /// # Errors
+    /// Reports invalid syntax, missing runtime scope, unknown names, duplicate selectors, or
+    /// incompatible arguments.
     fn primary(&mut self) -> Result<Typed, Diagnostic> {
         if self.punct(symbol::OPEN_PAREN) {
             let result = self.expression(0)?;
@@ -635,13 +937,25 @@ where
                 }) {
                     (Expr::Local(slot), *ty)
                 } else {
-                    return Ok((self.parameter)(id)?.literal());
+                    // A forward reference may start another parser on this stack.
+                    return Ok((self.parameter)(id, self.depth)?.literal());
                 }
             }
         };
         Ok(Typed { expr, ty })
     }
 
+    /// Require an observation scope before loading world-dependent operands. Static initializers use
+    /// the same syntax parser with this scope absent.
+    ///
+    /// # Parameters
+    /// - `self`: Parser carrying its static or dynamic context.
+    ///
+    /// # Returns
+    /// The borrowed observation namespace.
+    ///
+    /// # Errors
+    /// Reports an attempted runtime read in a static expression.
     fn runtime(&self) -> Result<&'s Scope<'s>, Diagnostic> {
         self.scope.ok_or_else(|| {
             self.error(
@@ -651,6 +965,20 @@ where
         })
     }
 
+    /// Resolve one name to its index in an ordered namespace. This compiler step keeps runtime
+    /// evaluation free of authored string lookups.
+    ///
+    /// # Parameters
+    /// - `self`: Parser carrying the expression range.
+    /// - `names`: Candidate names in runtime slot order.
+    /// - `id`: Source identifier to resolve.
+    /// - `kind`: Namespace label used in diagnostics.
+    ///
+    /// # Returns
+    /// The matching index in its original order.
+    ///
+    /// # Errors
+    /// Reports a missing reference with its namespace.
     fn slot<'n>(
         &self,
         mut names: impl Iterator<Item = &'n str>,
@@ -662,6 +990,17 @@ where
             .ok_or_else(|| self.error("UNKNOWN_REFERENCE", format!("unknown {kind} {id}")))
     }
 
+    /// Read a decimal literal with an optional scientific exponent and unit. Prefer the longest
+    /// complete unit that ends at a valid token boundary.
+    ///
+    /// # Parameters
+    /// - `self`: Cursor positioned before a possible numeric literal.
+    ///
+    /// # Returns
+    /// A canonical typed constant, or absence if no numeric literal starts here.
+    ///
+    /// # Errors
+    /// Reports a malformed fractional part or a nonfinite result.
     fn number(&mut self) -> Result<Option<Constant>, Diagnostic> {
         let rest = self.rest.trim_start();
         let mut end = rest.bytes().take_while(u8::is_ascii_digit).count();
@@ -690,6 +1029,7 @@ where
                 end = rest.len() - digits.len() + count;
             }
         }
+        // Keep whitespace outside the mantissa so a later parser can distinguish units and operators.
         let (mantissa, after) = rest.split_at(end);
         let suffix = after.trim_start();
         let mut dimension = Dimension::SCALAR;
@@ -747,10 +1087,28 @@ where
     }
 }
 
+/// Recognize the continuation characters used to distinguish words from name prefixes. Initial-letter
+/// requirements are checked by the identifier parser.
+///
+/// # Parameters
+/// - `ch`: Character being considered for a name.
+///
+/// # Returns
+/// Whether the character can continue a name.
 fn identifier_char(ch: char) -> bool {
     ch.is_ascii_alphanumeric() || matches!(ch, symbol::UNDERSCORE | symbol::MINUS)
 }
 
+/// Combine dimension exponents without wrapping. Scalar multiplication adds exponents and division
+/// subtracts them.
+///
+/// # Parameters
+/// - `lhs`: Left factor's physical dimension.
+/// - `rhs`: Right factor's physical dimension.
+/// - `divide`: Whether the right factor is a divisor.
+///
+/// # Returns
+/// The combined dimension, or absence when an exponent overflows.
 fn combine(lhs: Dimension, rhs: Dimension, divide: bool) -> Option<Dimension> {
     let mut result = [0; 4];
     for (slot, (left, right)) in result.iter_mut().zip(lhs.0.into_iter().zip(rhs.0)) {
@@ -763,7 +1121,14 @@ fn combine(lhs: Dimension, rhs: Dimension, divide: bool) -> Option<Dimension> {
     Some(Dimension(result))
 }
 
-/// Relate the engine's micromolar basis to fmol/µm³ for compound calculations.
+/// Relate the engine's micromolar basis to the coherent fmol per cubic micrometer basis. Products
+/// outside the concentration family retain their native length, amount, time, and force axes.
+///
+/// # Parameters
+/// - `dimension`: Exponents of the quantity in the expression algebra.
+///
+/// # Returns
+/// The scale from canonical to coherent units.
 fn canonical_scale(dimension: Dimension) -> f64 {
     let [length, _, amount, _] = dimension.0;
     let powers = if amount > 0 && length <= -3 {
@@ -776,6 +1141,14 @@ fn canonical_scale(dimension: Dimension) -> f64 {
     1e-6f64.powi(i32::from(powers))
 }
 
+/// Read a unit product or quotient as a single literal suffix. Parentheses disambiguate a denominator
+/// with multiple factors.
+///
+/// # Parameters
+/// - `text`: Candidate unit spelling without whitespace.
+///
+/// # Returns
+/// Physical dimensions and scale to coherent units, when recognized.
 fn compound_unit(text: &str) -> Option<(Dimension, f64)> {
     let Some((numerator, denominator)) = text.split_once(symbol::SLASH) else {
         return unit_product(text);
@@ -795,6 +1168,15 @@ fn compound_unit(text: &str) -> Option<(Dimension, f64)> {
     Some((combine(left, right, true)?, scale / divisor))
 }
 
+/// Combine metric unit factors and their optional positive integer powers. Check exponent arithmetic
+/// and finite scales before using a literal in a model.
+///
+/// # Parameters
+/// - `text`: Unit factors separated by the shared multiplication token.
+///
+/// # Returns
+/// Dimensions and coherent scale of the product, or absence for an invalid or unrepresentable
+/// spelling.
 fn unit_product(text: &str) -> Option<(Dimension, f64)> {
     let mut combined = Dimension::SCALAR;
     let mut scale = 1.0;
@@ -837,6 +1219,18 @@ fn unit_product(text: &str) -> Option<(Dimension, f64)> {
     (scale.is_finite() && scale > 0.0).then_some((combined, scale))
 }
 
+/// Fold a typed static expression once and retain its inferred dimensions. Call this before
+/// committing parameters and initial state values.
+///
+/// # Parameters
+/// - `typed`: Expression lowered without a runtime scope.
+/// - `span`: Original byte range used to report folding errors.
+///
+/// # Returns
+/// A finite value and its original type.
+///
+/// # Errors
+/// Reports a nonfinite expression or one that cannot be evaluated as a constant.
 fn constant(typed: Typed, span: Range<usize>) -> Result<Constant, Diagnostic> {
     let value = evaluate(&typed.expr).ok_or_else(|| {
         Diagnostic::new(
@@ -851,6 +1245,14 @@ fn constant(typed: Typed, span: Range<usize>) -> Result<Constant, Diagnostic> {
     })
 }
 
+/// Evaluate the static subset using the same Boolean short-circuit order as runtime expressions. The
+/// caller turns absent results into a source diagnostic.
+///
+/// # Parameters
+/// - `expr`: Typed tree after constant substitution.
+///
+/// # Returns
+/// The folded value, or absence for a runtime-dependent or nonfinite expression.
 fn evaluate(expr: &Expr) -> Option<Value> {
     use BinaryOp::*;
     let number = |value: &Expr| match evaluate(value)? {
@@ -861,6 +1263,7 @@ fn evaluate(expr: &Expr) -> Option<Value> {
         Value::Bool(value) => Some(value),
         _ => None,
     };
+    // Reject each intermediate nonfinite scalar before a later operation could hide it.
     let finite = |value: f64| value.is_finite().then_some(Value::Scalar(value));
     match expr {
         Expr::Literal(value) => Some(*value),

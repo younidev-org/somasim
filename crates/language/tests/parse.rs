@@ -456,3 +456,51 @@ fn rejects_invalid_parameter_dependencies_and_compiles_compound_units() {
     );
     assert_eq!(model.rules.types[0].field_hazards[0].sensitivity, 0.2);
 }
+
+/// Drafts with deep forward chains yield source diagnostics before exhausting the parser stack.
+#[test]
+fn reports_deep_forward_declaration_chains() {
+    let founder = include_str!("../examples/founder.soma");
+    // Put each dependency after the reference so the compiler cannot use the cache.
+    let mut parameters = String::from("PARAMETERS:\n");
+    for index in 0..40 {
+        parameters.push_str(&format!("    value-{index} = value-{}\n", index + 1));
+    }
+    parameters.push_str("    value-40 = 8 um\n");
+    let source = format!("{parameters}{founder}");
+    let error = somasim_language::parse_model(&source).unwrap_err();
+    assert_eq!(error.code, "PARAMETER_DEPTH");
+    assert!(source[error.span].starts_with("value-32 ="));
+
+    // Each individual value fits the expression depth cap. Resolving one
+    // inside another must still account for the caller's active parentheses.
+    let mut nested = String::from("PARAMETERS:\n");
+    for index in 0..10 {
+        nested.push_str(&format!(
+            "    nested-{index} = {}nested-{}{}\n",
+            "(".repeat(16),
+            index + 1,
+            ")".repeat(16),
+        ));
+    }
+    nested.push_str("    nested-10 = 8 um\n");
+    let source = format!("{nested}{founder}");
+    let error = somasim_language::parse_model(&source).unwrap_err();
+    assert_eq!(error.code, "INVALID_EXPRESSION");
+    assert!(error.message.contains("nesting"));
+
+    // Resolve descendant headers before their parents to exercise the same
+    // bounded-stack contract for inheritance independently of expression parsing.
+    let mut inheritance = String::new();
+    for index in 0..40 {
+        inheritance.push_str(&format!(
+            "CELL parent-{index} EXTENDS parent-{}:\n    Abstract = true\n",
+            index + 1
+        ));
+    }
+    inheritance.push_str("CELL parent-40:\n    Abstract = true\n    Diameter = 8 um\n");
+    let source = format!("{inheritance}{founder}");
+    let error = somasim_language::parse_model(&source).unwrap_err();
+    assert_eq!(error.code, "INHERITANCE_DEPTH");
+    assert!(source[error.span].starts_with("CELL parent-32 "));
+}

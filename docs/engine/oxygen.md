@@ -4,8 +4,8 @@ From the repository root, run the small tumor-only example with either oxygen su
 
 ```sh
 mkdir -p runs
-cargo run --locked -p somasim-cli -- run models/oxygen-spheroid/model.soma runs/oxygen-normal --condition normal
-cargo run --locked -p somasim-cli -- run models/oxygen-spheroid/model.soma runs/oxygen-reduced --condition reduced
+cargo run --locked -p somasim-cli -- run tests/fixtures/engine/oxygen-spheroid/model.soma runs/oxygen-normal --condition normal
+cargo run --locked -p somasim-cli -- run tests/fixtures/engine/oxygen-spheroid/model.soma runs/oxygen-reduced --condition reduced
 ```
 
 In Studio, choose **Oxygen-limited spheroid**, select a condition, then choose **Run model** and **Play**. The counts table shows arrested cells and the current field range. Under **Run files → Open VTK exports**, open `cells.pvd` and `field-oxygen.pvd` in ParaView. The BioDynaMo results below are historical.

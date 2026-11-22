@@ -1,19 +1,36 @@
 //! Evaluate compiled expressions against a shared immutable agent and field snapshot.
-//! Runtime handles are optional and transient. They never become persistent state.
+//! Runtime handles are optional and transient. Group evaluation reads this
+//! snapshot before any effects can change an agent, grid, or containment edge.
 
+// Use the compiled type and state layouts to interpret slot operands.
 use super::Program;
+// Report unavailable grids and nonfinite observations with engine diagnostics.
 use crate::{Cell, ScalarField, diagnostic::DiagnosticCode};
 use anyhow::{Result, ensure};
+// Observe compiled operations without depending on the source parser.
 use somasim_model::rules::{BinaryOp, Expr, UnaryOp, Value};
 
 /// Observed state or an optional stable agent handle.
 #[derive(Clone, Copy, PartialEq)]
 pub(super) enum Observed {
+    /// Persistent value type, expressed in canonical model units.
     Value(Value),
+    /// Optional stable agent ID from an environmental or containment query.
     Handle(Option<u64>),
 }
 
 impl Observed {
+    /// Extract a scalar after type checking established the expression type. The numeric value is
+    /// already in canonical units.
+    ///
+    /// # Parameters
+    /// - `self`: Observation produced by a compiled scalar expression.
+    ///
+    /// # Returns
+    /// The scalar value.
+    ///
+    /// # Panics
+    /// A caller passes a non-scalar compiled value.
     pub(super) fn number(self) -> f64 {
         if let Self::Value(Value::Scalar(value)) = self {
             value
@@ -22,6 +39,17 @@ impl Observed {
         }
     }
 
+    /// Extract a condition from a compiled Boolean expression. Use this to gate a branch without
+    /// coercing numeric values.
+    ///
+    /// # Parameters
+    /// - `self`: Observation produced by a compiled Boolean expression.
+    ///
+    /// # Returns
+    /// The Boolean result.
+    ///
+    /// # Panics
+    /// A caller passes a non-Boolean compiled value.
     pub(super) fn boolean(self) -> bool {
         if let Self::Value(Value::Bool(value)) = self {
             value
@@ -30,6 +58,17 @@ impl Observed {
         }
     }
 
+    /// Extract a direction or gradient after lowering supplied a vector type. Components retain their
+    /// original scale.
+    ///
+    /// # Parameters
+    /// - `self`: Observation produced by a compiled vector expression.
+    ///
+    /// # Returns
+    /// The Cartesian vector in x, y, z order.
+    ///
+    /// # Panics
+    /// A caller passes a non-vector compiled value.
     pub(super) fn vector(self) -> [f64; 3] {
         if let Self::Value(Value::Vector(value)) = self {
             value
@@ -41,34 +80,49 @@ impl Observed {
 
 /// Data available to one actor at the observation boundary.
 pub(super) struct Snapshot<'a> {
+    /// Committed layout and per-agent state from the same boundary as the cells.
     pub program: &'a Program,
+    /// Live agents in stable storage order, including contained agents.
     pub cells: &'a [Cell],
+    /// Ordered starting grids, with unavailable field slots represented explicitly.
     pub fields: &'a [Option<ScalarField>],
+    /// Completed step index used to compute the actor's age.
     pub step: u32,
+    /// Acting cell in the starting generation.
     pub cell: &'a Cell,
 }
 
 impl Snapshot<'_> {
-    /// Evaluate an expression using the actor and any previously bound local observations.
+    /// Evaluate one compiled expression against the starting observations. Locals must contain the
+    /// results of earlier bindings in declaration order.
     ///
     /// # Parameters
-    /// - `expr`: A checked expression that addresses the actor's compiled state layout.
-    /// - `locals`: Earlier bindings in the current rule's observation block.
+    /// - `self`: Immutable world observations for this actor.
+    /// - `expr`: Checked expression with state and field indices.
+    /// - `locals`: Previously resolved bindings for the same invocation.
     ///
     /// # Returns
-    /// The expression value without changing the world or random stream.
+    /// The typed value or transient handle without advancing the random stream.
     ///
     /// # Errors
-    /// A dynamic numeric operation yielded a nonfinite value.
+    /// Returns an unavailable field or nonfinite expression value.
     pub(super) fn eval(&self, expr: &Expr, locals: &[Observed]) -> Result<Observed> {
+        // Keep state reads tied to the committed owner of this identity.
         let state = &self.program.live[&self.cell.id];
         let value = match expr {
+            // Lowering already converted literals to canonical units.
             Expr::Literal(value) => *value,
+            // Resolve state indices against the actor's compiled layout.
             Expr::State(slot) => state.values[*slot],
+            // Preserve the original observation type, including absent handles.
             Expr::Local(slot) => return Ok(locals[*slot]),
+            // Elapsed completed transitions convert to physical minutes once.
             Expr::Age => Value::Scalar(f64::from(self.step - state.born) * self.program.dt),
+            // A rate expression uses the same interval as the scheduler.
             Expr::TimeStep => Value::Scalar(self.program.dt),
+            // Sample the field at the original actor center.
             Expr::Field(slot) => Value::Scalar(self.grid(*slot)?.sample(self.cell.position_um)),
+            // A gradient becomes a direction candidate without normalizing away its magnitude.
             Expr::Gradient(slot) => {
                 Value::Vector(self.grid(*slot)?.gradient(self.cell.position_um))
             }
@@ -114,6 +168,7 @@ impl Snapshot<'_> {
                 self.eval(z, locals)?.number(),
             ]),
         };
+        // Fail planning before a nonfinite value can reach a state write or field exchange.
         ensure!(
             match value {
                 Value::Scalar(value) => value.is_finite(),
@@ -125,9 +180,22 @@ impl Snapshot<'_> {
                 self.cell.id
             ))
         );
+        // The check applies uniformly to all numeric operations.
         Ok(Observed::Value(value))
     }
 
+    /// Resolve a checked field reference before sampling. The field may be unavailable when callers
+    /// provide an incomplete field set.
+    ///
+    /// # Parameters
+    /// - `self`: Snapshot holding the starting lattice slots.
+    /// - `slot`: Field index from the compiled expression.
+    ///
+    /// # Returns
+    /// Borrow of the scalar lattice at the original observation boundary.
+    ///
+    /// # Errors
+    /// Returns a field diagnostic if the slot is absent or unavailable.
     fn grid(&self, slot: usize) -> Result<&ScalarField> {
         self.fields
             .get(slot)
@@ -139,7 +207,16 @@ impl Snapshot<'_> {
             })
     }
 
-    /// Keep spatial queries in the current world compartment, with stable ties.
+    /// Select a matching free agent by center distance, with stable IDs breaking exact ties. A
+    /// contained actor cannot observe environmental neighbors.
+    ///
+    /// # Parameters
+    /// - `self`: Starting snapshot containing the actor and ordered cells.
+    /// - `types`: Requested compiled types, including their descendants.
+    /// - `radius`: Inclusive sensing radius in µm.
+    ///
+    /// # Returns
+    /// The nearest matching stable ID, if any.
     fn nearest(&self, types: &[usize], radius: f64) -> Option<u64> {
         if radius < 0.0 || self.program.live[&self.cell.id].parent.is_some() {
             return None;
@@ -165,6 +242,21 @@ impl Snapshot<'_> {
             .map(|(_, id)| id)
     }
 
+    /// Evaluate a compiled binary expression. Boolean short-circuiting avoids evaluating the unused
+    /// branch and its possible diagnostics.
+    ///
+    /// # Parameters
+    /// - `self`: Read-only snapshot supplying both operands.
+    /// - `op`: Checked arithmetic, comparison, or logical operator.
+    /// - `left`: Compiled left operand.
+    /// - `right`: Compiled right operand.
+    /// - `locals`: Earlier bindings visible to both operands.
+    ///
+    /// # Returns
+    /// The canonical result, subject to the enclosing evaluation's finite check.
+    ///
+    /// # Errors
+    /// Propagates failures of evaluated operands.
     fn binary(
         &self,
         op: BinaryOp,
@@ -198,6 +290,15 @@ impl Snapshot<'_> {
     }
 }
 
+/// Compare center separations without taking square roots. Use this consistently for range and
+/// overlap tests.
+///
+/// # Parameters
+/// - `a`: First center in µm in x, y, z order.
+/// - `b`: Second center in the same frame and units.
+///
+/// # Returns
+/// Squared Euclidean distance in µm².
 pub(super) fn distance_squared(a: [f64; 3], b: [f64; 3]) -> f64 {
     a.into_iter().zip(b).map(|(a, b)| (a - b).powi(2)).sum()
 }

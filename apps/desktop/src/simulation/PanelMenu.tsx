@@ -1,5 +1,5 @@
 // The available panels depend on the current run, while selections belong to the workspace.
-import { useRef } from "react";
+import { useEffect, useRef } from "react";
 
 export type ResultPanel = "counts" | "measurements" | "regions" | "placement";
 
@@ -16,6 +16,14 @@ export function PanelMenu({ available, open, onAdd }: {
   onAdd: (panel: ResultPanel) => void;
 }) {
   const menu = useRef<HTMLDetailsElement>(null);
+  useEffect(() => {
+    function dismiss(event: PointerEvent) {
+      const panel = menu.current;
+      if (panel?.open && !panel.contains(event.target as Node)) panel.open = false;
+    }
+    document.addEventListener("pointerdown", dismiss);
+    return () => document.removeEventListener("pointerdown", dismiss);
+  }, []);
   return <details className="panel-menu" ref={menu} onKeyDown={event => {
     if (event.key === "Escape" && menu.current?.open) {
       menu.current.open = false;

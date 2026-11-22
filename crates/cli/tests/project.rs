@@ -190,12 +190,9 @@ fn path(path: &Path) -> &str {
 fn bundled_projects_match_sources_and_exercise_their_controls() {
     let temp = tempfile::tempdir().unwrap();
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/projects");
-    let template = include_str!("../../../library/cells/tumor.soma");
     for (name, conditions) in [
         ("cell-division", &["standard"][..]),
-        ("mixed-populations", &["standard"][..]),
-        ("oxygen-limited-growth", &["normal", "reduced"][..]),
-        ("tumor-lung", &["supplied", "unsupplied"][..]),
+        ("assignment-2", &[][..]),
         ("bacteria-kidney", &["supplied", "unsupplied"][..]),
     ] {
         let directory = root.join(name);
@@ -206,11 +203,12 @@ fn bundled_projects_match_sources_and_exercise_their_controls() {
             source,
             fs::read_to_string(directory.join("model.soma")).unwrap()
         );
-        if matches!(name, "oxygen-limited-growth" | "tumor-lung") {
-            // The environments differ while the complete template definition stays verbatim.
-            assert!(source.contains(template));
+        let validation = run(&["validate", path(&archive)]);
+        if name == "assignment-2" {
+            // The long Assignment 2 run has separate seeded placement and Studio coverage.
+            assert!(validation.contains("8 conditions"));
+            continue;
         }
-        run(&["validate", path(&archive)]);
         let counts: Vec<_> = conditions
             .iter()
             .map(|condition| {
@@ -234,7 +232,6 @@ fn bundled_projects_match_sources_and_exercise_their_controls() {
             .collect();
         match name {
             "cell-division" => assert_eq!(counts[0], [128]),
-            "mixed-populations" => assert_eq!(counts[0], [4, 0, 4]),
             // For each supply comparison, the first condition supports more growth.
             _ => assert!(counts[0][0] > counts[1][0], "{name}: {counts:?}"),
         }

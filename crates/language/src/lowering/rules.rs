@@ -1,4 +1,8 @@
 //! Flatten authored definitions, type-check state and rules, and resolve runtime slots.
+//!
+//! Inheritance establishes the concrete state and rule order before code generation.
+//! The native and authored tables retain the same slots, so scheduling can layer
+//! transactional actions over fixed mechanisms without translating identities.
 
 use super::{
     DeclarationSpans,
@@ -24,7 +28,17 @@ use somasim_model::{
 };
 use std::{collections::BTreeSet, ops::Range};
 
-/// Read type identity before loading parent links, so both can point forward.
+/// Read type identity and the optional parent before resolving either. All headers are collected
+/// first to allow forward inheritance.
+///
+/// # Parameters
+/// - `node`: Agent or cell declaration header.
+///
+/// # Returns
+/// Name, optional parent name, and declared kind.
+///
+/// # Errors
+/// Reports invalid identifiers or a malformed inheritance clause.
 pub(super) fn header(node: &Node) -> Result<(&str, Option<&str>, AgentKind), Diagnostic> {
     match node.head.split_whitespace().collect::<Vec<_>>().as_slice() {
         [kind, id] | [kind, id, word::EXTENDS, _] => {
@@ -49,22 +63,34 @@ pub(super) fn header(node: &Node) -> Result<(&str, Option<&str>, AgentKind), Dia
     }
 }
 
+/// Source identity and direct parent slot before inheritance is flattened.
 struct Declaration<'a> {
+    /// Original header and body used by diagnostics and override resolution.
     node: &'a Node,
+    /// Validated source name borrowed from the header.
     id: &'a str,
+    /// Direct ancestor in compiler slot order, if one was declared.
     parent: Option<usize>,
+    /// Whether this definition can supply native cell mechanisms.
     kind: AgentKind,
+    /// Whether creation and founder placement are prohibited.
     is_abstract: bool,
 }
 
+/// Inherited values and source properties before native compilation.
 #[derive(Clone)]
 struct Definition {
+    /// Concrete authored state and compiled rules in stable slot order.
     agent: AgentType,
+    /// Inherited native properties awaiting validation and lowering.
     native: Vec<Node>,
 }
 
+/// Shared namespaces and source declarations used by every concrete type.
 struct Compiler<'a> {
+    /// Source definitions in the order used for runtime type slots.
     declarations: Vec<Declaration<'a>>,
+    /// Type names with the same indices as the declaration vector.
     names: Vec<&'a str>,
     fields: &'a [Field],
     parameters: &'a Parameters,
@@ -72,6 +98,20 @@ struct Compiler<'a> {
 }
 
 impl<'a> Compiler<'a> {
+    /// Flatten one agent definition into the ordered compiler table. Resolve the parent first so slot
+    /// and rule indices survive overrides.
+    ///
+    /// # Parameters
+    /// - `self`: Compiler with all headers and immutable external namespaces.
+    /// - `slot`: Type index being resolved.
+    /// - `resolved`: Cache of previously flattened definitions.
+    /// - `pending`: Slots on the current ancestor path.
+    ///
+    /// # Returns
+    /// Success when the concrete layout is cached at its original slot.
+    ///
+    /// # Errors
+    /// Reports inheritance cycles or depth, invalid overrides, or invalid state or rule declarations.
     fn resolve(
         &self,
         slot: usize,
@@ -82,13 +122,28 @@ impl<'a> Compiler<'a> {
             return Ok(());
         }
         let source = &self.declarations[slot];
-        if !pending.insert(slot) {
+        // Diagnose a cycle before checking the depth of an acyclic path.
+        if pending.contains(&slot) {
             return Err(at(
                 source.node,
                 "INHERITANCE_CYCLE",
                 format!("inheritance cycle includes {}", source.id),
             ));
         }
+        // Cap unresolved parent frames before recursively flattening an ancestor.
+        if pending.len() >= super::MAX_PENDING_DECLARATIONS {
+            return Err(at(
+                source.node,
+                "INHERITANCE_DEPTH",
+                format!(
+                    "more than {} agent types need resolution at once",
+                    super::MAX_PENDING_DECLARATIONS
+                ),
+            ));
+        }
+        // A descendant can now distinguish this active frame from a cached ancestor.
+        pending.insert(slot);
+        // Copy the flattened ancestor before applying any child override.
         let mut definition = if let Some(parent) = source.parent {
             self.resolve(parent, resolved, pending)?;
             resolved[parent].clone().unwrap()
@@ -176,6 +231,7 @@ impl<'a> Compiler<'a> {
                 }
             }
         }
+        // Compile rules only after new state slots and overrides have established the actor layout.
         let mut rule_seen = DeclarationSpans::new();
         for item in items
             .iter()
@@ -214,6 +270,19 @@ impl<'a> Compiler<'a> {
         Ok(())
     }
 
+    /// Compile fixed mechanisms alongside authored behavior. Use the same inherited source properties
+    /// that supplied the concrete state's defaults.
+    ///
+    /// # Parameters
+    /// - `self`: Compiler carrying source and external namespaces.
+    /// - `slot`: Type being lowered.
+    /// - `definition`: Flattened type whose authored mechanisms will be populated.
+    ///
+    /// # Returns
+    /// The native mechanism table entry for this exact type slot.
+    ///
+    /// # Errors
+    /// Reports invalid fixed properties, dimensions, targets, or extended mechanisms.
     fn native(&self, slot: usize, definition: &mut Definition) -> Result<CellType, Diagnostic> {
         let source = &self.declarations[slot];
         let mut native_nodes = Vec::new();
@@ -295,6 +364,18 @@ impl<'a> Compiler<'a> {
         )
     }
 
+    /// Resolve the authored contact rule and optional field modulation before scheduling. Keep
+    /// probabilities and units available for later numerical validation.
+    ///
+    /// # Parameters
+    /// - `self`: Compiler with ordered type and field namespaces.
+    /// - `node`: Contact rule block.
+    ///
+    /// # Returns
+    /// A typed contact rule with resolved targets and field slots.
+    ///
+    /// # Errors
+    /// Reports invalid shape, fields, target types, or units.
     fn interaction(&self, node: &Node) -> Result<RuleInteraction, Diagnostic> {
         let scope = Section::checked(
             self.parameters,
@@ -393,8 +474,21 @@ impl<'a> Compiler<'a> {
     }
 }
 
-/// Build both tables with identical slots. Existing fixed source uses the
-/// original native table so its runtime behavior stays on the legacy path.
+/// Produce the two behavior tables with identical type slots. Keep models that need only fixed
+/// mechanisms on the fixed execution path.
+///
+/// # Parameters
+/// - `nodes`: Top-level AST nodes in source declaration order.
+/// - `fields`: Scalar grids visible to mechanisms and expressions.
+/// - `parameters`: Resolved constants available during lowering.
+/// - `type_spans`: First declarations used for source diagnostics.
+/// - `needs_predicates`: Whether measurements need authored actor state and expression evaluation.
+///
+/// # Returns
+/// Native cell definitions and the optional authored rule program.
+///
+/// # Errors
+/// Reports invalid type headers, inheritance, state, rule bodies, or fixed mechanism configuration.
 pub(super) fn lower(
     nodes: &[Node],
     fields: &[Field],
@@ -460,6 +554,7 @@ pub(super) fn lower(
             is_abstract,
         });
     }
+    // Keep the native-only scheduler available for programs without authored features.
     if !authored {
         let types = declarations
             .iter()
@@ -490,6 +585,22 @@ pub(super) fn lower(
     Ok((native, RuleProgram { types }))
 }
 
+/// Compile a completed-state filter with the same observation types as an agent rule. Each possible
+/// concrete type gets its own compiled state indices.
+///
+/// # Parameters
+/// - `text`: Authored predicate expression.
+/// - `span`: UTF-8 byte range used for diagnostics.
+/// - `type_slot`: Concrete layout against which state names are resolved.
+/// - `program`: Flattened type definitions.
+/// - `fields`: Field slots shared by the runtime.
+/// - `params`: Resolved constants visible to the predicate.
+///
+/// # Returns
+/// A Boolean expression over completed world observations.
+///
+/// # Errors
+/// Reports invalid source, unknown references, or a non-Boolean filter.
 pub(super) fn predicate(
     text: &str,
     span: Range<usize>,
@@ -508,6 +619,17 @@ pub(super) fn predicate(
     Ok(expression::compile(text, span, &scope, params, Some(ValueType::Bool))?.0)
 }
 
+/// Identify inherited native properties. Field-local mechanisms include the field name so an override
+/// replaces only the intended binding.
+///
+/// # Parameters
+/// - `node`: Native property or mechanism block.
+///
+/// # Returns
+/// Key shared by base and descendant definitions of the same property.
+///
+/// # Errors
+/// Reports a malformed named field mechanism header.
 fn native_key(node: &Node) -> Result<String, Diagnostic> {
     match keyword(node) {
         word::FIELD_RULE | word::FIELD_HAZARD => Ok(format!("{} {}", keyword(node), named(node)?)),
@@ -515,6 +637,17 @@ fn native_key(node: &Node) -> Result<String, Diagnostic> {
     }
 }
 
+/// Read a rule name and whether its declaration explicitly replaces an inherited rule. The resolver
+/// later checks that the relevant slot exists.
+///
+/// # Parameters
+/// - `node`: Rule header including an optional Override keyword.
+///
+/// # Returns
+/// The validated name and whether it requests replacement.
+///
+/// # Errors
+/// Reports invalid header shape or name.
 fn rule_header(node: &Node) -> Result<(&str, bool), Diagnostic> {
     match node.head.split_whitespace().collect::<Vec<_>>().as_slice() {
         [word::RULE, id] => Ok((name(node, id)?, false)),
@@ -527,6 +660,21 @@ fn rule_header(node: &Node) -> Result<(&str, bool), Diagnostic> {
     }
 }
 
+/// Build a lifecycle filter, ordered observation bindings, and typed statements. A binding can see
+/// earlier observations but cannot refer to future bindings.
+///
+/// # Parameters
+/// - `node`: Concrete rule block in a flattened type.
+/// - `id`: Validated rule name.
+/// - `scope`: Actor's available state, fields, and type namespace.
+/// - `declarations`: Type declarations used by create actions.
+/// - `params`: Resolved constant namespace.
+///
+/// # Returns
+/// An invocable rule without unresolved names.
+///
+/// # Errors
+/// Reports invalid events, duplicate bindings, empty actions, or ill-typed statements.
 fn lower_rule(
     node: &Node,
     id: &str,
@@ -593,17 +741,48 @@ fn lower_rule(
     })
 }
 
+/// Borrowed actor scope for compiling nested statements and actions.
 struct RuleBody<'a> {
+    /// Runtime names accepted in rules after observation binding.
     scope: Scope<'a>,
+    /// Type definitions used to distinguish creatable and abstract types.
     declarations: &'a [Declaration<'a>],
+    /// Parameters embedded as literals when an action refers to them.
     params: &'a Parameters,
 }
 
 impl RuleBody<'_> {
+    /// Compile a rule operand in its actor's scope and enforce the type required by its use.
+    ///
+    /// # Parameters
+    /// - `self`: Rule body compiler with visible names.
+    /// - `node`: Statement supplying the diagnostic span.
+    /// - `text`: Operand or guard expression.
+    /// - `ty`: Required type of the operand.
+    ///
+    /// # Returns
+    /// The compiled expression ready for runtime observation.
+    ///
+    /// # Errors
+    /// Reports syntax, name, dimension, or type diagnostics.
     fn expr(&self, node: &Node, text: &str, ty: ValueType) -> Result<Expr, Diagnostic> {
         Ok(expression::compile(text, node.span.clone(), &self.scope, self.params, Some(ty))?.0)
     }
 
+    /// Lower ordered actions and guards while tracking which local handles are known to exist.
+    /// Stochastic blocks remain distinct atomic groups for the scheduler.
+    ///
+    /// # Parameters
+    /// - `self`: Rule body compiler with current observation slots.
+    /// - `items`: Source statements at this nesting level.
+    /// - `established`: Local handle slots guaranteed on entry.
+    /// - `stochastic`: Whether an enclosing Chance or Rate already controls this group.
+    ///
+    /// # Returns
+    /// Compiled statements in authored order.
+    ///
+    /// # Errors
+    /// Reports invalid guards, nested stochastic groups, and unguarded or ill-typed actions.
     fn statements(
         &self,
         items: &[Node],
@@ -615,6 +794,7 @@ impl RuleBody<'_> {
             let head = keyword(node);
             let remaining = node.head[head.len()..].trim();
             let statement = match head {
+                // A true guard may prove a local target is safe to use within its body.
                 word::WHEN => {
                     let condition = self.expr(node, remaining, ValueType::Bool)?;
                     let mut inner = established.clone();
@@ -651,6 +831,21 @@ impl RuleBody<'_> {
         Ok(result)
     }
 
+    /// Resolve an individual action without observing or mutating the world. References become typed
+    /// slots and target handles must be guarded on the current branch.
+    ///
+    /// # Parameters
+    /// - `self`: Rule body compiler with current namespaces.
+    /// - `node`: Whole source action used for diagnostics.
+    /// - `head`: Shared action keyword.
+    /// - `arguments`: Remaining text after the keyword.
+    /// - `established`: Local handle slots proven present.
+    ///
+    /// # Returns
+    /// A typed action proposal with resolved operands and destinations.
+    ///
+    /// # Errors
+    /// Reports invalid clauses, missing names, incompatible units, and unguarded targets.
     fn action(
         &self,
         node: &Node,
@@ -767,7 +962,15 @@ impl RuleBody<'_> {
     }
 }
 
-/// Find the local handles proven present on this Boolean branch.
+/// Compute only handle facts guaranteed by the Boolean result. When multiple branches can produce
+/// that result, intersect their proofs.
+///
+/// # Parameters
+/// - `expr`: Typed Boolean guard.
+/// - `outcome`: Truth value required to enter the branch.
+///
+/// # Returns
+/// Local handle slots known to exist under that outcome.
 fn known_handles(expr: &Expr, outcome: bool) -> BTreeSet<usize> {
     match expr {
         Expr::Exists(inner) if outcome => match inner.as_ref() {
@@ -778,6 +981,7 @@ fn known_handles(expr: &Expr, outcome: bool) -> BTreeSet<usize> {
         Expr::Binary(op @ (BinaryOp::And | BinaryOp::Or), left, right) => {
             let mut left = known_handles(left, outcome);
             let mut right = known_handles(right, outcome);
+            // Both operands must prove a fact for a disjunctive outcome.
             if (*op == BinaryOp::And) == outcome {
                 left.append(&mut right);
                 left
@@ -789,6 +993,15 @@ fn known_handles(expr: &Expr, outcome: bool) -> BTreeSet<usize> {
     }
 }
 
+/// Split around a whole whitespace-delimited clause marker. This keeps substrings in property or
+/// observation names from becoming separators.
+///
+/// # Parameters
+/// - `text`: Action argument text.
+/// - `marker`: Complete separator spelling from the syntax table.
+///
+/// # Returns
+/// Trimmed text before and after the first complete marker.
 fn split_clause<'a>(text: &'a str, marker: &str) -> Option<(&'a str, &'a str)> {
     for (start, _) in text.match_indices(marker) {
         let (left, right) = (&text[..start], &text[start + marker.len()..]);
@@ -799,6 +1012,20 @@ fn split_clause<'a>(text: &'a str, marker: &str) -> Option<(&'a str, &'a str)> {
     None
 }
 
+/// Resolve an authored identifier in a single ordered namespace. Return the slot consumed by the
+/// scheduler or evaluator.
+///
+/// # Parameters
+/// - `node`: Referencing source location.
+/// - `id`: Name to resolve.
+/// - `names`: Namespace entries in their runtime slot order.
+/// - `kind`: Namespace name used in diagnostics.
+///
+/// # Returns
+/// The matching slot index.
+///
+/// # Errors
+/// Reports an unknown reference in that namespace.
 fn lookup<'a>(
     node: &Node,
     id: &str,
@@ -810,6 +1037,18 @@ fn lookup<'a>(
         .ok_or_else(|| at(node, "UNKNOWN_REFERENCE", format!("unknown {kind} {id:?}")))
 }
 
+/// Use the environment's declared grid order to bind a field reference sent to the runtime.
+///
+/// # Parameters
+/// - `node`: Statement referencing the field.
+/// - `id`: Authored field name.
+/// - `fields`: Environment fields in slot order.
+///
+/// # Returns
+/// Field grid index.
+///
+/// # Errors
+/// Reports an unknown field.
 fn field_slot(node: &Node, id: &str, fields: &[Field]) -> Result<usize, Diagnostic> {
     lookup(
         node,
@@ -819,6 +1058,19 @@ fn field_slot(node: &Node, id: &str, fields: &[Field]) -> Result<usize, Diagnost
     )
 }
 
+/// Bind a concrete type usable by Create. Abstract definitions can participate in selection and
+/// inheritance but cannot become new agents.
+///
+/// # Parameters
+/// - `node`: Source action creating the type.
+/// - `id`: Authored agent type name.
+/// - `declarations`: Type definitions in compiler slot order.
+///
+/// # Returns
+/// Index of a creatable concrete type.
+///
+/// # Errors
+/// Reports an unknown or abstract type.
 fn type_slot(node: &Node, id: &str, declarations: &[Declaration<'_>]) -> Result<usize, Diagnostic> {
     let slot = lookup(node, id, declarations.iter().map(|d| d.id), "agent type")?;
     if declarations[slot].is_abstract {

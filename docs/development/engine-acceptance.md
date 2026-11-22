@@ -31,8 +31,8 @@ python3 tests/engine-acceptance.py target/release/somasim
 | Fixture | Illustrative assumptions |
 | --- | --- |
 | [Founder division](../../examples/projects/cell-division/model.soma) | One 8 µm spherical founder grows at 16 µm³/min and divides at 10 µm. Equal splitting and a uniform unused oxygen field isolate a 120-minute growth trajectory. |
-| [Mixed populations](../../examples/projects/mixed-populations/model.soma) | Three groups of four 2 µm spherical cells. The attacker has a 5 µm encounter radius and unit kill probability for its target type. The near group is within reach at step one and the far group is 20 µm from the attackers' seed center. |
-| [Lung tumor](../../examples/projects/tumor-lung/model.soma) | An 80 µm wide box seeds 24 spherical tumor cells. The named tissue box supplies oxygen at 12 µM/min per mutable node in the supplied condition. Cells take up oxygen and arrest below 15 µM. The box and source approximate a supplied tissue region. |
+| [Mixed populations](../../tests/fixtures/engine/mixed-populations/model.soma) | Three groups of four 2 µm spherical cells. The attacker has a 5 µm encounter radius and unit kill probability for its target type. The near group is within reach at step one and the far group is 20 µm from the attackers' seed center. |
+| [Lung tumor](../../tests/fixtures/engine/tumor-lung/model.soma) | An 80 µm wide box seeds 24 spherical tumor cells. The named tissue box supplies oxygen at 12 µM/min per mutable node in the supplied condition. Cells take up oxygen and arrest below 15 µM. The box and source approximate a supplied tissue region. |
 | [Kidney bacteria](../../examples/projects/bacteria-kidney/model.soma) | A 20 µm wide box seeds 24 spherical bacterial agents. The supplied condition adds a generic nutrient at 3 µM/min per mutable node inside the box. Cells take up nutrient and arrest below 1 µM. The geometry and rates provide a controlled colony-growth example. |
 
 All four use the existing positional contact solver and seed 42. The tissue cases run for 12 minutes with 17 nodes per axis and sealed outer faces. Tissue boxes constrain initial placement and regional supply. World walls govern subsequent motion. These are illustrative agent models with no organ anatomy, flow, vascular transport, or calibrated proliferation rates.
@@ -88,7 +88,7 @@ To reproduce, build the release CLI and use a fresh output directory.
 
 ```sh
 cargo build --locked --release -p somasim-cli
-perf record -o /tmp/somasim-perf.data -e task-clock:u -- target/release/somasim run models/tumor-spheroid/model.soma /tmp/somasim-profile-run --condition normal
+perf record -o /tmp/somasim-perf.data -e task-clock:u -- target/release/somasim run tests/fixtures/engine/tumor-spheroid/model.soma /tmp/somasim-profile-run --condition normal
 perf report -i /tmp/somasim-perf.data --stdio --no-children
 ```
 

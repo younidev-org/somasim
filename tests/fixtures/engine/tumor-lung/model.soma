@@ -1,0 +1,47 @@
+# Compare tumor growth with and without an oxygen source in a lung tissue region.
+
+ENVIRONMENT:
+    Bounds = [-64, 64] um
+
+    Field oxygen:
+        Resolution = 17
+        Diffusion = 1 um2/min
+        Decay = 0 1/min
+        Boundary = @ZeroFlux
+
+    Region lung_tissue = Box:
+        Min = [-40, -40, -40] um
+        Max = [40, 40, 40] um
+
+# Template tumor-v1. Illustrative spherical tumor cell from the lung fixture.
+# Requires Field oxygen in ENVIRONMENT and a supply in each condition.
+CELL tumor:
+    Diameter = 8 um
+    Growth = 50 um3/min
+    DivideAt = 10 um
+    FieldRule oxygen:
+        Consume = 0.04 uM/min
+        ArrestBelow = 15 uM
+
+POPULATION colony OF tumor:
+    Count = 24
+    Center = [0, 0, 0] um
+    Radius = 12 um
+    Region = lung_tissue
+
+EXPERIMENT:
+    Seed = 42
+    Threads = 1
+    TimeStep = 1 min
+    Steps = 12
+    SnapshotInterval = 2
+
+CONDITION supplied:
+    For oxygen:
+        Initial = 8 uM
+        In lung_tissue:
+            Source = 12 uM/min
+
+CONDITION unsupplied:
+    For oxygen:
+        Initial = 8 uM

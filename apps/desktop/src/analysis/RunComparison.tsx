@@ -1,15 +1,20 @@
 // Read saved run indexes independently of the viewer so comparison never resets playback.
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { studioApi } from "../studioApi";
 import type { Results } from "../types";
 import { alignedSamples, sharedMetrics } from "./compareRuns";
 
 type SavedRun = { condition: string; results: Results };
 
-async function loadRun(path: string): Promise<SavedRun> {
-  const { record } = await studioApi.inspect(path);
-  if (record.status !== "succeeded") throw new Error(`The run is ${record.status}. Select a successful run.`);
-  return { condition: record.condition, results: await studioApi.results(path) };
+async function loadRun(path: string, label: "A" | "B"): Promise<SavedRun> {
+  try {
+    const { record } = await studioApi.inspect(path);
+    if (record.status !== "succeeded") throw new Error(`Run is ${record.status}. Select a successful run.`);
+    return { condition: record.condition, results: await studioApi.results(path) };
+  } catch (failure) {
+    const message = failure instanceof Error ? failure.message : String(failure);
+    throw new Error(`Run ${label}: ${message}`);
+  }
 }
 
 const number = (value: number | null) => value === null ? "—" : value.toLocaleString(undefined, {
@@ -23,20 +28,29 @@ export function RunComparison({ currentPath }: { currentPath: string }) {
   const [metric, setMetric] = useState(0);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  const metrics = pair ? sharedMetrics(pair[0].results, pair[1].results) : [];
+  const metrics = useMemo(() => pair ? sharedMetrics(pair[0].results, pair[1].results) : [], [pair]);
   const selected = metrics[metric];
-  const rows = pair && selected ? alignedSamples(pair[0].results, pair[1].results, selected) : [];
+  const rows = useMemo(() => pair && selected ? alignedSamples(pair[0].results, pair[1].results, selected) : [],
+    [pair, selected]);
   const last = rows.at(-1);
 
+  function edit(setPath: (path: string) => void, path: string) {
+    // A result always describes the pair currently shown in the inputs.
+    setPath(path);
+    setPair(undefined);
+    setError("");
+  }
+
   async function compare() {
+    if (busy || !left.trim() || !right.trim()) return;
     setBusy(true);
     setError("");
     setPair(undefined);
     try {
-      setPair(await Promise.all([loadRun(left.trim()), loadRun(right.trim())]));
+      setPair(await Promise.all([loadRun(left.trim(), "A"), loadRun(right.trim(), "B")]));
       setMetric(0);
     } catch (failure) {
-      setError(String(failure));
+      setError(failure instanceof Error ? failure.message : String(failure));
     } finally {
       setBusy(false);
     }
@@ -44,11 +58,26 @@ export function RunComparison({ currentPath }: { currentPath: string }) {
 
   return <details className="run-comparison">
     <summary>Compare saved runs</summary>
-    <form onSubmit={event => { event.preventDefault(); void compare(); }}>
-      <label>Run A directory<input required value={left} onChange={event => setLeft(event.target.value)} disabled={busy} /></label>
-      <label>Run B directory<input required value={right} onChange={event => setRight(event.target.value)} disabled={busy} /></label>
+    <form onSubmit={event => { event.preventDefault(); void compare(); }} aria-busy={busy}>
+      {([
+        ["A", left, setLeft],
+        ["B", right, setRight],
+      ] as const).map(([label, path, setPath]) => <div className="comparison-input" key={label}>
+        <label>Run {label} directory
+          <input required value={path} onChange={event => edit(setPath, event.target.value)} disabled={busy}
+            placeholder="Saved run directory" />
+        </label>
+        <button type="button" disabled={!currentPath || busy} aria-label={`Use open run as ${label}`}
+          onClick={() => edit(setPath, currentPath)}>Use open run</button>
+      </div>)}
       <div className="button-row">
-        <button type="button" disabled={!currentPath || busy} onClick={() => setLeft(currentPath)}>Use open run as A</button>
+        <button type="button" disabled={busy || left === right} onClick={() => {
+          setLeft(right);
+          setRight(left);
+          setPair(pair && [pair[1], pair[0]]);
+          setMetric(0);
+          setError("");
+        }}>Swap A and B</button>
         <button type="submit" disabled={busy || !left.trim() || !right.trim()}>{busy ? "Loading…" : "Compare runs"}</button>
       </div>
     </form>

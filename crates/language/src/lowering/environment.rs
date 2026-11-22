@@ -237,6 +237,7 @@ fn region(node: &Node, params: &Parameters) -> Result<Region, Diagnostic> {
 
 /// Lower a named condition after the full environment has been read. Require
 /// one supply per field and use each field's face policy to check its supply.
+/// Keep seed overrides sparse so the same populations and IDs outlast condition changes.
 ///
 /// # Parameters
 /// - `node`: Condition block containing field-qualified supply blocks.
@@ -246,12 +247,12 @@ fn region(node: &Node, params: &Parameters) -> Result<Region, Diagnostic> {
 /// - `params`: Compile-time parameters in canonical model units.
 ///
 /// # Returns
-/// A condition with supplies keyed by field name. Shared validation resolves
-/// these into the order of the environment's field declarations.
+/// A condition with supplies and seed overrides keyed by declaration name.
+/// Shared validation resolves both against their own ordered namespaces.
 ///
 /// # Errors
 /// Reports unsupported block forms, unknown fields, duplicate or missing supplies,
-/// and invalid supply settings or region references.
+/// invalid supply settings or region references, and malformed or duplicate seed overrides.
 pub(super) fn condition(
     node: &Node,
     id: &str,
@@ -261,19 +262,25 @@ pub(super) fn condition(
 ) -> Result<Condition, Diagnostic> {
     // Supplies and seed overrides bind different namespaces within the same condition.
     let scope = Section::checked(params, node, &[], &[word::FOR, word::SEED_POPULATION])?;
+    // Keep absent coordinates absent so omitted values inherit the founder declaration.
     let mut seed_overrides = BTreeMap::new();
     // Keep each supply with its heading until uniqueness checks are complete.
     let mut supplies: BTreeMap<String, (FieldSupply, &Node)> = BTreeMap::new();
     // Keep the original order for source checks and duplicate diagnostics.
     for item in scope.items {
         if keyword(item) == word::SEED_POPULATION {
+            // The shared validator binds this name after founder declarations are known.
             let name = named(item)?;
+            // Override shape only. Counts and population order must stay matched.
             let scope = Section::checked(params, item, &[word::CENTER, word::RADIUS], &[])?;
             let center_um = scope
+                // Read optional centers through the same canonical unit conversion as founders.
                 .find(word::CENTER)
                 .map(|_| scope.vector(word::CENTER, Unit::Length))
                 .transpose()?;
+            // A radius override can be declared independently of its center.
             let radius_um = scope.optional(word::RADIUS, Unit::Length)?;
+            // Reject declarations that make no change and are likely incomplete drafts.
             if center_um.is_none() && radius_um.is_none() {
                 return Err(at(
                     item,

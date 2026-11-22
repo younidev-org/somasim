@@ -44,9 +44,9 @@ Insertion copies the definition and its version comment into the model and valid
 | Template ID | Cell type | Provenance and applicability |
 | --- | --- | --- |
 | `spherical-cell-v1` | `spherical_cell` | Size and growth from the [founder example](../../crates/language/examples/founder.soma). Illustrates size-triggered division. |
-| `tumor-v1` | `tumor` | Growth and oxygen response from the [lung fixture](../../examples/projects/tumor-lung/model.soma). Requires a field named `oxygen` with a supply in each condition. |
+| `tumor-v1` | `tumor` | Growth and oxygen response from the [lung fixture](../../tests/fixtures/engine/tumor-lung/model.soma). Requires a field named `oxygen` with a supply in each condition. |
 | `bacterium-v1` | `bacterium` | Size and growth from the [kidney fixture](../../examples/projects/bacteria-kidney/model.soma). Illustrates spherical bacterial growth with a constant volume growth rate. |
-| `oxygen-response-v1` | `oxygen_sensitive_cell` | Uptake, arrest, and death values from the [oxygen spheroid example](../../models/oxygen-spheroid/model.soma). Requires an `oxygen` field and supply. |
+| `oxygen-response-v1` | `oxygen_sensitive_cell` | Uptake, arrest, and death values from the [oxygen spheroid example](../../tests/fixtures/engine/oxygen-spheroid/model.soma). Requires an `oxygen` field and supply. |
 
 `Diameter` and `DivideAt` are in µm, and `Growth` is in µm³/min. In the oxygen rules, `Consume` is a local concentration change in µM/min, and the arrest and death thresholds are in µM. These are illustrative parameters for the bundled mechanisms.
 

@@ -1,6 +1,6 @@
 # Seeded Soma replay and release measurements
 
-The replay check runs the authored [founder project](../../examples/projects/cell-division/model.soma) and both conditions of the [tumor spheroid model](../../models/tumor-spheroid/model.soma). Compare the archived Soma source, resolved settings, viewer snapshots, counts CSV, and VTK datasets and indexes across two invocations of the same release build.
+The replay check runs the authored [founder project](../../examples/projects/cell-division/model.soma) and both conditions of the [tumor spheroid model](../../tests/fixtures/engine/tumor-spheroid/model.soma). Compare the archived Soma source, resolved settings, viewer snapshots, counts CSV, and VTK datasets and indexes across two invocations of the same release build.
 
 ## Reproduce and check
 

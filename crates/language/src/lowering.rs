@@ -15,7 +15,9 @@ mod cells;
 mod environment;
 // Compile authored rules and completed-state selectors against shared slots.
 mod expression;
+// Bind saved measurements without mutating the rules they observe.
 mod measurements;
+// Flatten inheritance before the runtime reads concrete definitions.
 mod rules;
 // Share block shape, property, and source-diagnostic handling across lowering passes.
 mod section;
@@ -41,6 +43,10 @@ use std::{collections::HashMap, ops::Range};
 
 /// Version of the shared model schema accepted by the existing validator.
 const MODEL_SCHEMA_VERSION: u32 = 1;
+
+/// Maximum unresolved declarations on one forward-resolution stack. A bounded
+/// stack lets Studio report a diagnostic while a long dependency chain is edited.
+const MAX_PENDING_DECLARATIONS: usize = 32;
 
 /// First declaration span for each name in one namespace. Use this to report
 /// collisions while model vectors keep their original declaration order.

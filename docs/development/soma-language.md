@@ -18,6 +18,8 @@ The CLI renders lexer, parser, and lowering diagnostics with Miette in both `val
 
 For unstable field transport, the shared validator's `UNSTABLE_TRANSPORT` code maps to the authored `TimeStep` value. Miette displays the value and recovery guidance in both `validate` and `run`. Other numerical checks report shared model property paths until they have a source mapping.
 
+Forward parameter references and type inheritance support up to 32 unresolved declarations on the active dependency path. Parameter expressions also share a 128-frame expression nesting budget across references. The compiler reports a diagnostic when either limit is exceeded, including while Studio validates a draft. References to declarations that have already been resolved use the cached definition.
+
 ## What authors can express
 
 | Declaration | Required coverage by the end of v0.5 |

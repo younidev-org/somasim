@@ -229,7 +229,7 @@ fn completed_run_reopens_with_resolved_configuration() {
 #[test]
 fn preview_matches_first_frame_and_resolved_regions() {
     let source = ModelInput {
-        source: include_str!("../../../examples/projects/tumor-lung/model.soma").into(),
+        source: include_str!("../../../tests/fixtures/engine/tumor-lung/model.soma").into(),
         label: "model.soma".into(),
     };
     let preview = source.preview(Some("supplied")).unwrap();

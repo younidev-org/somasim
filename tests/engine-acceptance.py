@@ -14,6 +14,7 @@ import tempfile
 
 REPO = Path(__file__).resolve().parent.parent
 PROJECTS = REPO / "examples/projects"
+FIXTURES = REPO / "tests/fixtures/engine"
 
 
 def measure(cli, fixture, condition, time_step, scale, repeats, root):
@@ -77,8 +78,8 @@ def main():
     ])
     cases = [
         (PROJECTS / "cell-division", "standard"),
-        (PROJECTS / "mixed-populations", "standard"),
-        (PROJECTS / "tumor-lung", "supplied"),
+        (FIXTURES / "mixed-populations", "standard"),
+        (FIXTURES / "tumor-lung", "supplied"),
         (PROJECTS / "bacteria-kidney", "supplied"),
     ]
     for fixture, condition in cases:

@@ -100,7 +100,7 @@ On Linux, put `cargo-nextest`, `hyperfine`, `flamegraph`, and `perf` on your PAT
 
 ```sh
 cargo profile-model
-SOMASIM_PROFILE_MODEL=models/tumor-spheroid/model.soma SOMASIM_PROFILE_CONDITION=normal cargo profile-model
+SOMASIM_PROFILE_MODEL=tests/fixtures/engine/tumor-spheroid/model.soma SOMASIM_PROFILE_CONDITION=normal cargo profile-model
 ```
 
 The default is the bundled founder division `model.soma`. Set `SOMASIM_PROFILE_MODEL` to a model or project path relative to the repository root or an absolute path. Omit `SOMASIM_PROFILE_CONDITION` to use the model's first condition. The existing `cargo profile-division` alias still works.
@@ -112,7 +112,7 @@ The command probes user-space perf recording before benchmarking. Hyperfine then
 The profiling alias always builds with release optimizations and debug information under `target/profiling/`. On x86-64 GNU/Linux, it passes `--no-rosegment` to the linker to improve stack unwinding with `lld`.
 
 ```sh
-SOMASIM_PROFILE_MODEL=models/tumor-spheroid/model.soma \
+SOMASIM_PROFILE_MODEL=tests/fixtures/engine/tumor-spheroid/model.soma \
 SOMASIM_PROFILE_CONDITION=normal \
 cargo profile-model
 ```
@@ -177,7 +177,7 @@ Inspect a failed run with `somasim inspect RUN_DIR --logs`. Use a fresh output d
 
 ### Compare saved runs and verify a packaged Studio
 
-In Studio, open **Run files → Compare saved runs** and enter two completed run directories. The summary reports the number of shared snapshot times and the difference B − A at the latest shared time. The table uses exact elapsed minutes from the saved indexes. It omits unmatched times and preserves missing measurement values. Shared populations match by name. Authored measurements match by label and unit, so compare identical definitions when interpreting differences.
+In Studio, open **Run files → Compare saved runs** and enter two completed run directories. Use the open run for either side or swap A and B to reverse the comparison. The summary reports the number of shared snapshot times and the difference B − A at the latest shared time. The table uses exact elapsed minutes from the saved indexes. It omits unmatched times and preserves missing measurement values. Shared populations match by name. Authored measurements match by label and unit, so compare identical definitions when interpreting differences.
 
 Use the release CLI and the same packaged binary for both smoke-test sessions. Keep the fixture directory and the first session's saved run directory available for the restart check.
 

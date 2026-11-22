@@ -168,13 +168,16 @@ fn statement(
             // Consume only this block's children and preserve the dedent for this call.
             body: Body::Block(block(lines, child_indent, depth + 1, diagnostics)),
         })
-    // Split once so lowering can interpret the entire right-hand value.
+    // Split at an assignment rather than an equals sign inside a comparison.
+    // A bare measurement predicate needs to reach lowering as a statement.
     } else if let Some(index) = line
         .text
         .match_indices(symbol::ASSIGN)
         .find_map(|(index, _)| {
+            // Examine the neighbors of this ASCII delimiter without slicing a character.
             let before = &line.text[..index];
             let after = &line.text[index + symbol::ASSIGN.len_utf8()..];
+            // Equality, inequality, and ordered comparisons all keep the original statement shape.
             (!before.ends_with([symbol::ASSIGN, symbol::BANG, symbol::LESS, symbol::GREATER])
                 && !after.starts_with(symbol::ASSIGN))
             .then_some(index)

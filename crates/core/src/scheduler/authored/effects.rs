@@ -25,22 +25,40 @@ const RELEASE_ATTEMPTS: usize = 64;
 /// Leave headroom for the six-neighbor field stencil and finite summaries.
 const MAX_AUTHORED_CONCENTRATION: f64 = f64::MAX / 64.0;
 
+/// One proposed agent record with geometry and authored state owned together.
 #[derive(Clone)]
 pub(super) struct Draft {
+    /// Geometry and native type slot used by movement and contact.
     pub cell: Cell,
+    /// Persistent values, containment, and pending lifecycle events.
     pub state: AgentState,
 }
 
 /// Tentative generation and exchanges for a single step.
 pub(super) struct Working {
+    /// Accepted drafts keyed by stable ID so publication retains deterministic order.
     pub agents: BTreeMap<u64, Draft>,
+    /// Accepted concentrations in µM, keyed by field slot and exchange node.
     pub nodes: HashMap<NodeAddress, f64>,
+    /// Next ID after the last accepted allocation.
     pub next_id: u64,
+    /// Built-in fate removals that suppress the actor's rule observations.
     dead: BTreeSet<u64>,
+    /// Accepted state writes keyed by agent ID and state slot.
     written: HashSet<(u64, usize)>,
 }
 
 impl Working {
+    /// Stage the survivors of the built-in fate phase. Keep queued events in the immutable
+    /// observation state while preparing the next generation without them.
+    ///
+    /// # Parameters
+    /// - `agents`: Committed live storage and ID sequence.
+    /// - `program`: Committed authored state.
+    /// - `states`: One fixed-rule fate per live agent in storage order.
+    ///
+    /// # Returns
+    /// An unpublished working generation.
     pub(super) fn new(agents: &Agents, program: &Program, states: &[CellState]) -> Self {
         let dead = dead_agents(&agents.cells, states, program);
         let drafts = agents
@@ -70,7 +88,17 @@ impl Working {
         }
     }
 
-    /// A field death gets its final fixed exchanges, including when rules are enabled.
+    /// Decide whether a fixed field exchange remains eligible after fate resolution. A directly
+    /// field-killed agent can make its final exchange if its containing chain survives.
+    ///
+    /// # Parameters
+    /// - `self`: Working generation with built-in and accepted authored removals.
+    /// - `program`: Starting parent relations.
+    /// - `id`: Stable identity of the exchanging agent.
+    /// - `state`: Its fixed-rule fate this step.
+    ///
+    /// # Returns
+    /// Whether it can stage the fixed exchange.
     pub(super) fn exchanges(&self, program: &Program, id: u64, state: CellState) -> bool {
         if state == CellState::Killed {
             return false;
@@ -88,12 +116,21 @@ impl Working {
         self.agents.contains_key(&id)
     }
 
-    /// Identify built-in deaths before considering authored proposals.
+    /// Distinguish built-in deaths from later authored removals. Only the former suppress observation
+    /// and stochastic draws entirely.
+    ///
+    /// # Parameters
+    /// - `self`: Working generation with the built-in death set.
+    /// - `id`: Stable identity from the starting generation.
+    ///
+    /// # Returns
+    /// Whether built-in fate resolution suppressed this actor's rules.
     pub(super) fn died_before_rules(&self, id: u64) -> bool {
         self.dead.contains(&id)
     }
 
-    /// Stage a fixed-rule withdrawal and deposit into the same node overlay used by authored transfers.
+    /// Stage a fixed-rule withdrawal and deposit into the same node overlay used by authored
+    /// transfers.
     ///
     /// # Parameters
     /// - `self`: Tentative world generation.
@@ -124,49 +161,58 @@ impl Working {
         }
     }
 
-    /// Accept a group only if every target and write remains valid in the working generation.
-    /// Keep one group in a private journal until all of its actions fit the tentative world.
+    /// Resolve a proposal group against earlier accepted changes. Publish the group's journal
+    /// only after all of its effects pass, including checks on intermediate capacity.
     ///
     /// # Parameters
-    /// - `self`: Tentative generation and accepted writes.
-    /// - `group`: Resolved action proposals from one invocation.
-    /// - `program`: Program providing type and state layouts.
-    /// - `fields`: Immutable starting grids.
-    /// - `actor`: Actor from the original observation boundary.
-    /// - `bounds`: Cubic walls in µm.
-    /// - `born`: Step index of any created agents.
-    /// - `rng`: Tentative stream, updated for accepted placement.
+    /// - `self`: Tentative generation and accepted writes for this step.
+    /// - `group`: Resolved proposals from one rule invocation.
+    /// - `snapshot`: Actor, field grids, and program from the starting observation boundary.
+    /// - `bounds`: Inclusive cubic wall coordinates in µm.
+    /// - `rng`: Tentative run stream, advanced only for accepted placement.
     ///
     /// # Returns
-    /// Accepts the whole group or discards its edits on an invalid action.
+    /// Success after staging the entire group or discarding an inadmissible group.
     ///
     /// # Errors
-    /// Returns a capacity diagnostic when an action prefix exceeds the live limit.
+    /// Returns a capacity diagnostic if an action prefix exceeds the live limit.
     pub(super) fn apply(
         &mut self,
         group: Group,
-        program: &Program,
-        fields: &[Option<ScalarField>],
-        actor: &Cell,
+        snapshot: &Snapshot<'_>,
         bounds: [f64; 2],
-        born: u32,
         rng: &mut SmallRng,
     ) -> Result<()> {
-        if group.0.is_empty() || !self.agents.contains_key(&actor.id) {
+        // A vanished actor may still have observed a rule, but it cannot write.
+        if group.0.is_empty() || !self.agents.contains_key(&snapshot.cell.id) {
+            // Skipping the group leaves both the overlay and placement stream unchanged.
             return Ok(());
         }
+        // Only accepted groups can advance the placement stream.
         let mut trial = rng.clone();
+        // Keep this group's tentative writes separate from earlier accepted groups.
         let mut context = Transaction {
+            // Earlier accepted changes take precedence for conflicts and resource supply.
             working: self,
-            program,
-            fields,
-            actor,
+            // Use type and grid layouts from the same immutable snapshot as the proposal.
+            program: snapshot.program,
+            // Frozen field values back the overlay until a node is first touched.
+            fields: snapshot.fields,
+            // Exchange addresses use the starting position, even after a staged move.
+            actor: snapshot.cell,
+            // Placement must satisfy the configured cube.
             bounds,
-            born,
+            // New agents are first observable at the next completed boundary.
+            born: snapshot.step + 1,
+            // Allocate patches only as writes occur.
             draft: BTreeMap::new(),
+            // Field changes remain private until every action succeeds.
             nodes: HashMap::new(),
+            // Reject duplicate writes within one group as well as across groups.
             written: HashSet::new(),
+            // A rejected create cannot consume a stable ID.
             next_id: self.next_id,
+            // Include already accepted births and removals in the capacity check.
             alive: self.agents.len(),
         };
         for effect in group.0 {
@@ -206,7 +252,14 @@ impl Working {
         Ok(())
     }
 
-    /// Resolve environmental coordinates after mechanics moved the top-level host.
+    /// Copy world positions down intact containment chains after mechanics. Resolve all host
+    /// positions before writing any contained agent.
+    ///
+    /// # Parameters
+    /// - `self`: Working generation after world-level contact integration.
+    ///
+    /// # Returns
+    /// All contained positions synchronized with their outermost free container.
     pub(super) fn sync_positions(&mut self) {
         // Position writes are separated from the ownership walk to keep it read-only.
         let positions: Vec<_> = self
@@ -229,21 +282,43 @@ impl Working {
 /// An atomic proposal. Stochastic draws choose groups before the mutable overlay is consulted.
 pub(super) struct Group(Vec<Effect>);
 
+/// Concrete action operands read at the observation boundary.
 enum Effect {
+    /// State slot and its new canonical value.
     Set(usize, Value),
+    /// Travel in µm along an unnormalized direction vector.
     Move(f64, [f64; 3]),
+    /// Amount in fmol, field slot, and optional amount-valued state destination.
     Take(f64, usize, Option<usize>),
+    /// External deposit in fmol and its field slot.
     Secrete(f64, usize),
+    /// Optional stable target proposed for capture.
     Capture(Option<u64>),
+    /// Concrete type slot to instantiate within the actor.
     Create(usize),
+    /// Optional stable target proposed for release into the next outer compartment.
     Release(Option<u64>),
+    /// Optional target whose whole containment subtree will be removed.
     Remove(Option<u64>),
+    /// Release direct children, then remove the actor.
     Rupture,
 }
 
 impl Group {
-    /// Observe guards and values against the starting state. The ordinary group's
-    /// order is set by its first enabled action; stochastic blocks get their own group.
+    /// Observe guards and operands in authored order. The ordinary group's position is set by its
+    /// first enabled action, while each stochastic block receives its own group.
+    ///
+    /// # Parameters
+    /// - `snapshot`: Shared starting observations for this actor.
+    /// - `locals`: Locals evaluated before the statements.
+    /// - `statements`: Checked ordered rule body.
+    /// - `rng`: Tentative run stream for eligible stochastic blocks.
+    ///
+    /// # Returns
+    /// Resolved groups in first-action order.
+    ///
+    /// # Errors
+    /// Propagates field or expression diagnostics before the proposals are applied.
     pub(super) fn evaluate(
         snapshot: &Snapshot<'_>,
         locals: &[Observed],
@@ -318,6 +393,19 @@ fn collect(
     Ok(())
 }
 
+/// Read a proposal's dynamic operands while the starting world is immutable. Targets remain stable
+/// handles until the write phase checks their availability again.
+///
+/// # Parameters
+/// - `action`: Statically checked rule action.
+/// - `snapshot`: Original actor and field observations.
+/// - `locals`: Completed local bindings.
+///
+/// # Returns
+/// A concrete proposal without pending expression reads.
+///
+/// # Errors
+/// Propagates observation or numeric diagnostics.
 fn resolve(action: &Action, snapshot: &Snapshot<'_>, locals: &[Observed]) -> Result<Effect> {
     let eval = |expr| snapshot.eval(expr, locals);
     let handle = |slot: usize| match locals[slot] {
@@ -351,26 +439,55 @@ fn resolve(action: &Action, snapshot: &Snapshot<'_>, locals: &[Observed]) -> Res
 
 /// Group-local patches shadow accepted edits without cloning complete grids or colonies.
 struct Transaction<'a> {
+    /// Earlier accepted changes against which this group checks conflicts.
     working: &'a Working,
+    /// Compiled type layouts and immutable defaults for new agents.
     program: &'a Program,
+    /// Original grids backing the concentration overlay.
     fields: &'a [Option<ScalarField>],
+    /// Original actor supplying the stable ID and exchange location.
     actor: &'a Cell,
+    /// World walls in µm, used for movement and release placement.
     bounds: [f64; 2],
+    /// Completed step index assigned to staged births.
     born: u32,
+    /// Replacement records and removal tombstones keyed by stable ID.
     draft: BTreeMap<u64, Option<Draft>>,
+    /// Pending concentrations in µM for nodes written by this group.
     nodes: HashMap<NodeAddress, f64>,
+    /// State slots written by this group, keyed by agent ID.
     written: HashSet<(u64, usize)>,
+    /// First unallocated ID after any staged births.
     next_id: u64,
+    /// Number of live agents including changes in this action prefix.
     alive: usize,
 }
 
 impl Transaction<'_> {
+    /// Look up an agent with staged writes taking precedence. A group-local tombstone must shadow the
+    /// earlier accepted generation.
+    ///
+    /// # Parameters
+    /// - `self`: Private group journal.
+    /// - `id`: Stable agent identity.
+    ///
+    /// # Returns
+    /// The latest visible draft, if live.
     fn get(&self, id: u64) -> Option<&Draft> {
         self.draft
             .get(&id)
             .map_or_else(|| self.working.agents.get(&id), Option::as_ref)
     }
 
+    /// Create a private copy on the first write to a surviving agent. Until acceptance, the earlier
+    /// draft remains visible to other groups.
+    ///
+    /// # Parameters
+    /// - `self`: Private group journal.
+    /// - `id`: Stable agent identity.
+    ///
+    /// # Returns
+    /// Mutable draft, or absence if the identity is dead or missing.
     fn edit(&mut self, id: u64) -> Option<&mut Draft> {
         self.draft
             .entry(id)
@@ -378,6 +495,14 @@ impl Transaction<'_> {
             .as_mut()
     }
 
+    /// Visit live identities in stable order for placement and containment operations. Existing IDs
+    /// precede IDs allocated by this group.
+    ///
+    /// # Parameters
+    /// - `self`: Private journal overlaying earlier accepted agents.
+    ///
+    /// # Returns
+    /// Iterator excluding all group-local removals.
     fn ids(&self) -> impl Iterator<Item = u64> + '_ {
         self.working
             .agents
@@ -392,8 +517,20 @@ impl Transaction<'_> {
             .filter(|&id| self.get(id).is_some())
     }
 
+    /// Attempt one concrete effect against the current journal. The caller
+    /// discards every staged write if any effect returns absence.
+    ///
+    /// # Parameters
+    /// - `self`: Private journal for the current group.
+    /// - `effect`: Resolved effect from the starting observation boundary.
+    /// - `rng`: Placement stream private to the group.
+    ///
+    /// # Returns
+    /// Success when the effect can be staged, or absence to reject the group.
     fn apply(&mut self, effect: Effect, rng: &mut SmallRng) -> Option<()> {
+        // Even self-targeted effects need the original actor to remain alive.
         let actor = self.actor.id;
+        // An earlier effect may already have removed the actor.
         self.get(actor)?;
         match effect {
             Effect::Set(slot, value) => self.set(slot, value)?,
@@ -433,23 +570,44 @@ impl Transaction<'_> {
         Some(())
     }
 
+    /// Stage a state write with first-write precedence. Reject invalid scalar values before
+    /// publishing them to any later group.
+    ///
+    /// # Parameters
+    /// - `self`: Private journal tracking accepted and group-local writes.
+    /// - `slot`: Actor state slot from its compiled type.
+    /// - `value`: Proposed value in canonical units.
+    ///
+    /// # Returns
+    /// Success if the slot can be written without conflict.
     fn set(&mut self, slot: usize, value: Value) -> Option<()> {
         let id = self.actor.id;
         if self.working.written.contains(&(id, slot)) || !self.written.insert((id, slot)) {
             return None;
         }
         let definition = &self.program.definitions.types[self.program.ty(self.actor)].state[slot];
-        if let Value::Scalar(value) = value {
-            if !value.is_finite()
-                || (definition.value_type == ValueType::Scalar(Dimension::AMOUNT) && value < 0.0)
-            {
-                return None;
-            }
+        // Amount stores cannot borrow material from a negative balance.
+        if let Value::Scalar(value) = value
+            && (!value.is_finite()
+                || (definition.value_type == ValueType::Scalar(Dimension::AMOUNT) && value < 0.0))
+        {
+            // The whole group is still private, including any field debit.
+            return None;
         }
         self.edit(id)?.state.values[slot] = value;
         Some(())
     }
 
+    /// Apply a directed displacement with a robust normalization of the direction. The later contact
+    /// phase applies the configured sphere policy.
+    ///
+    /// # Parameters
+    /// - `self`: Journal owning the actor draft.
+    /// - `distance`: Nonnegative travel length in µm.
+    /// - `vector`: Dimensionless direction, a zero vector is a no-op.
+    ///
+    /// # Returns
+    /// Success for an admissible move by a free, active agent.
     fn move_by(&mut self, distance: f64, vector: [f64; 3]) -> Option<()> {
         let [lo, hi] = self.bounds;
         let draft = self.edit(self.actor.id)?;
@@ -483,24 +641,37 @@ impl Transaction<'_> {
     /// # Returns
     /// Actual amount transferred, or absence when the exchange is rejected.
     fn exchange(&mut self, amount: f64, slot: usize, uptake: bool) -> Option<f64> {
+        // The direction is carried separately from the amount.
         if amount < 0.0 {
+            // Reject the entire group instead of reversing its transfer.
             return None;
         }
+        // An unavailable grid invalidates the transfer.
         let grid = self.fields.get(slot)?.as_ref()?;
+        // Sample at the original actor center so a staged move cannot redirect the debit.
         let address = grid.exchange_node(self.actor.position_um)?;
+        // A lattice index is meaningful only in its associated field slot.
         let key = (slot, address);
+        // The exchange volume is a cube with the field's node spacing.
         let spacing = grid.geometry().1;
+        // One µM in one µm³ corresponds to 10⁻⁶ fmol.
         let node_amount = 1e-6 * spacing.powi(3);
         let current = self
+            // Read a preceding action in the group first.
             .nodes
             .get(&key)
+            // Fall back to the value accepted by preceding groups.
             .or_else(|| self.working.nodes.get(&key))
             .copied()
+            // Untouched nodes retain their starting concentration.
             .unwrap_or_else(|| grid.exchange_value(address));
+        // Convert fmol into the concentration delta in µM.
         let increment = amount / node_amount;
         let mut next = if uptake {
+            // Available supply limits a withdrawal.
             (current - increment).max(0.0)
         } else {
+            // Deposits are checked against the solver's finite range below.
             current + increment
         };
         if uptake && (current - next) * node_amount > amount {
@@ -508,19 +679,33 @@ impl Transaction<'_> {
             next = next.next_up().min(current);
         }
         let debit = if uptake {
+            // Convert the actual representable concentration decrement back to fmol.
             (current - next) * node_amount
         } else {
+            // Deposits do not debit a node.
             0.0
         };
+        // Leave numerical headroom for gradients across sub-micrometer cells.
         let ceiling = MAX_AUTHORED_CONCENTRATION * spacing.min(1.0);
         if debit > amount || !(0.0..=ceiling).contains(&next) {
+            // A nonrepresentable transfer must not leak a field patch.
             return None;
         }
+        // Later actions in this group see the new tentative concentration.
         self.nodes.insert(key, next);
         // Credit the representable debit. Sub-ULP withdrawals cannot create a stored amount.
         Some(if uptake { debit } else { amount })
     }
 
+    /// Change ownership only if both handles still share a compartment. This rechecks a stale
+    /// proposal against the writes accepted so far.
+    ///
+    /// # Parameters
+    /// - `self`: Journal with the current actor and target drafts.
+    /// - `id`: Stable identity proposed for capture.
+    ///
+    /// # Returns
+    /// Success if a direct containment edge can be staged.
     fn capture(&mut self, id: u64) -> Option<()> {
         let actor = self.actor.id;
         let target = self.get(id)?;
@@ -532,6 +717,15 @@ impl Transaction<'_> {
         Some(())
     }
 
+    /// Allocate and stage a new contained agent using its compiled defaults. The ID and event become
+    /// visible only on commit.
+    ///
+    /// # Parameters
+    /// - `self`: Journal owning the tentative ID allocator.
+    /// - `ty`: Index of the concrete type with an internal creation slot.
+    ///
+    /// # Returns
+    /// Success if creation is bound and an ID is available.
     fn create(&mut self, ty: usize) -> Option<()> {
         let slot = self.program.creation_slots.get(ty).copied().flatten()?;
         let id = self.next_id;
@@ -554,6 +748,16 @@ impl Transaction<'_> {
         Some(())
     }
 
+    /// Transfer a direct child to its parent's compartment. World release requires seeded
+    /// collision-free placement, while nested release inherits the host coordinates.
+    ///
+    /// # Parameters
+    /// - `self`: Journal owning current containment and occupied positions.
+    /// - `id`: Stable identity proposed for release.
+    /// - `rng`: Group-local placement stream.
+    ///
+    /// # Returns
+    /// Success if ownership and placement can be staged.
     fn release(&mut self, id: u64, rng: &mut SmallRng) -> Option<()> {
         let actor = self.get(self.actor.id)?;
         let target = self.get(id)?;
@@ -573,7 +777,8 @@ impl Transaction<'_> {
         Some(())
     }
 
-    /// Try a bounded seeded shell around the host so crowded release can reject without partial geometry changes.
+    /// Try a bounded seeded shell around the host so crowded release can reject without partial
+    /// geometry changes.
     ///
     /// # Parameters
     /// - `self`: Private transaction supplying the currently occupied world.
@@ -616,7 +821,8 @@ impl Transaction<'_> {
         })
     }
 
-    /// Stage recursive deletion without reusing IDs. Walk ownership after earlier actions in this group.
+    /// Stage recursive deletion without reusing IDs. Walk ownership after earlier actions in this
+    /// group.
     ///
     /// # Parameters
     /// - `self`: Private transaction supplying current containment.

@@ -25,5 +25,5 @@ check() {
 }
 
 check division examples/projects/cell-division/model.soma standard
-check normal models/tumor-spheroid/model.soma normal
-check reduced models/tumor-spheroid/model.soma reduced
+check normal tests/fixtures/engine/tumor-spheroid/model.soma normal
+check reduced tests/fixtures/engine/tumor-spheroid/model.soma reduced

@@ -28,21 +28,32 @@ use std::{
 
 /// State shared by the scheduler and completed-state measurements.
 pub(crate) struct Program {
+    /// Immutable compiled type layouts and behavior definitions.
     definitions: RuleProgram,
+    /// Concrete type index for each native rule slot.
     type_slots: Vec<usize>,
+    /// Internal native slot for each type eligible for direct creation.
     creation_slots: Vec<Option<usize>>,
+    /// Initial sphere diameters in type order, in µm.
     diameters: Vec<f64>,
+    /// Boundary between named populations and internal creation slots.
     named_populations: usize,
+    /// Physical duration of a transition in minutes.
     dt: f64,
+    /// Persistent authored state keyed by the stable live agent ID.
     live: HashMap<u64, AgentState>,
 }
 
 /// Owned per-agent data separates persistent state from immutable rule definitions.
 #[derive(Clone)]
 struct AgentState {
+    /// Immediate container, or absence for free agents.
     parent: Option<u64>,
+    /// Completed index at which this identity entered the world.
     born: u32,
+    /// Agent-owned values in the compiled type's state order.
     values: Vec<Value>,
+    /// One-shot events consumed by the next observation phase.
     events: Vec<Lifecycle>,
 }
 
@@ -137,7 +148,15 @@ impl Program {
     }
 
     /// Expose committed state with the type layout that supplies its field names.
+    ///
+    /// # Parameters
+    /// - `self`: Program that owns the completed authored state.
+    /// - `id`: Stable identity to look up.
+    ///
+    /// # Returns
+    /// Values in type-slot order if the identity is still live.
     pub(crate) fn values(&self, id: u64) -> Option<&[Value]> {
+        // Borrow the committed values so observation cannot update them.
         Some(&self.live.get(&id)?.values)
     }
 
@@ -242,17 +261,27 @@ impl Program {
     }
 }
 
+/// Bind the world inputs and its observation index for one authored step.
+pub(crate) struct StepInputs<'a> {
+    /// Fixed mechanisms in native population-slot order.
+    pub rules: &'a [Rules],
+    /// Grids read during planning and mutated only after capacity validation.
+    pub fields: &'a mut [Option<ScalarField>],
+    /// Inclusive cubic wall coordinates in µm.
+    pub bounds: [f64; 2],
+    /// Selected spherical contact policy, when enabled.
+    pub mechanics: Option<SphericalMechanics>,
+    /// Index of the starting completed state.
+    pub step: u32,
+}
+
 /// Advance one authored step while keeping the committed state available on failure.
 ///
 /// # Parameters
 /// - `agents`: Live cells and their ID allocator.
 /// - `program`: Authored state and compiled rule definitions.
-/// - `rules`: Fixed mechanisms in native population-slot order.
-/// - `fields`: Ordered scalar fields read by both rule paths.
-/// - `bounds`: Cubic domain limits in µm.
-/// - `mechanics`: Selected contact solver settings.
+/// - `inputs`: Fixed settings and field slots at the world boundary.
 /// - `rng`: Committed random stream.
-/// - `step`: Index of the starting completed state.
 /// - `observe`: Phase duration callback.
 ///
 /// # Returns
@@ -263,14 +292,18 @@ impl Program {
 pub(crate) fn step(
     agents: &mut Agents,
     program: &mut Program,
-    rules: &[Rules],
-    fields: &mut [Option<ScalarField>],
-    bounds: [f64; 2],
-    mechanics: Option<SphericalMechanics>,
+    inputs: StepInputs<'_>,
     rng: &mut SmallRng,
-    step: u32,
     observe: &mut dyn FnMut(StepPhase, Duration),
 ) -> Result<()> {
+    // Unpack the single world boundary before borrowing the grids for observations.
+    let StepInputs {
+        rules,
+        fields,
+        bounds,
+        mechanics,
+        step,
+    } = inputs;
     let started = Instant::now();
     validate_dependencies(rules, fields)?;
     for ty in &program.definitions.types {
@@ -353,7 +386,8 @@ pub(crate) fn step(
                         format!("evaluating rule {} on agent {}", rule.name, cell.id)
                     })?
                 {
-                    working.apply(group, program, fields, cell, bounds, step + 1, &mut trial)?;
+                    // Stage writes using the same actor and field boundary that supplied the proposal.
+                    working.apply(group, &snapshot, bounds, &mut trial)?;
                 }
             }
         }

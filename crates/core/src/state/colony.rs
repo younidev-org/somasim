@@ -217,10 +217,14 @@ impl Colony {
     /// Advance the optional authored program at the world's starting step index.
     ///
     /// # Parameters
+    /// - `self`: Colony with the live generation and its random stream.
     /// - `fields`: Field grids owned by the world.
     /// - `mechanics`: The selected contact integration policy.
     /// - `step`: The last committed step.
     /// - `observe`: Phase-duration observer.
+    ///
+    /// # Returns
+    /// Success after the selected scheduler publishes a completed generation.
     ///
     /// # Errors
     /// Propagates planning failures without changing the committed generation.
@@ -234,17 +238,30 @@ impl Colony {
         // Choose the added transaction only when an authored state layout exists.
         if let Some(program) = &mut self.authored {
             scheduler::authored::step(
+                // Keep all live-agent updates behind the selected scheduler.
                 &mut self.agents,
+                // Bind persistent authored state to this colony.
                 program,
-                &self.rules,
-                fields,
-                self.bounds_um,
-                mechanics,
+                // Pass the fixed world inputs together at the starting observation boundary.
+                scheduler::authored::StepInputs {
+                    // Preserve native rule slot order.
+                    rules: &self.rules,
+                    // Lend the same field slots used by the fixed scheduler.
+                    fields,
+                    // Keep authored placement within the seeded cube.
+                    bounds: self.bounds_um,
+                    // Use the configured contact policy in either scheduler.
+                    mechanics,
+                    // Age and lifecycle events use this completed index.
+                    step,
+                },
+                // The authored scheduler commits its tentative draws only on success.
                 &mut self.rng,
-                step,
+                // Phase timing must follow the chosen scheduler's boundaries.
                 observe,
             )
         } else {
+            // Preserve the original fixed scheduler for models without authored state.
             self.step_with_mechanics(fields, mechanics, observe)
         }
     }

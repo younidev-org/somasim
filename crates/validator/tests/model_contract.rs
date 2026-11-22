@@ -4,7 +4,7 @@ use somasim_language::parse_model;
 use somasim_model::{Model, SphericalMechanics};
 use somasim_validator::validate;
 
-const TUMOR: &str = include_str!("../../../models/tumor-spheroid/model.soma");
+const TUMOR: &str = include_str!("../../../tests/fixtures/engine/tumor-spheroid/model.soma");
 const SIGNALING: &str = include_str!("../../../tests/fixtures/language/signaling.soma");
 const REGIONAL: &str = include_str!("../../../tests/fixtures/language/regional-fields.soma");
 

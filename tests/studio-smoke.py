@@ -328,7 +328,8 @@ def check_simulation_panels():
     wait(lambda: text(".counts strong") == "1 total")
     run("document.querySelector('.panel-menu > summary').click()")
     assert "Measurements" in text(".panel-menu-options")  # Cell division declares Count colony.
-    run("document.querySelector('.panel-menu > summary').click()")
+    run("document.querySelector('.canvas-host').dispatchEvent(new PointerEvent('pointerdown', {bubbles: true}))")
+    assert not run("return document.querySelector('.panel-menu').open")
     select('[aria-label="Scalar field"]', "oxygen")
     wait(lambda: "Z =" in text(".slice-position"))
     field_width = lambda: run("return document.querySelector('[aria-label=\"Scalar field\"]').offsetWidth")
@@ -436,11 +437,8 @@ def compare_kidney_runs(root):
     open_saved_run(reopened)
     run("document.querySelector('.run-comparison').open = true")
     assert click("Use open run as A")
-    run("""
-        const right = document.querySelectorAll('.run-comparison input')[1];
-        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(right, arguments[0]);
-        right.dispatchEvent(new Event('input', {bubbles: true}));
-    """, str(root / "unsupplied-cadence"))
+    right = '.comparison-input:nth-of-type(2) input'
+    fill(right, str(root / "unsupplied-cadence"))
     assert click("Compare runs")
     wait(lambda: "3 shared times" in text(".comparison-summary"))
     assert "12 min" in text(".comparison-summary") and "−168" in text(".comparison-summary").replace("-", "−")
@@ -448,6 +446,19 @@ def compare_kidney_runs(root):
         return [...document.querySelectorAll('.comparison-table tbody tr:last-child > *')]
             .map(cell => Number(cell.textContent));
     """) == [12, 192, 24, -168]
+    assert click("Swap A and B")
+    assert run("""
+        return [...document.querySelectorAll('.comparison-table tbody tr:last-child > *')]
+            .map(cell => Number(cell.textContent));
+    """) == [12, 24, 192, 168]
+    fill(right, str(root / "missing-run"))
+    assert not text(".comparison-summary")
+    assert click("Compare runs")
+    wait(lambda: "Run B:" in text(".run-comparison .error"))
+    assert click("Use open run as B")
+    assert not text(".run-comparison .error")
+    assert click("Compare runs")
+    wait(lambda: "3 shared times" in text(".comparison-summary"))
     assert text(".run-details .path") == str(reopened)
     assert text(".timeline output").startswith("0 /")
     print("Packaged run comparison and restart reopen passed.")

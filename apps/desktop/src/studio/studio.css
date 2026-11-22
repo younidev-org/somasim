@@ -97,6 +97,9 @@
 .run-details:has(.run-comparison[open]) .popover-body { width: min(520px, 90vw); }
 .run-comparison form { margin-top: 8px; }
 .run-comparison label input, .run-comparison label select { display: block; margin-top: 3px; }
+.comparison-input { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 6px; align-items: end; margin-bottom: 6px; }
+.comparison-input label { margin: 0; }
+.comparison-input button { white-space: nowrap; }
 .comparison-results { display: grid; gap: 6px; margin-top: 10px; }
 .comparison-table { max-height: 16rem; overflow: auto; }
 .comparison-table table { margin-top: 0; }

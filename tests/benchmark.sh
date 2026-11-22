@@ -9,7 +9,7 @@ printf 'Benchmark runs and logs: %s\n' "$work" >&2
 printf 'condition,initial_agents,final_agents,arrested,engine_version,threads,wall_seconds,peak_rss_kib\n'
 for condition in normal reduced; do
     /usr/bin/time -f '%e,%M' -o "$work/$condition.csv" \
-        "$cli" run "$repo/models/tumor-spheroid/model.soma" "$work/$condition" --condition "$condition" >&2
+        "$cli" run "$repo/tests/fixtures/engine/tumor-spheroid/model.soma" "$work/$condition" --condition "$condition" >&2
     python3 - "$work/$condition" <<'PY'
 import json
 import sys

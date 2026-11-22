@@ -18,7 +18,7 @@ Named fields report their ranges under `field_ranges_um` in viewer JSON and in t
 
 Define a named region inside `ENVIRONMENT` with `Region name = Box:` or `Region name = Sphere:`. A box uses `Min` and `Max` vectors. A sphere uses `Center` and `Radius`. Membership includes the surface. A population can refer to the region through `Region`. Its seed sphere and initial cell radius must fit inside it. Cells can subsequently leave the seed region.
 
-Use an `In` block inside a condition's field supply for regional `Initial` and `Source` values. Per mutable node, the last initialization wins and source rates add. Sources apply after cell exchange and before diffusion and decay. Cells observe the resulting concentration on the next step. [Lung tissue example](../examples/projects/tumor-lung/model.soma)
+Use an `In` block inside a condition's field supply for regional `Initial` and `Source` values. Per mutable node, the last initialization wins and source rates add. Sources apply after cell exchange and before diffusion and decay. Cells observe the resulting concentration on the next step. [Lung tissue example](../tests/fixtures/engine/tumor-lung/model.soma)
 
 ## Cells
 
@@ -26,7 +26,7 @@ Define reusable `CELL` types and seed them through `POPULATION … OF …` decla
 
 Use `Diameter` for starting size, `MovementPerStep` for the maximum isotropic displacement, `Growth` for volume gained per minute, and `DivideAt` for the division diameter. By default the engine splits volume equally and places both cells on a seeded axis. A daughter inherits its parent's type and population and first executes its rules on the next step. The typed engine also implements division ratio and axis overrides and named-field gradient movement. Consult the language guide for what can be authored today and the transition guide for the engine contract. [World transition](development/world-transition.md#resolved-inputs-and-behavior-effects)
 
-An `Interaction` defines a target type, radius, and per-neighbor removal probability. The engine evaluates it from the positions at the start of a step and applies removals simultaneously. [Renal tumor example](../models/renal-tumor/model.soma)
+An `Interaction` defines a target type, radius, and per-neighbor removal probability. The engine evaluates it from the positions at the start of a step and applies removals simultaneously. [Renal tumor example](../tests/fixtures/engine/renal-tumor/model.soma)
 
 ## Experiment
 
