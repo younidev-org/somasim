@@ -23,6 +23,7 @@ use crate::{
 // Emit the same field and condition schema used by other model loaders.
 use somasim_model::{
     Condition, Environment, Field, FieldBoundaryPolicy, FieldSupply, Region, RegionalSupply,
+    SeedOverride,
 };
 // Use name-keyed supplies while keeping declaration order in the model vectors.
 use std::collections::BTreeMap;
@@ -258,12 +259,46 @@ pub(super) fn condition(
     regions: &[Region],
     params: &Parameters,
 ) -> Result<Condition, Diagnostic> {
-    // The executable condition schema consists of field-qualified supply blocks.
-    let scope = Section::checked(params, node, &[], &[word::FOR])?;
+    // Supplies and seed overrides bind different namespaces within the same condition.
+    let scope = Section::checked(params, node, &[], &[word::FOR, word::SEED_POPULATION])?;
+    let mut seed_overrides = BTreeMap::new();
     // Keep each supply with its heading until uniqueness checks are complete.
     let mut supplies: BTreeMap<String, (FieldSupply, &Node)> = BTreeMap::new();
     // Keep the original order for source checks and duplicate diagnostics.
     for item in scope.items {
+        if keyword(item) == word::SEED_POPULATION {
+            let name = named(item)?;
+            let scope = Section::checked(params, item, &[word::CENTER, word::RADIUS], &[])?;
+            let center_um = scope
+                .find(word::CENTER)
+                .map(|_| scope.vector(word::CENTER, Unit::Length))
+                .transpose()?;
+            let radius_um = scope.optional(word::RADIUS, Unit::Length)?;
+            if center_um.is_none() && radius_um.is_none() {
+                return Err(at(
+                    item,
+                    "MISSING_PROPERTY",
+                    "expected Center or Radius in a seed override",
+                ));
+            }
+            if seed_overrides
+                .insert(
+                    name.to_owned(),
+                    SeedOverride {
+                        center_um,
+                        radius_um,
+                    },
+                )
+                .is_some()
+            {
+                return Err(at(
+                    item,
+                    "DUPLICATE_DECLARATION",
+                    format!("duplicate seed override for {name}"),
+                ));
+            }
+            continue;
+        }
         // The supply head names exactly one grid.
         let field_name = named(item)?;
         // Read the target grid definition to determine the supply's requirements.
@@ -340,6 +375,7 @@ pub(super) fn condition(
         ),
         // Soma conditions leave contact probabilities as configured on each cell type.
         kill_probability_overrides: BTreeMap::new(),
+        seed_overrides,
     })
 }
 

@@ -3,7 +3,7 @@ members = [
     "crates/cli",
     "crates/core",
     "crates/language",
-    "crates/model",
+    "crates/project/model",
     "crates/project",
     "crates/runtime",
     "crates/validator",
@@ -13,7 +13,7 @@ default-members = [
     "crates/cli",
     "crates/core",
     "crates/language",
-    "crates/model",
+    "crates/project/model",
     "crates/project",
     "crates/runtime",
     "crates/validator",
@@ -30,7 +30,7 @@ anyhow = "1"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 tempfile = "3"
-somasim-model = { path = "crates/model" }
+somasim-model = { path = "crates/project/model" }
 somasim-validator = { path = "crates/validator" }
 somasim-runtime = { path = "crates/runtime" }
 somasim-project = { path = "crates/project" }

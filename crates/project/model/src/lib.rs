@@ -244,13 +244,23 @@ impl SphericalCoefficients {
                 // Use the checked-in data as the single source of preset defaults.
                 toml::from_str(include_str!(
                     // Share the same defaults between CLI and Studio.
-                    "../../../library/mechanics/biodynamo-sphere-v1.toml"
+                    "../../../../library/mechanics/biodynamo-sphere-v1.toml"
                 ))?,
             )),
             // Reject typos and unsupported versions before starting a run.
             _ => anyhow::bail!("unknown spherical mechanics preset {name}"),
         }
     }
+}
+
+/// Optional changes to a founder sphere for a single condition.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SeedOverride {
+    /// Replacement center in physical x, y, z order, in µm.
+    pub center_um: Option<[f64; 3]>,
+    /// Replacement founder radius in µm.
+    pub radius_um: Option<f64>,
 }
 
 /// Named experimental settings applied to a shared set of populations.
@@ -265,4 +275,29 @@ pub struct Condition {
     /// Omitted types retain their probability from the shared cell definition.
     #[serde(default)]
     pub kill_probability_overrides: BTreeMap<String, f64>,
+    /// Placement changes keyed by founder population. Counts and traversal order stay fixed.
+    #[serde(default)]
+    pub seed_overrides: BTreeMap<String, SeedOverride>,
+}
+
+impl Condition {
+    /// Merge condition and population geometry for both validation and initialization.
+    ///
+    /// # Parameters
+    /// - `self`: Condition selecting a matched founder layout.
+    /// - `population`: Population carrying the default geometry.
+    ///
+    /// # Returns
+    /// The effective center and radius in micrometers.
+    pub fn seed_geometry(&self, population: &Population) -> ([f64; 3], f64) {
+        let replacement = self.seed_overrides.get(&population.id);
+        (
+            replacement
+                .and_then(|seed| seed.center_um)
+                .unwrap_or(population.center_um),
+            replacement
+                .and_then(|seed| seed.radius_um)
+                .unwrap_or(population.radius_um),
+        )
+    }
 }

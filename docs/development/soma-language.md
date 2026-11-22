@@ -26,7 +26,7 @@ For unstable field transport, the shared validator's `UNSTABLE_TRANSPORT` code m
 | `CELL` | Initial geometry, movement, growth, division threshold and optional ratio and axis, field uptake and secretion, arrest and death thresholds, local attacks, and chemotaxis |
 | `POPULATION` | Reference to a cell type, founder count, seed center and radius, and optional seed region |
 | `EXPERIMENT` | Seed, time step, steps, snapshot cadence, thread count, and optional spherical mechanics preset and overrides |
-| `CONDITION` | Initial concentrations, fixed face concentrations where required, and named regional initialization and sources |
+| `CONDITION` | Initial concentrations, fixed face concentrations where required, named regional initialization and sources, and optional founder placement overrides |
 
 Use the [model guide](../model.md) for the accepted parameters and units. Use the [world transition guide](world-transition.md) for behavior and effect semantics, and the [pinned BioDynaMo comparison](../research/biodynamo.md) for the upstream reference. New cell and field names are model data. A named macrophage can combine supported behaviors now. A mechanism such as engulfment requires its own observation, state, effects, and verification before the language exposes it.
 

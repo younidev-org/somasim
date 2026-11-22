@@ -802,3 +802,52 @@ fn rupture_preserves_released_identity_and_nested_contents() {
         Some(0.0)
     );
 }
+
+/// Check the report's eight arms keep a matched seed and only move the selected cohorts.
+#[test]
+fn assignment_2_conditions_preserve_matching_founders() {
+    let source = include_str!("../../../examples/projects/assignment-2/model.soma");
+    let input = model_input(source);
+    let baseline = input.preview(Some("baseline_untreated")).unwrap();
+    assert_eq!(baseline.cells.len(), 760);
+    for (layout, moved) in [
+        ("baseline", Vec::new()),
+        ("cd8_exclusion", vec!["cd8_cells"]),
+        ("tam_clustering", vec!["protumor_tams"]),
+        (
+            "caf_clustering",
+            vec!["cafs_east", "cafs_west", "cafs_north", "cafs_south"],
+        ),
+    ] {
+        let untreated = input.preview(Some(&format!("{layout}_untreated"))).unwrap();
+        let blockade = input.preview(Some(&format!("{layout}_blockade"))).unwrap();
+        assert_eq!(untreated.cells.len(), 760);
+        assert_eq!(blockade.cells.len(), 760);
+        for ((before, after), treated) in baseline
+            .cells
+            .iter()
+            .zip(&untreated.cells)
+            .zip(&blockade.cells)
+        {
+            let group = &baseline.populations[before.population];
+            assert_eq!(before.id, after.id);
+            assert_eq!(after.id, treated.id);
+            assert_eq!(after.position_um, treated.position_um);
+            assert_eq!(
+                before.position_um != after.position_um,
+                moved.contains(&group.as_str())
+            );
+        }
+    }
+    rejects_soma(
+        &source.replace("SeedPopulation cd8_cells:", "SeedPopulation missing:"),
+        "unknown seed population missing",
+    );
+    rejects_soma(
+        &source.replace(
+            "Center = [-46, 0, 0] um\n        Radius",
+            "Center = [150, 0, 0] um\n        Radius",
+        ),
+        "the seeded sphere plus cell radius must fit",
+    );
+}

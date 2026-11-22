@@ -35,7 +35,7 @@ Across all tasks, preserve existing scientific behavior and the fixed solver's d
 
 ### 1. Establish the resolved interface and a parity baseline
 
-**Touchpoints.** `crates/core/src/state/world.rs`, `world_validation.rs`, and `behavior/config.rs`. Connect `crates/model/src/lib.rs`, `crates/validator/src/lib.rs`, `crates/language/src/lowering.rs`, and `crates/runtime/src/simulation.rs` through a checked resolved model boundary.
+**Touchpoints.** `crates/core/src/state/world.rs`, `world_validation.rs`, and `behavior/config.rs`. Connect `crates/project/model/src/lib.rs`, `crates/validator/src/lib.rs`, `crates/language/src/lowering.rs`, and `crates/runtime/src/simulation.rs` through a checked resolved model boundary.
 
 - [ ] Capture a release baseline for founder division, the coupled acceptance fixture, and the existing engine fixtures. Include IDs, population slots, times, positions, diameters, and field values.
 - [x] Align the standalone entry point with the declaration syntax in the EBNF and record the language version with each run. Keep the historical header reader separate from the executable parser.
@@ -88,7 +88,7 @@ Across all tasks, preserve existing scientific behavior and the fixed solver's d
 
 ### 7. Add cylinder geometry, scheduled supply, and recruitment
 
-**Touchpoints.** `crates/model/src/microenvironment.rs` for region geometry, `crates/validator/src/lib.rs` for resolved masks and schedules, `crates/runtime/src/simulation.rs` for construction, and core field setup, transport, and scheduler for numerical effects.
+**Touchpoints.** `crates/project/model/src/microenvironment.rs` for region geometry, `crates/validator/src/lib.rs` for resolved masks and schedules, `crates/runtime/src/simulation.rs` for construction, and core field setup, transport, and scheduler for numerical effects.
 
 - [ ] Extend the shared region membership and founder-fit logic with a closed, flat-ended cylinder. Validate the full radial extent against the domain and use radius-aware clearance at the sides and caps for seeded spheres. Reuse this geometry for grid masks, recruitment, and measurement membership. Keep condition seed overrides partial and leave the rest of the population definition intact.
 - [ ] Lower start, duration, repeat interval, and run bounds to checked integer step counts. Validate that each half-open window fits in the run, duration fits the repeat interval, and repetitions are positive. Accept at most one delivery for each applied schedule per condition. Require nonnegative regional delivery weights that sum to one. Divide each region's share of the total rate equally over its writable nodes and add overlapping shares. The rate is the sum of node concentration increments per minute. Reject configured regions with no writable nodes. Apply scheduled sources with existing static sources before field transport, after all agent observations.

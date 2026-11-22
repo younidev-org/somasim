@@ -111,10 +111,14 @@ pub(crate) fn initial_world(
         .iter()
         .map(|&(type_index, population)| {
             let cell = &model.cells.types[type_index];
+            // Changing placement keeps the same founder slots and random draws.
+            let (center_um, radius_um) = population.map_or((center, 0.0), |population| {
+                condition.seed_geometry(population)
+            });
             Population {
                 count: population.map_or(0, |population| population.count),
-                center_um: population.map_or(center, |population| population.center_um),
-                radius_um: population.map_or(0.0, |population| population.radius_um),
+                center_um,
+                radius_um,
                 diameter_um: cell.diameter_um,
                 growth_um3_per_step: cell.growth_um3_per_min * dt,
                 divide_at_um: cell.divide_at_um,

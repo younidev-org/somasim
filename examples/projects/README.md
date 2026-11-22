@@ -10,11 +10,8 @@ target/release/somasim run examples/projects/cell-division/cell-division.somapro
 | Project | Conditions | Modeling assumptions |
 | --- | --- | --- |
 | [Founder division](cell-division/cell-division.somaproj) | `standard` | One spherical cell grows at a constant volume rate and divides when it reaches the configured diameter. The uniform oxygen field is inert. |
-| [Mixed populations](mixed-populations/mixed-populations.somaproj) | `standard` | A simplified contact rule removes any target within 5 µm at the start of a step. The rule uses probability one to make the near and far controls easy to verify. The background field is inert. |
-| [Oxygen-limited growth](oxygen-limited-growth/oxygen-limited-growth.somaproj) | `normal`, `reduced` | The model varies initial and fixed-face oxygen. Uptake occurs at the local grid node and cells stop growing below a fixed threshold. |
-| [Tumor in lung tissue](tumor-lung/tumor-lung.somaproj) | `supplied`, `unsupplied` | A box constrains seeding and defines a regional oxygen source in the supplied condition. The domain has sealed faces. The model uses the same verbatim `tumor-v1` definition as oxygen-limited growth. |
-| [NSCLC 4–4–4](nsclc-4-4-4/nsclc-4-4-4.somaproj) | `perfused`, `no_replenishment` | Four cell populations, nine fields, and two static supply masks. See the [model assumptions](nsclc-4-4-4/README.md) for the mapping to the conceptual specification. |
 | [Bacteria in kidney tissue](bacteria-kidney/bacteria-kidney.somaproj) | `supplied`, `unsupplied` | Generic spherical bacteria use the bundled size and growth values with a local nutrient rule. A box constrains seeding and defines the supplied condition's nutrient source. |
+| [Assignment 2](assignment-2/assignment-2.somaproj) | Eight treatment and layout combinations | Four NSCLC founder layouts each run untreated and under 50% checkpoint blockade for 168 simulated hours. See the [experiment notes](assignment-2/README.md) for paired seeds, measurements, and approximations. |
 
 The tissue boxes are idealized regions. Their shape and sources are illustrative, and the examples have no anatomical structures or blood flow.
 

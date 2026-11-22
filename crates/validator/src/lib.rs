@@ -602,32 +602,54 @@ pub fn validate(model: Model) -> Result<ValidatedModel> {
             (1..=1_000_000).contains(&population.count),
             "{path}.count: expected 1 to 1000000"
         );
-        number(
+        let region = population
+            .region
+            .as_ref()
+            .map(|name| {
+                region_index(name)
+                    .map(|slot| &environment.regions[slot])
+                    .ok_or_else(|| anyhow::anyhow!("{path}.region: unknown region {name}"))
+            })
+            .transpose()?;
+        let diameter = cells
+            .types
+            .iter()
+            .find(|cell| cell.id == population.cell_type)
+            .expect("validated type")
+            .diameter_um;
+        validate_seed(
+            population.center_um,
             population.radius_um,
-            0.0,
-            width / 2.0,
-            &format!("{path}.radius_um"),
+            bounds,
+            region,
+            diameter,
+            &path,
         )?;
-        ensure!(
-            population.center_um.iter().all(|coordinate| {
-                coordinate - population.radius_um >= f64::from(min)
-                    && coordinate + population.radius_um <= f64::from(max)
-            }),
-            "{path}.center_um: the seeded sphere must fit inside bounds_um"
-        );
-        if let Some(name) = &population.region {
-            let index = region_index(name)
-                .ok_or_else(|| anyhow::anyhow!("{path}.region: unknown region {name}"))?;
-            let cell = cells
-                .types
-                .iter()
-                .find(|cell| cell.id == population.cell_type)
-                .expect("validated type");
-            let radius = population.radius_um + cell.diameter_um / 2.0;
-            let region = &environment.regions[index];
+        for condition in experiment
+            .conditions
+            .iter()
+            .filter(|condition| condition.seed_overrides.contains_key(&population.id))
+        {
+            let (center, radius) = condition.seed_geometry(population);
+            validate_seed(
+                center,
+                radius,
+                bounds,
+                region,
+                diameter,
+                &format!(
+                    "conditions[{}].SeedPopulation {}",
+                    condition.id, population.id
+                ),
+            )?;
+        }
+    }
+    for condition in &experiment.conditions {
+        for name in condition.seed_overrides.keys() {
             ensure!(
-                region.contains_sphere(population.center_um, radius),
-                "{path}.region: the seeded sphere plus cell radius must fit inside {name}"
+                ids.contains(name.as_str()),
+                "condition {}: unknown seed population {name}",
+                condition.id
             );
         }
     }
@@ -639,6 +661,33 @@ pub fn validate(model: Model) -> Result<ValidatedModel> {
         field_rules,
         spherical_coefficients,
     })
+}
+
+/// Check default and overridden founder geometry against the same domain and region.
+/// The region includes cell radius because founders must fit before mechanics runs.
+fn validate_seed(
+    center: [f64; 3],
+    radius: f64,
+    [min, max]: [f64; 2],
+    region: Option<&somasim_model::Region>,
+    diameter: f64,
+    path: &str,
+) -> Result<()> {
+    number(radius, 0.0, (max - min) / 2.0, &format!("{path}.radius_um"))?;
+    ensure!(
+        center
+            .iter()
+            .all(|coordinate| coordinate - radius >= min && coordinate + radius <= max),
+        "{path}.center_um: the seeded sphere must fit inside bounds_um"
+    );
+    if let Some(region) = region {
+        ensure!(
+            region.contains_sphere(center, radius + diameter / 2.0),
+            "{path}.region: the seeded sphere plus cell radius must fit inside {}",
+            region.name()
+        );
+    }
+    Ok(())
 }
 
 /// Check a finite numeric value against inclusive limits and attach the source field path to

@@ -88,26 +88,8 @@ fn example(model: &str) -> Ipc<&'static str> {
         "cell-division" => Ok(include_str!(
             "../../../../examples/projects/cell-division/model.soma"
         )),
-        "oxygen-spheroid" => Ok(include_str!(
-            "../../../../models/oxygen-spheroid/model.soma"
-        )),
-        "assignment-2" => Ok(include_str!("../../../../models/assignment-2/model.soma")),
-        "assignment-2-no-killing" => Ok(include_str!(
-            "../../../../models/assignment-2/no-killing.soma"
-        )),
-        "tumor-spheroid" => Ok(include_str!("../../../../models/tumor-spheroid/model.soma")),
-        "renal-tumor" => Ok(include_str!("../../../../models/renal-tumor/model.soma")),
-        "oxygen-limited-growth" => Ok(include_str!(
-            "../../../../examples/projects/oxygen-limited-growth/model.soma"
-        )),
-        "mixed-populations" => Ok(include_str!(
-            "../../../../examples/projects/mixed-populations/model.soma"
-        )),
-        "tumor-lung" => Ok(include_str!(
-            "../../../../examples/projects/tumor-lung/model.soma"
-        )),
-        "nsclc-4-4-4" => Ok(include_str!(
-            "../../../../examples/projects/nsclc-4-4-4/model.soma"
+        "assignment-2" => Ok(include_str!(
+            "../../../../examples/projects/assignment-2/model.soma"
         )),
         "bacteria-kidney" => Ok(include_str!(
             "../../../../examples/projects/bacteria-kidney/model.soma"
@@ -375,19 +357,7 @@ mod tests {
     #[test]
     fn studio_opens_and_saves_soma_models() {
         let directory = tempfile::tempdir().unwrap();
-        for name in [
-            "cell-division",
-            "oxygen-spheroid",
-            "assignment-2",
-            "assignment-2-no-killing",
-            "tumor-spheroid",
-            "renal-tumor",
-            "oxygen-limited-growth",
-            "mixed-populations",
-            "tumor-lung",
-            "nsclc-4-4-4",
-            "bacteria-kidney",
-        ] {
+        for name in ["cell-division", "bacteria-kidney", "assignment-2"] {
             let source = example(name).unwrap();
             assert!(
                 matches!(validate_model(source.into()).unwrap(), super::authoring::Validation::Valid { conditions } if !conditions.is_empty()),
