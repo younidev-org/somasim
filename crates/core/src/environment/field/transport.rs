@@ -14,7 +14,9 @@
 // Advance the grid buffers in place after exchange.
 use super::ScalarField;
 // Pair each source increment with the concentration at the same index.
-use ndarray::{Axis, Zip, parallel::prelude::*};
+use ndarray::Zip;
+// Partition the contiguous destination without sharing any mutable row between workers.
+use rayon::prelude::*;
 
 /// Below this resolution, a full grid is usually cheaper than dispatching slab work.
 const PARALLEL_MIN_RESOLUTION: usize = 17;
@@ -44,6 +46,7 @@ impl ScalarField {
         // Publish the completed stencil update without copying the grid.
         std::mem::swap(&mut self.values, &mut self.next);
     }
+
     /// Add resolved regional supply before the old grid is read by transport.
     ///
     /// # Parameters
@@ -72,68 +75,211 @@ impl ScalarField {
     /// # Returns
     /// Fills mutable scratch nodes for publication by the caller.
     fn transport(&mut self, pool: Option<&rayon::ThreadPool>) {
-        // Use the same interval on all axes, excluding prescribed faces when present.
+        // The boundary policy supplies one reusable interval for all three axes.
         let start = self.first_mutable;
+        // Fixed-face grids skip one node on either end of each axis.
         let end = self.resolution - start;
-        let last = self.resolution - 1;
-        // Share immutable source values and coefficients across all destination slabs.
-        let c = &self.values;
+        // Read the source's contiguous layout while borrowing the scratch buffer separately.
+        let source = self
+            .values
+            .as_slice()
+            .expect("contiguous current field buffer");
+        // Each worker borrows a different contiguous destination plane.
+        let destination = self
+            .next
+            .as_slice_mut()
+            .expect("contiguous scratch field buffer");
+        // Use the declared resolution for both strides and the face policy.
+        let side = self.resolution;
+        // Contiguous (z, y, x) layout puts exactly this many x/y nodes in a plane.
+        let plane_size = side * side;
+        // Capture coefficients by value so neither kernel borrows mutable field settings.
         let diffusion = self.diffusion_step;
         let decay = self.decay_step;
-        // Each task owns its destination z plane. Both modes call the same arithmetic.
-        let update = |(z, mut plane): (usize, ndarray::ArrayViewMut2<'_, f64>)| {
-            if !(start..end).contains(&z) {
-                // Fixed z faces never receive destination writes.
-                return;
-            }
-            // Keep the innermost loop contiguous and preserve the stencil sum order.
-            for y in start..end {
-                for x in start..end {
-                    let (center, laplacian) = laplacian(c, [z, y, x], last);
-                    // Explicit decay uses the old center, just like diffusion.
-                    plane[[y, x]] = (center + diffusion * laplacian - decay * center).max(0.0);
-                }
-            }
+        // Both paths use the same update and leave the fixed z planes out entirely.
+        let update = |(offset, target): (usize, &mut [f64])| {
+            // The sub-slice starts at the first mutable plane, not necessarily z = 0.
+            transport_plane(
+                source,
+                target,
+                [side, start, end],
+                offset + start,
+                diffusion,
+                decay,
+            );
         };
-        let slabs = self.next.axis_iter_mut(Axis(0));
-        if let Some(pool) = pool.filter(|_| self.resolution >= PARALLEL_MIN_RESOLUTION) {
-            // Join every slab before the caller swaps the scratch and current buffers.
-            pool.install(|| slabs.into_par_iter().enumerate().for_each(update));
+        // Slice only the destination planes that contain mutable nodes.
+        let planes = &mut destination[start * plane_size..end * plane_size];
+        // Use the private run pool only when a stencil is large enough to amortize dispatch.
+        if let Some(pool) = pool.filter(|_| side >= PARALLEL_MIN_RESOLUTION) {
+            // Join all disjoint writes before the caller swaps buffers.
+            pool.install(|| {
+                planes
+                    .par_chunks_exact_mut(plane_size)
+                    .enumerate()
+                    .for_each(update)
+            });
         } else {
-            // The reference path evaluates the same slabs inline.
-            slabs.enumerate().for_each(update);
+            // The inline path reads the same source rows and uses the same arithmetic.
+            planes
+                .chunks_exact_mut(plane_size)
+                .enumerate()
+                .for_each(update);
         }
     }
 }
 
-/// Read the center and its discrete six-neighbor Laplacian numerator.
-/// Preserve addition order so threshold decisions replay the same way.
+/// Apply one z plane by borrowing its contiguous source rows. Clamp a neighbor
+/// row to the center at a sealed face. The caller excludes fixed faces.
 ///
 /// # Parameters
-/// - `c`: Immutable concentration grid in z, y, x order.
-/// - `[z, y, x]`: Grid indices in z, y, x order.
-/// - `last`: Highest node index along each axis.
+/// - `source`: Old concentrations in contiguous z, y, x order, in µM.
+/// - `target`: Scratch plane in y, x order with fixed-face values already initialized.
+/// - `[side, start, end]`: Side length and half-open interval of mutable nodes.
+/// - `z`: Current destination plane index.
+/// - `diffusion`: Dimensionless diffusion coefficient for one explicit update.
+/// - `decay`: Dimensionless decay coefficient for one explicit update.
 ///
 /// # Returns
-/// Center concentration and sum of neighbor differences in µM.
-fn laplacian(c: &ndarray::Array3<f64>, [z, y, x]: [usize; 3], last: usize) -> (f64, f64) {
-    // Reuse the old center concentration in every directional difference.
-    let center = c[[z, y, x]];
-    // Keep the neighbor order for reproducible rounding. Subtracting the center
-    // first also makes a uniform grid's Laplacian exactly zero.
-    // Missing neighbors contribute zero by sampling the center itself.
-    // Start with the negative x neighbor in the established sum order.
-    let laplacian = (c[[z, y, x.saturating_sub(1)]] - center)
-        // Add the opposing x contribution.
-        + (c[[z, y, (x + 1).min(last)]] - center)
-        // Add the negative y contribution without mixing in updated nodes.
-        + (c[[z, y.saturating_sub(1), x]] - center)
-        // Complete the y contributions from the same input grid.
-        + (c[[z, (y + 1).min(last), x]] - center)
-        // Add the adjacent lower z plane.
-        + (c[[z.saturating_sub(1), y, x]] - center)
-        // Complete the six-neighbor stencil with the upper z plane.
-        + (c[[(z + 1).min(last), y, x]] - center);
-    // Pass the unchanged center to the decay term.
-    (center, laplacian)
+/// Replaces the mutable scratch nodes of the supplied plane.
+///
+/// # Panics
+/// Panics if the buffer geometry does not match the declared side or plane index.
+fn transport_plane(
+    source: &[f64],
+    target: &mut [f64],
+    [side, start, end]: [usize; 3],
+    z: usize,
+    diffusion: f64,
+    decay: f64,
+) {
+    // No index can exceed the highest node on its axis.
+    let last = side - 1;
+    // Borrow whole rows once per destination row to keep the x loop contiguous.
+    let row = |plane, y| {
+        // Convert (z, y) to the first x node of its contiguous row.
+        let index = (plane * side + y) * side;
+        // Each stored row has exactly one side's worth of concentrations.
+        &source[index..index + side]
+    };
+    // Preserve fixed y rows by iterating the shared mutable interval only.
+    for (y, output) in target
+        // Split the plane along the contiguous x axis.
+        .chunks_exact_mut(side)
+        // Keep the physical y coordinate when the lower face is skipped.
+        .enumerate()
+        .take(end)
+        .skip(start)
+    {
+        // Fetch the complete center row so the x neighbors share a single slice.
+        let center = row(z, y);
+        // Missing y- and z-neighbors are replaced by the center row at sealed faces.
+        let y_minus = row(z, y.saturating_sub(1));
+        let y_plus = row(z, (y + 1).min(last));
+        let z_minus = row(z.saturating_sub(1), y);
+        let z_plus = row((z + 1).min(last), y);
+
+        // Interior x nodes need no per-node boundary checks. Borrow all seven slices
+        // at the same length so their offsets represent the same mutable x interval.
+        let interior = 1..last;
+        // x shifts take the immediately preceding and following old nodes.
+        let rows = [
+            // Center and x neighbors in order, followed by the two y and two z neighbors.
+            &center[interior.clone()],
+            &center[..last - 1],
+            &center[2..],
+            &y_minus[interior.clone()],
+            &y_plus[interior.clone()],
+            &z_minus[interior.clone()],
+            &z_plus[interior.clone()],
+        ];
+        // Dispatch interior math using aligned row slices to preserve x-fastest writes.
+        update_interior(&mut output[interior], rows, diffusion, decay);
+
+        // Only zero-flux fields evolve the two x faces.
+        if start == 0 {
+            // Missing negative x samples the left face itself.
+            output[0] = stencil(
+                center[0],
+                [
+                    center[0], center[1], y_minus[0], y_plus[0], z_minus[0], z_plus[0],
+                ],
+                diffusion,
+                decay,
+            );
+            // Missing positive x samples the right face itself.
+            output[last] = stencil(
+                center[last],
+                [
+                    center[last - 1],
+                    center[last],
+                    y_minus[last],
+                    y_plus[last],
+                    z_minus[last],
+                    z_plus[last],
+                ],
+                diffusion,
+                decay,
+            );
+        }
+    }
+}
+
+/// Update interior x nodes from aligned slices, with no per-node boundary selection.
+///
+/// # Parameters
+/// - `output`: Mutable interior row in x order.
+/// - `[center, x_minus, x_plus, y_minus, y_plus, z_minus, z_plus]`: Aligned old rows.
+/// - `diffusion`: Dimensionless diffusion coefficient.
+/// - `decay`: Dimensionless decay coefficient.
+///
+/// # Returns
+/// Writes the explicit update for each node in the interior row.
+fn update_interior(
+    output: &mut [f64],
+    [center, x_minus, x_plus, y_minus, y_plus, z_minus, z_plus]: [&[f64]; 7],
+    diffusion: f64,
+    decay: f64,
+) {
+    // Align the shifted x slices so the inner loop needs no indexed reads.
+    let x = x_minus.iter().zip(x_plus);
+    // Align the two adjacent y rows at each x position.
+    let y = y_minus.iter().zip(y_plus);
+    // Align the two adjacent z rows at each x position.
+    let z = z_minus.iter().zip(z_plus);
+    // The old center contributes to both the diffusion and decay terms.
+    let nodes = output.iter_mut().zip(center).zip(x.zip(y).zip(z));
+    for ((slot, &c), ((x, y), z)) in nodes {
+        // Unpack each pair in the same negative-then-positive order as stencil.
+        let (&xm, &xp) = x;
+        let (&ym, &yp) = y;
+        let (&zm, &zp) = z;
+        // Do not reorder the additions. Their rounding is part of seeded replay.
+        *slot = stencil(c, [xm, xp, ym, yp, zm, zp], diffusion, decay);
+    }
+}
+
+/// Evaluate the six-neighbor diffusion numerator and decay from the old value.
+///
+/// # Parameters
+/// - `center`: Old center concentration in µM.
+/// - `[xm, xp, ym, yp, zm, zp]`: Axial neighbors, with missing neighbors clamped to center.
+/// - `diffusion`: Dimensionless diffusion coefficient for one step.
+/// - `decay`: Dimensionless decay coefficient for one step.
+///
+/// # Returns
+/// Nonnegative updated concentration in µM with the existing sum and rounding order.
+fn stencil(center: f64, [xm, xp, ym, yp, zm, zp]: [f64; 6], diffusion: f64, decay: f64) -> f64 {
+    // Subtract the old center first so a uniform grid has an exact zero Laplacian.
+    let laplacian = (xm - center)
+        // Add the opposing x contribution before moving to y.
+        + (xp - center)
+        // Preserve the original negative then positive y order.
+        + (ym - center)
+        + (yp - center)
+        // Finish the stencil with the two z contributions.
+        + (zm - center)
+        + (zp - center);
+    // Apply explicit diffusion and decay from the same old concentration.
+    (center + diffusion * laplacian - decay * center).max(0.0)
 }

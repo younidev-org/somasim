@@ -256,3 +256,56 @@ fn field_slabs_preserve_the_reference_stencil() {
         }
     }
 }
+
+/// Compare every face and interior node against a direct coordinate stencil.
+/// The nonuniform field makes an offset or change in rounding visible in the bits.
+#[test]
+fn contiguous_transport_uses_the_reference_stencil_at_every_node() {
+    let side = 5;
+    let diffusion = 0.1;
+    let decay = 0.01;
+    for boundary in [
+        FieldBoundary::ZeroFlux,
+        FieldBoundary::FixedConcentration(8.0),
+    ] {
+        let mut grid =
+            ScalarField::with_boundary([0.0, 4.0], side, 2.0, boundary, diffusion, decay).unwrap();
+        // A slanted region distinguishes the three axes and crosses sealed faces.
+        grid.configure_region(|[x, y, z]| x + 2.0 * y > z + 3.0, Some(3.7), 0.0);
+        let old = grid.values().to_vec();
+        let last = side - 1;
+        let read = |x, y, z| old[(z * (last + 1) + y) * (last + 1) + x];
+        grid.advance(None);
+        for z in 0..=last {
+            for y in 0..=last {
+                for x in 0..=last {
+                    let center = read(x, y, z);
+                    let face = [x, y, z].into_iter().any(|axis| axis == 0 || axis == last);
+                    let expected =
+                        if matches!(boundary, FieldBoundary::FixedConcentration(_)) && face {
+                            center
+                        } else {
+                            let neighbors = [
+                                read(x.saturating_sub(1), y, z),
+                                read((x + 1).min(last), y, z),
+                                read(x, y.saturating_sub(1), z),
+                                read(x, (y + 1).min(last), z),
+                                read(x, y, z.saturating_sub(1)),
+                                read(x, y, (z + 1).min(last)),
+                            ];
+                            let [first, rest @ ..] = neighbors;
+                            let laplacian = rest
+                                .into_iter()
+                                .fold(first - center, |sum, value| sum + (value - center));
+                            (center + diffusion * laplacian - decay * center).max(0.0)
+                        };
+                    assert_eq!(
+                        grid.values[(z, y, x)].to_bits(),
+                        expected.to_bits(),
+                        "mismatch at ({x}, {y}, {z})"
+                    );
+                }
+            }
+        }
+    }
+}

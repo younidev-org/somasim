@@ -8,7 +8,22 @@ use somasim_validator::ValidatedModel;
 use std::collections::{BTreeMap, BTreeSet};
 
 /// Return directly creatable types in declaration order.
+///
+/// # Parameters
+/// - `model`: Validated program with checked type references.
+///
+/// # Returns
+/// Unique type slots reachable by Create, including inside nested rule blocks.
 pub(crate) fn creation_types(model: &ValidatedModel) -> Vec<usize> {
+    /// Recursively collect every potential creation before any rules run. Guards
+    /// determine execution later and cannot change the fixed native slot layout.
+    ///
+    /// # Parameters
+    /// - `statements`: One resolved rule body or nested branch.
+    /// - `types`: Ordered set of creatable type slots accumulated so far.
+    ///
+    /// # Returns
+    /// Adds each Create target from this statement tree to the shared set.
     fn visit(statements: &[Statement], types: &mut BTreeSet<usize>) {
         for statement in statements {
             match statement {
@@ -32,6 +47,12 @@ pub(crate) fn creation_types(model: &ValidatedModel) -> Vec<usize> {
 }
 
 /// Display labels follow the same slot order as the resolved execution rules.
+///
+/// # Parameters
+/// - `model`: Source of named populations and directly creatable type slots.
+///
+/// # Returns
+/// Founder labels followed by internal labels in creatable type order.
 pub(crate) fn population_names(model: &ValidatedModel) -> Vec<String> {
     model
         .cells
@@ -49,14 +70,30 @@ pub(crate) fn population_names(model: &ValidatedModel) -> Vec<String> {
 /// Snapshot metadata distinguishes contained agents without drawing them as free spheres.
 #[derive(Debug, serde::Deserialize, Serialize)]
 pub struct AgentDetails {
+    /// Run-local stable identity matching the world and VTK cell metadata.
     pub id: u64,
+    /// Concrete authored type name at the sampled boundary.
     pub agent_type: String,
+    /// Named founder population slot, or absence for an internally created type.
     pub population: Option<usize>,
+    /// Immediate host's stable identity when this agent is contained.
     pub container: Option<u64>,
+    /// Values by authored state name in canonical model units.
     pub state: BTreeMap<String, serde_json::Value>,
 }
 
 /// Save authored state alongside sampled world geometry at the same completed boundary.
+///
+/// # Parameters
+/// - `world`: Completed world with any authored type and state layout installed.
+/// - `model`: Resolved definitions used to construct that world.
+///
+/// # Returns
+/// One record per live agent in stable order, including contained agents. Fixed-rule worlds
+/// have an empty authored payload.
+///
+/// # Panics
+/// Panics if an authored world is missing an agent's resolved type or committed state.
 pub(crate) fn sample(world: &World, model: &ValidatedModel) -> Vec<AgentDetails> {
     if model.rules.types.is_empty() {
         return Vec::new();

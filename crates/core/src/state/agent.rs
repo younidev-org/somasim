@@ -116,6 +116,30 @@ impl Agents {
         }
     }
 
+    /// Replace a complete generation after authored planning succeeds. Reuse the
+    /// vector and lookup allocations while preserving the accepted traversal order.
+    ///
+    /// # Parameters
+    /// - `self`: Live storage at the publication boundary.
+    /// - `next_id`: Next unused stable identity from the accepted generation.
+    /// - `cells`: Accepted cells in traversal order, with unique IDs.
+    ///
+    /// # Returns
+    /// Publishes the new generation, its ID index, and the updated ID allocator.
+    pub(crate) fn replace_generation(
+        &mut self,
+        next_id: u64,
+        cells: impl IntoIterator<Item = Cell>,
+    ) {
+        // Remove the old geometry and lookup entries before assigning new slots.
+        self.cells.clear();
+        self.slots_by_id.clear();
+        // Reuse the shared slot update so each appended cell can be found by ID.
+        self.append(cells);
+        // Keep identity allocation independent of slots populated by the iterator.
+        self.next_id = next_id;
+    }
+
     /// Apply one lifecycle commit in original storage order. Refresh the lookup only if
     /// cells were removed, because stable compaction can shift the surviving slots.
     ///

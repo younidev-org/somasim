@@ -1,14 +1,32 @@
 //! Evaluate compiled expressions against a shared immutable agent and field snapshot.
 //! Runtime handles are optional and transient. Group evaluation reads this
 //! snapshot before any effects can change an agent, grid, or containment edge.
+//! Local neighbor queries share a broad-phase index for the lifetime of one
+//! starting generation. The exact radius and stable-ID tie break remain here.
 
 // Use the compiled type and state layouts to interpret slot operands.
 use super::Program;
 // Report unavailable grids and nonfinite observations with engine diagnostics.
 use crate::{Cell, ScalarField, diagnostic::DiagnosticCode};
+// Use the same deterministic bucket implementation as native interactions.
+use crate::environment::spatial::SpatialGrid;
+use crate::limits::{MAX_DOMAIN_COORDINATE_UM, MIN_INTERACTION_RADIUS_UM};
 use anyhow::{Result, ensure};
 // Observe compiled operations without depending on the source parser.
 use somasim_model::rules::{BinaryOp, Expr, UnaryOp, Value};
+// Steps with no neighbor observations should allocate no index.
+use std::cell::OnceCell;
+
+/// Below this count, an inline scan avoids rebuilding even a small grid.
+const MIN_INDEXED_CELLS: usize = 64;
+
+/// A step's cached local-query width and index, aligned with the original cells.
+pub(super) struct NearestIndex {
+    /// Largest radius in µm for which the cached broad phase is used.
+    radius: f64,
+    /// Spatial buckets of all starting slots. Exact queries still filter compartments.
+    grid: SpatialGrid,
+}
 
 /// Observed state or an optional stable agent handle.
 #[derive(Clone, Copy, PartialEq)]
@@ -90,9 +108,11 @@ pub(super) struct Snapshot<'a> {
     pub step: u32,
     /// Acting cell in the starting generation.
     pub cell: &'a Cell,
+    /// Actor slot and step-owned neighbor cache. Isolated measurements may omit them.
+    pub nearest_index: Option<(usize, &'a OnceCell<NearestIndex>)>,
 }
 
-impl Snapshot<'_> {
+impl<'a> Snapshot<'a> {
     /// Evaluate one compiled expression against the starting observations. Locals must contain the
     /// results of earlier bindings in declaration order.
     ///
@@ -218,26 +238,76 @@ impl Snapshot<'_> {
     /// # Returns
     /// The nearest matching stable ID, if any.
     fn nearest(&self, types: &[usize], radius: f64) -> Option<u64> {
+        // Negative distances and contained actors have no environmental targets.
         if radius < 0.0 || self.program.live[&self.cell.id].parent.is_some() {
             return None;
         }
-        // shortcut: scan ordered cells until variable-radius observation profiles justify a shared index.
-        self.cells
-            .iter()
-            .filter(|cell| {
-                cell.id != self.cell.id
+        // Preserve the exact squared-radius comparison, including zero-radius queries.
+        let limit = radius.powi(2);
+        // Wide queries are unlikely to exclude much of the supported domain.
+        if radius < f64::from(MAX_DOMAIN_COORDINATE_UM)
+            && self.cells.len() >= MIN_INDEXED_CELLS
+            && let Some((slot, cache)) = self.nearest_index
+        {
+            let index = cache.get_or_init(|| {
+                // Avoid ill-scaled bucket coordinates for zero or tiny query radii.
+                let radius = radius.max(MIN_INTERACTION_RADIUS_UM);
+                // Leave room for rounding at bucket faces. Exact filtering still uses the query radius.
+                let grid =
+                    SpatialGrid::new(self.cells.iter().map(|cell| cell.position_um), 2.0 * radius);
+                NearestIndex { radius, grid }
+            });
+            // A later query may reach past the cached neighborhood. Scan it exactly in that case.
+            if radius <= index.radius {
+                // Both actor and cell slice refer to the same storage generation.
+                return self.nearest_in(
+                    index.grid.candidates(slot).map(|index| &self.cells[index]),
+                    types,
+                    limit,
+                );
+            }
+        }
+        // Isolated observations, small colonies and larger radii keep the scan.
+        self.nearest_in(self.cells.iter(), types, limit)
+    }
+
+    /// Rank candidates with the same exact rules for indexed and unindexed queries.
+    ///
+    /// # Parameters
+    /// - `self`: Snapshot with the source actor and compiled type definitions.
+    /// - `candidates`: Live cells from a conservative broad phase or the entire starting colony.
+    /// - `types`: Requested concrete and ancestor type slots.
+    /// - `limit`: Inclusive squared sensing distance in µm².
+    ///
+    /// # Returns
+    /// Nearest eligible stable ID, with the smaller ID winning exact distance ties.
+    fn nearest_in(
+        &self,
+        candidates: impl Iterator<Item = &'a Cell>,
+        types: &[usize],
+        limit: f64,
+    ) -> Option<u64> {
+        // Filter inexpensive geometric misses before looking up containment or inheritance.
+        candidates
+            .filter_map(|cell| {
+                // The actor cannot target its own identity.
+                if cell.id == self.cell.id {
+                    return None;
+                }
+                // Use the same metric whether or not the broad phase was indexed.
+                let distance = distance_squared(cell.position_um, self.cell.position_um);
+                if distance <= limit
                     && self.program.live[&cell.id].parent.is_none()
                     && types
                         .iter()
                         .any(|&ty| self.program.matches(self.program.ty(cell), ty))
+                {
+                    Some((distance, cell.id))
+                } else {
+                    None
+                }
             })
-            .map(|cell| {
-                (
-                    distance_squared(cell.position_um, self.cell.position_um),
-                    cell.id,
-                )
-            })
-            .filter(|(distance, _)| *distance <= radius.powi(2))
+            // Candidate iteration order differs across paths, so compare the full key.
             .min_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)))
             .map(|(_, id)| id)
     }
@@ -302,3 +372,8 @@ impl Snapshot<'_> {
 pub(super) fn distance_squared(a: [f64; 3], b: [f64; 3]) -> f64 {
     a.into_iter().zip(b).map(|(a, b)| (a - b).powi(2)).sum()
 }
+
+// Keep the exact query and its compiled type fixtures local to the observer.
+#[cfg(test)]
+#[path = "../../../tests/unit/observations.rs"]
+mod tests;

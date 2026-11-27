@@ -41,21 +41,30 @@ pub struct Cell {
     /// Stable across frames. Archived frames can omit this field.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub id: Option<u64>,
+    /// Physical center in x, y, z order and µm.
     pub position_um: [f64; 3],
+    /// Sphere diameter in µm, derived from the completed volume.
     pub diameter_um: f64,
+    /// Slot in the run's ordered population labels.
     pub population: usize,
+    /// Whether active movement, growth, and division are suspended.
     pub arrested: bool,
 }
 
 /// One snapshot with physical simulation time and field concentration range.
 #[derive(Debug, Deserialize, Serialize)]
 pub struct Frame {
+    /// Completed transition index, including zero for initialized state.
     pub step: u32,
+    /// Physical time at this step in minutes.
     pub time_min: f64,
+    /// Single-field concentration range in µM for legacy archives.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub field_range_um: Option<[f64; 2]>,
+    /// Concentration ranges in µM keyed by declared field name.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub field_ranges_um: BTreeMap<String, [f64; 2]>,
+    /// Free cells in world traversal order, aligned with the VTK vertices.
     pub cells: Vec<Cell>,
     /// Authored type, containment, and state records for all live agents.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -65,13 +74,20 @@ pub struct Frame {
 /// Counts and field summary for one frame.
 #[derive(Debug, Deserialize, Serialize)]
 pub struct Snapshot {
+    /// Completed transition index used to reopen the frame.
     pub step: u32,
+    /// Physical time used by the timeline and the corresponding VTK collection.
     pub time_min: f64,
+    /// Total number of free cells rendered in the frame.
     pub total: usize,
+    /// Free-cell counts in population order.
     pub counts: Vec<usize>,
+    /// Arrested free-cell counts in the same population order.
     pub arrested: Vec<usize>,
+    /// Single-field concentration range in µM for legacy archives.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub field_range_um: Option<[f64; 2]>,
+    /// Named concentration ranges in µM for the completed grids.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub field_ranges_um: BTreeMap<String, [f64; 2]>,
     /// Values in the index's declaration order. A null represents an empty scope.
@@ -82,7 +98,9 @@ pub struct Snapshot {
 /// Stable label and display unit for one authored result column.
 #[derive(Debug, Deserialize, Serialize)]
 pub struct MeasurementSeries {
+    /// Authored label shared with comparison views.
     pub label: String,
+    /// Display unit carried alongside the sampled values.
     pub unit: String,
 }
 
@@ -92,8 +110,11 @@ pub struct Results {
     /// Version of this index and its associated frames and exports.
     #[serde(default = "legacy_schema_version")]
     pub schema_version: u32,
+    /// Population labels in the same order as every summary count array.
     pub populations: Vec<String>,
+    /// Step-ordered timeline, including the initialized and final frames.
     pub snapshots: Vec<Snapshot>,
+    /// Authored series in the same order as each sample's values.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub measurements: Vec<MeasurementSeries>,
 }
@@ -145,9 +166,13 @@ impl Results {
 
 /// Writes the viewer and CSV files for a run.
 pub(crate) struct Writer {
+    /// Run-owned result directory containing the timeline and sampled frames.
     path: std::path::PathBuf,
+    /// Population count stream in the fixed CSV column order.
     metrics: BufWriter<File>,
+    /// Timeline under construction. Frames append only after their data is written.
     results: Results,
+    /// Named fields in the order used by the CSV header.
     fields: Vec<String>,
 }
 
@@ -155,6 +180,18 @@ impl Writer {
     /// Initialize the results directory and CSV schema before sampling the world. The recorded
     /// population and field declaration orders determine column order, which stays fixed
     /// throughout the run.
+    ///
+    /// # Parameters
+    /// - `root`: Prepared run directory with no existing results folder.
+    /// - `record`: Run metadata specifying declared population labels.
+    /// - `fields`: Field declaration order, or empty for the historical single-field layout.
+    /// - `measurements`: Ordered series labels and units for the viewer index.
+    ///
+    /// # Returns
+    /// Writer ready to sample completed states at increasing steps.
+    ///
+    /// # Errors
+    /// Reports a directory, file creation, or header write failure.
     pub(crate) fn new(
         root: &Path,
         record: &Record,
@@ -193,6 +230,17 @@ impl Writer {
     /// Write one completed frame and its population summary. Call in increasing sampled-step
     /// order with the declared field ranges, so playback and CSV counts describe the same cell
     /// state and time.
+    ///
+    /// # Parameters
+    /// - `self`: Open writer using the run's fixed output schema.
+    /// - `frame`: Completed world sample at its published step and time.
+    /// - `measurements`: Values aligned with the declaration order.
+    ///
+    /// # Returns
+    /// Success after writing the frame and adding its timeline entry.
+    ///
+    /// # Errors
+    /// Reports invalid cell slots, measurement values, field ranges, or write failures.
     pub(crate) fn frame(&mut self, frame: &Frame, measurements: Vec<Option<f64>>) -> Result<()> {
         let step = frame.step;
         ensure!(
@@ -229,7 +277,10 @@ impl Writer {
             write!(self.metrics, ",{count},{arrested}")?;
         }
         for name in &self.fields {
-            let [min, max] = frame.field_ranges_um[name];
+            // A mismatched producer should fail the run with a diagnostic before publishing the index.
+            let [min, max] = frame.field_ranges_um.get(name).with_context(|| {
+                format!("missing concentration range for {name} at step {step}")
+            })?;
             write!(self.metrics, ",{min},{max}")?;
         }
         writeln!(self.metrics)?;
@@ -252,6 +303,15 @@ impl Writer {
 
     /// Flush the metrics and write the final timeline index. Invoke after all frames have been
     /// written so a successful run advertises only complete snapshots.
+    ///
+    /// # Parameters
+    /// - `self`: Writer containing all completed samples.
+    ///
+    /// # Returns
+    /// Success after both the CSV and timeline have been flushed.
+    ///
+    /// # Errors
+    /// Reports an index serialization or buffered write failure.
     pub(crate) fn finish(mut self) -> Result<()> {
         self.metrics.flush()?;
         let mut index = BufWriter::new(File::create(self.path.join("index.json"))?);

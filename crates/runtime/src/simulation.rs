@@ -297,6 +297,19 @@ pub(crate) fn sample_cells(world: &World) -> Vec<Cell> {
 /// from resolved rules and sample step zero, interval steps, and the final step so JSON, CSV,
 /// and VTK exports refer to the same world states. The caller supplies the cancellation check
 /// and records the terminal outcome.
+///
+/// # Parameters
+/// - `root`: Prepared run directory that will receive the resolved settings and exports.
+/// - `record`: Active run's chosen condition, seed, and persisted execution settings.
+/// - `model`: Validated declarations from the exact archived source.
+/// - `execution`: Effective worker policy used to configure an optional private pool.
+/// - `cancelled`: Cooperative cancellation check polled at a completed-step boundary.
+///
+/// # Returns
+/// Success after producing the final sampled state, complete exports, and timing report.
+///
+/// # Errors
+/// Returns cancellation, setup or transition diagnostics, and output errors.
 pub(crate) fn run(
     root: &Path,
     record: &Record,

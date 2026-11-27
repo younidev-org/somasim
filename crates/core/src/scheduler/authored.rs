@@ -24,6 +24,8 @@ use observe::Snapshot;
 use rand::{RngExt, rngs::SmallRng};
 use somasim_model::rules::{Dimension, Expr, Lifecycle, RuleProgram, Value, ValueType};
 use std::{
+    // Lazy per-step caches borrow the same generation as the observation snapshots.
+    cell::OnceCell,
     collections::{BTreeSet, HashMap},
     time::{Duration, Instant},
 };
@@ -191,6 +193,8 @@ impl Program {
             fields,
             step,
             cell,
+            // Completed measurements do not share the rule-planning cache.
+            nearest_index: None,
         }
         .eval(expr, &[])?
         .boolean())
@@ -327,7 +331,10 @@ pub(crate) fn step(
     let mut working = Working::new(agents, program, &states);
     let mut active = Vec::new();
     let max_volume = sphere_volume(bounds[1] - bounds[0]);
-    for (cell, state) in agents.cells.iter().zip(states) {
+    // The first eligible Nearest query can index the frozen centers once for this phase.
+    let nearest_index = OnceCell::new();
+    // Stable slots connect each actor to the original cells and fate observations.
+    for (slot, (cell, state)) in agents.cells.iter().zip(states).enumerate() {
         if working.exchanges(program, cell.id, state) {
             working.fixed_exchange(cell, rules, fields);
         }
@@ -348,39 +355,11 @@ pub(crate) fn step(
             fields,
             step,
             cell,
+            // The broad phase and the actor slot both describe the starting slice.
+            nearest_index: Some((slot, &nearest_index)),
         };
-        for rule in &program.definitions.types[program.ty(cell)].rules {
-            // A nested release can queue more than one event of the same kind.
-            // Each committed event gets a separate invocation and stochastic draw.
-            let invocations = rule.event.map_or(1, |event| {
-                program.live[&cell.id]
-                    .events
-                    .iter()
-                    .filter(|&&queued| queued == event)
-                    .count()
-            });
-            if invocations == 0 {
-                continue;
-            }
-            let locals = rule
-                .observations
-                .iter()
-                .try_fold(Vec::new(), |mut values, expr| -> Result<_> {
-                    values.push(snapshot.eval(expr, &values)?);
-                    Ok(values)
-                })
-                .with_context(|| format!("observing rule {} on agent {}", rule.name, cell.id))?;
-            for _ in 0..invocations {
-                for group in Group::evaluate(&snapshot, &locals, &rule.statements, &mut trial)
-                    .with_context(|| {
-                        format!("evaluating rule {} on agent {}", rule.name, cell.id)
-                    })?
-                {
-                    // Stage writes using the same actor and field boundary that supplied the proposal.
-                    working.apply(group, &snapshot, bounds, &mut trial)?;
-                }
-            }
-        }
+        // Keep all rule invocations on the same original snapshot for this actor.
+        stage_rules(&snapshot, &mut working, bounds, &mut trial)?;
     }
     let plan_elapsed = started.elapsed();
 
@@ -430,17 +409,84 @@ pub(crate) fn step(
         working.agents.get_mut(&cell.id).unwrap().cell.position_um = cell.position_um;
     }
     working.sync_positions();
-    let mut replacement = Agents::new();
-    replacement.next_id = working.next_id;
+    // Publish ordered agent state and the matching ID lookup from the same accepted drafts.
     program.live.clear();
-    replacement.append(working.agents.into_values().map(|agent| {
-        program.live.insert(agent.cell.id, agent.state);
-        agent.cell
-    }));
-    *agents = replacement;
+    agents.replace_generation(
+        working.next_id,
+        working.agents.into_values().map(|agent| {
+            // State and geometry share the accepted record's stable ID.
+            program.live.insert(agent.cell.id, agent.state);
+            agent.cell
+        }),
+    );
     *rng = trial;
     observe(StepPhase::Mechanics, started.elapsed());
     advance_fields(fields, pool, observe);
+    Ok(())
+}
+
+/// Stage one actor's rules in declaration and event order. Observations use the
+/// starting snapshot even when an earlier accepted group has moved or removed a target.
+///
+/// # Parameters
+/// - `snapshot`: Starting state and field references for the current actor.
+/// - `working`: Accepted drafts and field-node edits for this transition.
+/// - `bounds`: Cubic wall coordinates in µm for geometry actions.
+/// - `trial`: Tentative stream consumed by eligible groups in order.
+///
+/// # Returns
+/// Success once all enabled invocations have been evaluated and staged.
+///
+/// # Errors
+/// Propagates failed observations, nonfinite expressions, and projected capacity errors.
+fn stage_rules(
+    snapshot: &Snapshot<'_>,
+    working: &mut Working,
+    bounds: [f64; 2],
+    trial: &mut SmallRng,
+) -> Result<()> {
+    // Both the event queue and the rule slots come from the observation boundary.
+    let program = snapshot.program;
+    // Keep the stable ID available for event lookup and error context.
+    let cell = snapshot.cell;
+    // Traverse the concrete type's resolved rules in their declared order.
+    for rule in &program.definitions.types[program.ty(cell)].rules {
+        // A nested release can queue more than one event of the same kind.
+        // Each committed event gets a separate invocation and stochastic draw.
+        let invocations = rule.event.map_or(1, |event| {
+            // Count only events queued at the starting boundary for this actor.
+            program.live[&cell.id]
+                .events
+                .iter()
+                .filter(|&&queued| queued == event)
+                .count()
+        });
+        // Skip inactive handlers before evaluating their possibly fallible observations.
+        if invocations == 0 {
+            continue;
+        }
+        // Collect bindings in order so each expression can refer to earlier locals.
+        let locals = rule
+            .observations
+            .iter()
+            .try_fold(Vec::new(), |mut values, expr| -> Result<_> {
+                // Use the original state and previously collected bindings.
+                values.push(snapshot.eval(expr, &values)?);
+                Ok(values)
+            })
+            .with_context(|| format!("observing rule {} on agent {}", rule.name, cell.id))?;
+        // The bindings are shared, while each invocation can consume its own draws.
+        for _ in 0..invocations {
+            // Finish proposing this invocation's groups before applying them in order.
+            for group in Group::evaluate(snapshot, &locals, &rule.statements, trial)
+                .with_context(|| format!("evaluating rule {} on agent {}", rule.name, cell.id))?
+            {
+                // Stage writes using the same actor and field boundary that supplied the proposal.
+                working.apply(group, snapshot, bounds, trial)?;
+            }
+        }
+    }
+    // A rejected individual group may leave no write and still complete this actor.
     Ok(())
 }
 
