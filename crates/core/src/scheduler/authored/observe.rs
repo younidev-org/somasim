@@ -126,6 +126,9 @@ impl<'a> Snapshot<'a> {
     ///
     /// # Errors
     /// Returns an unavailable field or nonfinite expression value.
+    ///
+    /// # Panics
+    /// Panics if the actor has no committed state or a compiled operand has an invalid slot or type.
     pub(super) fn eval(&self, expr: &Expr, locals: &[Observed]) -> Result<Observed> {
         // Keep state reads tied to the committed owner of this identity.
         let state = &self.program.live[&self.cell.id];
@@ -146,11 +149,13 @@ impl<'a> Snapshot<'a> {
             Expr::Gradient(slot) => {
                 Value::Vector(self.grid(*slot)?.gradient(self.cell.position_um))
             }
+            // Resolve a distance in µm against free agents at the starting boundary.
             Expr::Nearest(types, radius) => {
                 return Ok(Observed::Handle(
                     self.nearest(types, self.eval(radius, locals)?.number()),
                 ));
             }
+            // Use traversal order to select the first matching direct child.
             Expr::Contained(ty) => {
                 return Ok(Observed::Handle(
                     self.cells
@@ -162,6 +167,7 @@ impl<'a> Snapshot<'a> {
                         .map(|cell| cell.id),
                 ));
             }
+            // Test the immediate owner and optionally match its type ancestry.
             Expr::Inside(ty) => Value::Bool(state.parent.is_some_and(|parent| {
                 ty.is_none_or(|ty| {
                     self.cells
@@ -170,10 +176,12 @@ impl<'a> Snapshot<'a> {
                         .is_some_and(|cell| self.program.matches(self.program.ty(cell), ty))
                 })
             })),
+            // An absent observation handle remains distinct from a live identity.
             Expr::Exists(inner) => Value::Bool(matches!(
                 self.eval(inner, locals)?,
                 Observed::Handle(Some(_))
             )),
+            // Preserve the checked operand kind when applying unary operators.
             Expr::Unary(op, inner) => {
                 let value = self.eval(inner, locals)?;
                 match op {
@@ -181,7 +189,9 @@ impl<'a> Snapshot<'a> {
                     UnaryOp::Not => Value::Bool(!value.boolean()),
                 }
             }
+            // Leave short-circuit behavior in the binary evaluator.
             Expr::Binary(op, left, right) => self.binary(*op, left, right, locals)?,
+            // Evaluate components in world-axis order before checking finiteness.
             Expr::Vector([x, y, z]) => Value::Vector([
                 self.eval(x, locals)?.number(),
                 self.eval(y, locals)?.number(),
@@ -335,14 +345,19 @@ impl<'a> Snapshot<'a> {
         locals: &[Observed],
     ) -> Result<Value> {
         use BinaryOp::*;
+        // Evaluate the left operand first for source-ordered diagnostics.
         let lhs = self.eval(left, locals)?;
+        // Skip the right operand when the left Boolean already determines the result.
         if (op == And && !lhs.boolean()) || (op == Or && lhs.boolean()) {
             return Ok(Value::Bool(lhs.boolean()));
         }
+        // Only evaluate the right operand when it can affect the result.
         let rhs = self.eval(right, locals)?;
+        // Comparisons involving a missing target cannot produce a match.
         if matches!(lhs, Observed::Handle(None)) || matches!(rhs, Observed::Handle(None)) {
             return Ok(Value::Bool(false));
         }
+        // Use the lowered operator and leave numeric range checking to the enclosing expression.
         Ok(match op {
             Add => Value::Scalar(lhs.number() + rhs.number()),
             Subtract => Value::Scalar(lhs.number() - rhs.number()),

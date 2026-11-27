@@ -39,6 +39,7 @@ impl World {
     /// slots for named populations followed by slots for newly created agent types.
     ///
     /// # Parameters
+    /// - `self`: Owned world at step zero with native populations already initialized.
     /// - `definitions`: Compiler-checked types, expressions, and action targets.
     /// - `type_slots`: Type index of every native population slot.
     /// - `creation_slots`: Optional generated native slot for each type.
@@ -60,6 +61,7 @@ impl World {
         named_populations: usize,
         time_step_min: f64,
     ) -> Result<Self> {
+        // A second installation would replace persistent state and queued creation events.
         anyhow::ensure!(
             self.step_index == 0 && self.colony.authored.is_none(),
             DiagnosticCode::InvalidRuleValue

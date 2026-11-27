@@ -4,7 +4,9 @@
 //! field, movement, division and contact kernels, with private agent drafts and sparse
 //! field writes until capacity and expression checks have passed.
 
+// Stage mutations separately from expression evaluation.
 mod effects;
+// Keep rule observations tied to the original geometry and authored state.
 mod observe;
 
 use super::{
@@ -87,6 +89,7 @@ impl Program {
         dt: f64,
         cells: &[Cell],
     ) -> Result<Self> {
+        // Validate native and authored slots together before seeding persistent state.
         let count = definitions.types.len();
         ensure!(
             count > 0
@@ -111,6 +114,7 @@ impl Program {
             DiagnosticCode::InvalidRuleValue
                 .error("inconsistent authored program slots or time step")
         );
+        // Install immutable layouts before instantiating state for founder IDs.
         let mut program = Self {
             definitions,
             type_slots,
@@ -120,6 +124,7 @@ impl Program {
             dt,
             live: HashMap::new(),
         };
+        // Initialize every founder as a free actor at completed step zero.
         program.live = cells
             .iter()
             .map(|cell| (cell.id, program.initial(program.ty(cell), 0, None)))
@@ -136,6 +141,7 @@ impl Program {
     /// # Returns
     /// Index in the compiled type definitions.
     pub(crate) fn ty(&self, cell: &Cell) -> usize {
+        // Translate the current native rule slot into the layout for authored state.
         self.type_slots[cell.population.index()]
     }
 
@@ -148,6 +154,7 @@ impl Program {
     /// # Returns
     /// The direct parent ID, when present.
     pub(crate) fn parent(&self, id: u64) -> Option<u64> {
+        // Use the stable handle because storage slots can change at commit.
         self.live.get(&id)?.parent
     }
 
@@ -187,6 +194,7 @@ impl Program {
         step: u32,
         expr: &Expr,
     ) -> Result<bool> {
+        // Evaluate measurements from the completed boundary shared by all exports.
         Ok(Snapshot {
             program: self,
             cells,
@@ -211,9 +219,11 @@ impl Program {
     /// # Returns
     /// Owned state for the new agent.
     fn initial(&self, ty: usize, born: u32, parent: Option<u64>) -> AgentState {
+        // Build a fresh value vector in layout order for this new identity.
         AgentState {
             parent,
             born,
+            // Queue the creation handler for the first transition in which this actor can take part.
             events: vec![Lifecycle::Creation],
             values: self.definitions.types[ty]
                 .state
@@ -233,6 +243,7 @@ impl Program {
     /// # Returns
     /// Whether the actual type satisfies the selector.
     fn matches(&self, mut ty: usize, requested: usize) -> bool {
+        // Walk the validated single-parent chain so a selector also matches descendants.
         loop {
             if ty == requested {
                 return true;
@@ -254,12 +265,15 @@ impl Program {
     /// # Returns
     /// Native rule slot inherited or selected for the daughter.
     fn daughter_slot(&self, cell: &Cell, rng: &mut SmallRng) -> usize {
+        // Preserve the original population and consume zero draws when no transition exists.
         let Some(rule) = self.definitions.types[self.ty(cell)].division_transition else {
             return cell.population.index();
         };
+        // Test the configured transition once for this daughter.
         if rng.random::<f64>() >= rule.probability {
             return cell.population.index();
         }
+        // A daughter transition binds to a named population with its own native behavior.
         self.type_slots[..self.named_populations]
             .iter()
             .position(|&ty| ty == rule.daughter_type)
@@ -299,7 +313,9 @@ pub(crate) fn step(
         pool,
     } = inputs;
     let started = Instant::now();
+    // Check all required grids before opening the tentative random stream.
     validate_dependencies(rules, fields)?;
+    // Include authored hazards and interaction modulation in the preflight.
     for ty in &program.definitions.types {
         let required = ty.field_hazards.iter().map(|hazard| hazard.field).chain(
             ty.interaction
@@ -318,16 +334,20 @@ pub(crate) fn step(
         }
     }
     observe(StepPhase::Validation, started.elapsed());
+    // Hold random draws privately until the transition passes its fallible phases.
     let mut trial = rng.clone();
 
     let started = Instant::now();
+    // Resolve local interactions against the frozen free-agent geometry.
     let killed = attacks(program, &agents.cells, rules, fields, &mut trial);
     observe(StepPhase::LocalInteractions, started.elapsed());
     let started = Instant::now();
+    // Apply fixed fate precedence before planning any authored writes.
     let states = fates(program, &agents.cells, rules, fields, &killed, &mut trial);
     observe(StepPhase::FieldSensing, started.elapsed());
 
     let started = Instant::now();
+    // Open a private generation for accepted groups and contested field supply.
     let mut working = Working::new(agents, program, &states);
     let mut active = Vec::new();
     let max_volume = sphere_volume(bounds[1] - bounds[0]);
@@ -335,6 +355,7 @@ pub(crate) fn step(
     let nearest_index = OnceCell::new();
     // Stable slots connect each actor to the original cells and fate observations.
     for (slot, (cell, state)) in agents.cells.iter().zip(states).enumerate() {
+        // Give eligible fixed exchange first access to each node for this actor.
         if working.exchanges(program, cell.id, state) {
             working.fixed_exchange(cell, rules, fields);
         }
@@ -343,12 +364,14 @@ pub(crate) fn step(
         if working.died_before_rules(cell.id) {
             continue;
         }
+        // Stage native growth and movement from starting fields for active agents.
         if state == CellState::Growing {
             active.push((
                 cell.id,
                 rules[cell.population.index()].active_effects(cell, fields, max_volume),
             ));
         }
+        // Freeze each rule observation on the same starting generation.
         let snapshot = Snapshot {
             program,
             cells: &agents.cells,
@@ -364,6 +387,7 @@ pub(crate) fn step(
     let plan_elapsed = started.elapsed();
 
     let started = Instant::now();
+    // Reserve capacity only for native divisions whose parent survived authored actions.
     let births = active
         .iter()
         .filter(|(id, effect)| effect.divide && working.agents.contains_key(id))
@@ -376,6 +400,7 @@ pub(crate) fn step(
     );
     observe(StepPhase::CapacityCheck, started.elapsed());
     let started = Instant::now();
+    // Commit each node once after capacity validation succeeds.
     for ((field, node), value) in working.nodes.drain() {
         fields[field]
             .as_mut()
@@ -388,15 +413,18 @@ pub(crate) fn step(
     );
 
     let started = Instant::now();
+    // Apply native movement and lifecycle to the accepted generation before contact.
     apply_active(&mut working, program, active, bounds, step + 1, &mut trial);
     observe(StepPhase::MovementGrowthDivision, started.elapsed());
     let started = Instant::now();
+    // Expose accepted free agents and newborns to the selected world contact solver.
     let mut visible: Vec<_> = working
         .agents
         .values()
         .filter(|agent| agent.state.parent.is_none())
         .map(|agent| agent.cell.clone())
         .collect();
+    // Integrate contact only after the preceding lifecycle changes are reflected in geometry.
     apply_mechanics(
         &mut visible,
         bounds,
@@ -405,9 +433,11 @@ pub(crate) fn step(
         &mut trial,
         pool,
     );
+    // Reattach corrected centers by stable ID because the contact slice omits contained agents.
     for cell in visible {
         working.agents.get_mut(&cell.id).unwrap().cell.position_um = cell.position_um;
     }
+    // Publish host movement into contained positions after contact has finished.
     working.sync_positions();
     // Publish ordered agent state and the matching ID lookup from the same accepted drafts.
     program.live.clear();
@@ -419,8 +449,10 @@ pub(crate) fn step(
             agent.cell
         }),
     );
+    // Advance the committed random stream alongside the accepted generation.
     *rng = trial;
     observe(StepPhase::Mechanics, started.elapsed());
+    // Transport the post-exchange grids for the following transition.
     advance_fields(fields, pool, observe);
     Ok(())
 }
@@ -508,14 +540,18 @@ fn attacks(
     fields: &[Option<ScalarField>],
     rng: &mut SmallRng,
 ) -> Vec<bool> {
+    // Keep starting slots so free-agent contact marks can be scattered back afterward.
     let visible: Vec<_> = cells
         .iter()
         .enumerate()
         .filter(|(_, cell)| program.parent(cell.id).is_none())
         .collect();
     let geometry: Vec<_> = visible.iter().map(|(_, cell)| (*cell).clone()).collect();
+    // Give native interactions the first marks and draws.
     let mut staged = killed_cells(&geometry, rules, rng);
+    // Expand the empty fast path to one false mark per free agent.
     staged.resize(visible.len(), false);
+    // Choose a broad-phase width that covers every authored attack radius in use.
     let max_radius = program
         .definitions
         .types
@@ -523,12 +559,14 @@ fn attacks(
         .filter_map(|ty| ty.interaction.as_ref())
         .map(|rule| rule.radius_um)
         .fold(0.0, f64::max);
+    // Skip the extra pass when no authored interaction can reach a neighbor.
     if max_radius > 0.0 {
         let spatial = SpatialGrid::new(geometry.iter().map(|cell| cell.position_um), max_radius);
         for (slot, cell) in geometry.iter().enumerate() {
             let Some(rule) = &program.definitions.types[program.ty(cell)].interaction else {
                 continue;
             };
+            // Sample modulation once at the attacking cell before any field exchange.
             let multiplier = rule.modulation.map_or(1.0, |modulation| {
                 let value = fields[modulation.field]
                     .as_ref()
@@ -536,9 +574,11 @@ fn attacks(
                     .sample(cell.position_um);
                 (1.0 + modulation.gain * value).min(modulation.max_multiplier)
             });
+            // Cap the modulated per-neighbor probability at one.
             let chance = (rule.kill_probability * multiplier).min(1.0);
             for target in spatial.candidates(slot) {
                 let local = &geometry[target];
+                // Consume a draw only for an unmarked target that meets the exact type and distance conditions.
                 if target != slot
                     && !staged[target]
                     && rule
@@ -554,6 +594,7 @@ fn attacks(
             }
         }
     }
+    // Keep contained slots unmarked when translating from the free-agent view.
     let mut result = vec![false; cells.len()];
     for ((original, _), killed) in visible.into_iter().zip(staged) {
         result[original] = killed;
@@ -581,9 +622,12 @@ fn fates(
     killed: &[bool],
     rng: &mut SmallRng,
 ) -> Vec<CellState> {
+    // Apply native kill marks and concentration thresholds before authored hazards.
     let mut fates = observe_fates(cells, rules, fields, killed);
+    // Expand the no-fate fast path to the default growth state.
     fates.resize(cells.len(), CellState::Growing);
     for (cell, fate) in cells.iter().zip(&mut fates) {
+        // Preserve lethal precedence and avoid hazard draws for agents already marked.
         if matches!(fate, CellState::Dead | CellState::Killed) {
             continue;
         }
@@ -592,6 +636,7 @@ fn fates(
                 .as_ref()
                 .expect("validated field")
                 .sample(cell.position_um);
+            // Convert the concentration-scaled rate to a one-step event probability.
             if rng.random::<f64>() < -(-hazard.sensitivity * concentration * program.dt).exp_m1() {
                 *fate = CellState::Dead;
                 break;
@@ -621,8 +666,10 @@ fn apply_active(
     completed: u32,
     rng: &mut SmallRng,
 ) {
+    // Defer insertion to keep active traversal and the draw order tied to starting IDs.
     let mut newborns = Vec::new();
     for (id, effect) in active {
+        // Cancel native effects when a parent lost eligibility through an authored removal.
         let Some(agent) = working.agents.get_mut(&id) else {
             continue;
         };
@@ -630,23 +677,28 @@ fn apply_active(
         if agent.state.parent.is_none() {
             lifecycle::move_cell(&mut agent.cell, &effect, bounds, rng);
         }
+        // Apply the planned growth before splitting the sphere.
         agent.cell.volume_um3 = effect.volume_um3;
         if !effect.divide {
             continue;
         }
+        // Choose the native slot before initializing daughter state.
         let slot = program.daughter_slot(&agent.cell, rng);
         let mut daughter =
             lifecycle::divide(&mut agent.cell, working.next_id, effect.division, rng);
         working.next_id += 1;
         daughter.population = crate::PopulationId::from_index(slot);
         let mut state = program.initial(program.ty(&daughter), completed, agent.state.parent);
+        // Transfer compatible per-agent state after daughter defaults exist.
         inherit(program, agent, &daughter, &mut state);
+        // Let the parent observe division in the next starting snapshot.
         agent.state.events.push(Lifecycle::Division);
         newborns.push(effects::Draft {
             cell: daughter,
             state,
         });
     }
+    // Make daughters visible to mechanics after every original actor is processed.
     for newborn in newborns {
         working.agents.insert(newborn.cell.id, newborn);
     }
@@ -668,9 +720,11 @@ fn inherit(
     daughter: &Cell,
     state: &mut AgentState,
 ) {
+    // Resolve state names through the original and new type layouts independently.
     let parent_layout = &program.definitions.types[program.ty(&parent.cell)].state;
     let daughter_layout = &program.definitions.types[program.ty(daughter)].state;
     for (slot, child) in daughter_layout.iter().enumerate() {
+        // Keep the daughter default if the parent lacked this named state.
         let Some(index) = parent_layout
             .iter()
             .position(|entry| entry.name == child.name)
@@ -682,6 +736,7 @@ fn inherit(
             let Value::Scalar(amount) = parent_value else {
                 unreachable!("checked inheritance")
             };
+            // Transfer half of the store and keep any representable remainder with the parent.
             let share = *amount / 2.0;
             *amount -= share;
             state.values[slot] = Value::Scalar(share);
@@ -701,6 +756,7 @@ fn inherit(
 /// # Returns
 /// Stable IDs for all agents removed by built-in fates.
 fn dead_agents(cells: &[Cell], states: &[CellState], program: &Program) -> BTreeSet<u64> {
+    // Collect direct deaths first so ancestry checks are independent of storage order.
     let mut dead: BTreeSet<_> = cells
         .iter()
         .zip(states)

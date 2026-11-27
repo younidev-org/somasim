@@ -60,19 +60,24 @@ impl Working {
     /// # Returns
     /// An unpublished working generation.
     pub(super) fn new(agents: &Agents, program: &Program, states: &[CellState]) -> Self {
+        // Resolve built-in removals and their contained descendants before drafting rules.
         let dead = dead_agents(&agents.cells, states, program);
+        // Align storage-order fates with cells before rebuilding the tentative generation.
         let drafts = agents
             .cells
             .iter()
             .zip(states)
             .filter_map(|(cell, state)| {
+                // Exclude actors removed by the pre-rule fate phase.
                 if dead.contains(&cell.id) {
                     return None;
                 }
+                // Copy committed geometry and state so planning cannot mutate observations.
                 let mut draft = Draft {
                     cell: cell.clone(),
                     state: program.live[&cell.id].clone(),
                 };
+                // Publish fixed arrest in the draft for later native lifecycle rules.
                 draft.cell.arrested = *state == CellState::Arrested;
                 // One-shot events are visible only during this starting step.
                 draft.state.events.clear();
@@ -100,10 +105,13 @@ impl Working {
     /// # Returns
     /// Whether it can stage the fixed exchange.
     pub(super) fn exchanges(&self, program: &Program, id: u64, state: CellState) -> bool {
+        // An interaction kill cancels the target’s exchange immediately.
         if state == CellState::Killed {
             return false;
         }
+        // Field death retains a last exchange only through surviving containment.
         if state == CellState::Dead {
+            // Read the original ownership chain for the dying actor.
             let mut parent = program.parent(id);
             while let Some(host) = parent {
                 if self.dead.contains(&host) || !self.agents.contains_key(&host) {
@@ -146,17 +154,21 @@ impl Working {
         rules: &[Rules],
         fields: &[Option<ScalarField>],
     ) {
+        // Respect declaration order when rules compete for the same available concentration.
         for behavior in &rules[cell.population.index()].field_rules {
             let exchange = behavior.exchange;
             let slot = exchange.field.0;
             let field = fields[slot].as_ref().expect("validated field");
+            // A prescribed face is observable and rejects exchange.
             let Some(node) = field.exchange_node(cell.position_um) else {
                 continue;
             };
+            // Initialize an untouched node from the frozen lattice and reuse accepted edits afterward.
             let value = self
                 .nodes
                 .entry((slot, node))
                 .or_insert_with(|| field.exchange_value(node));
+            // Limit withdrawal to available concentration before adding secretion.
             *value = (*value - exchange.uptake).max(0.0) + exchange.secretion;
         }
     }
@@ -215,7 +227,9 @@ impl Working {
             // Include already accepted births and removals in the capacity check.
             alive: self.agents.len(),
         };
+        // Evaluate the private group in action order against prior accepted effects.
         for effect in group.0 {
+            // Reject the full group when any action loses eligibility or fails placement.
             if context.apply(effect, &mut trial).is_none() {
                 return Ok(());
             }
@@ -228,6 +242,7 @@ impl Working {
                 ))
             );
         }
+        // Release the borrow of earlier accepted drafts before merging this group.
         let Transaction {
             draft,
             nodes,
@@ -235,6 +250,7 @@ impl Working {
             next_id,
             ..
         } = context;
+        // Apply replacements and deletions only after the last action has succeeded.
         for (id, agent) in draft {
             match agent {
                 Some(agent) => {
@@ -245,9 +261,13 @@ impl Working {
                 }
             }
         }
+        // Make updated concentrations available to later contested exchange.
         self.nodes.extend(nodes);
+        // Keep conflict markers so a later group cannot overwrite an accepted assignment.
         self.written.extend(written);
+        // Publish ID allocation only for the successfully materialized group.
         self.next_id = next_id;
+        // Keep draws used by accepted placement and discard draws from rejected groups.
         *rng = trial;
         Ok(())
     }
@@ -266,13 +286,16 @@ impl Working {
             .agents
             .iter()
             .filter_map(|(&id, agent)| {
+                // Only contained agents need a host position after world mechanics.
                 let mut current = agent.state.parent?;
+                // Follow ownership to the free host that participated in contact.
                 while let Some(parent) = self.agents[&current].state.parent {
                     current = parent;
                 }
                 Some((id, self.agents[&current].cell.position_um))
             })
             .collect();
+        // Update contained centers after every host lookup has finished.
         for (id, position) in positions {
             self.agents.get_mut(&id).unwrap().cell.position_um = position;
         }
@@ -362,9 +385,11 @@ fn collect(
     groups: &mut Vec<Group>,
     ordinary: &mut Option<usize>,
 ) -> Result<()> {
+    // Keep observation failures and stochastic draws in source order.
     for statement in statements {
         match statement {
             Statement::Action(action) => {
+                // Group enabled ordinary actions at the position of their first action.
                 let slot = *ordinary.get_or_insert_with(|| {
                     groups.push(Group(Vec::new()));
                     groups.len() - 1
@@ -372,19 +397,23 @@ fn collect(
                 groups[slot].0.push(resolve(action, snapshot, locals)?);
             }
             Statement::When(guard, body) => {
+                // Only an enabled branch resolves operands or takes random draws.
                 if snapshot.eval(guard, locals)?.boolean() {
                     collect(body, snapshot, locals, rng, groups, ordinary)?;
                 }
             }
             Statement::Chance(value, body) | Statement::Rate(value, body) => {
                 let value = snapshot.eval(value, locals)?.number();
+                // Convert rates to probability with expm1 to retain precision at short intervals.
                 let probability = if matches!(statement, Statement::Rate(..)) {
                     -(-value * snapshot.program.dt).exp_m1()
                 } else {
                     value
                 };
+                // Take one draw for each evaluated stochastic block, including probability zero.
                 let draw = rng.random::<f64>();
                 if (0.0..=1.0).contains(&probability) && draw < probability {
+                    // Isolate a successful stochastic block from the surrounding ordinary action group.
                     collect(body, snapshot, locals, rng, groups, &mut None)?;
                 }
             }
@@ -407,7 +436,9 @@ fn collect(
 /// # Errors
 /// Propagates observation or numeric diagnostics.
 fn resolve(action: &Action, snapshot: &Snapshot<'_>, locals: &[Observed]) -> Result<Effect> {
+    // Resolve values from starting observations even if a previous action writes that state.
     let eval = |expr| snapshot.eval(expr, locals);
+    // Keep an absent observation as an optional ID until commit checks eligibility.
     let handle = |slot: usize| match locals[slot] {
         Observed::Handle(id) => id,
         _ => unreachable!("typed handle"),
@@ -536,6 +567,7 @@ impl Transaction<'_> {
             Effect::Set(slot, value) => self.set(slot, value)?,
             Effect::Move(distance, vector) => self.move_by(distance, vector)?,
             Effect::Take(amount, field, store) => {
+                // Record the representable field debit before crediting the optional store.
                 let taken = self.exchange(amount, field, true)?;
                 if let Some(slot) = store {
                     let Value::Scalar(previous) = self.get(actor)?.state.values[slot] else {
@@ -557,6 +589,7 @@ impl Transaction<'_> {
             Effect::Release(id) => self.release(id?, rng)?,
             Effect::Remove(id) => self.remove(id?)?,
             Effect::Rupture => {
+                // Snapshot direct contents before changing any ownership edge.
                 let contents: Vec<_> = self
                     .ids()
                     .filter(|&id| self.get(id).and_then(|entry| entry.state.parent) == Some(actor))
@@ -564,6 +597,7 @@ impl Transaction<'_> {
                 for id in contents {
                     self.release(id, rng)?;
                 }
+                // Remove the host only after every direct child was released successfully.
                 self.remove(actor)?;
             }
         }
@@ -582,6 +616,7 @@ impl Transaction<'_> {
     /// Success if the slot can be written without conflict.
     fn set(&mut self, slot: usize, value: Value) -> Option<()> {
         let id = self.actor.id;
+        // Reject the group if either this group or an earlier accepted group already wrote the slot.
         if self.working.written.contains(&(id, slot)) || !self.written.insert((id, slot)) {
             return None;
         }
@@ -594,6 +629,7 @@ impl Transaction<'_> {
             // The whole group is still private, including any field debit.
             return None;
         }
+        // Write only to the private actor draft until the group commits.
         self.edit(id)?.state.values[slot] = value;
         Some(())
     }
@@ -611,10 +647,13 @@ impl Transaction<'_> {
     fn move_by(&mut self, distance: f64, vector: [f64; 3]) -> Option<()> {
         let [lo, hi] = self.bounds;
         let draft = self.edit(self.actor.id)?;
+        // Reject world movement for arrested or contained actors.
         if draft.cell.arrested || draft.state.parent.is_some() || distance < 0.0 {
             return None;
         }
+        // Scale before taking a norm to avoid overflow and preserve tiny directions.
         let scale = vector.into_iter().map(f64::abs).fold(0.0, f64::max);
+        // Treat a truly zero direction as a successful no-op.
         if scale == 0.0 {
             return Some(());
         }
@@ -624,6 +663,7 @@ impl Transaction<'_> {
             .map(|value| value * value)
             .sum::<f64>()
             .sqrt();
+        // Clamp the center now and leave full-sphere confinement to mechanics.
         for (coordinate, direction) in draft.cell.position_um.iter_mut().zip(direction) {
             *coordinate = (*coordinate + (direction / norm) * distance).clamp(lo, hi);
         }
@@ -727,8 +767,10 @@ impl Transaction<'_> {
     /// # Returns
     /// Success if creation is bound and an ID is available.
     fn create(&mut self, ty: usize) -> Option<()> {
+        // Only concrete types with a compiled creation slot can enter storage.
         let slot = self.program.creation_slots.get(ty).copied().flatten()?;
         let id = self.next_id;
+        // Reject overflow before inserting a draft with a reusable identity.
         self.next_id = id.checked_add(1)?;
         let cell = Cell {
             id,
@@ -744,6 +786,7 @@ impl Transaction<'_> {
                 state: self.program.initial(ty, self.born, Some(self.actor.id)),
             }),
         );
+        // Include created agents in the group-prefix capacity guard.
         self.alive += 1;
         Some(())
     }
@@ -760,11 +803,13 @@ impl Transaction<'_> {
     /// Success if ownership and placement can be staged.
     fn release(&mut self, id: u64, rng: &mut SmallRng) -> Option<()> {
         let actor = self.get(self.actor.id)?;
+        // Only direct contents of the current actor can be released.
         let target = self.get(id)?;
         if target.state.parent != Some(actor.cell.id) {
             return None;
         }
         let parent = actor.state.parent;
+        // A release to the world requires placement. An internal release keeps host coordinates.
         let position = if parent.is_none() {
             self.release_position(actor, &target.cell, rng)?
         } else {
@@ -772,6 +817,7 @@ impl Transaction<'_> {
         };
         let draft = self.edit(id)?;
         draft.state.parent = parent;
+        // Queue an observation for the next step after the new ownership is published.
         draft.state.events.push(Lifecycle::Release);
         draft.cell.position_um = position;
         Some(())
@@ -790,17 +836,21 @@ impl Transaction<'_> {
     /// A collision-free center in µm, if found within the attempt budget.
     fn release_position(&self, host: &Draft, cell: &Cell, rng: &mut SmallRng) -> Option<[f64; 3]> {
         let radius = cell.diameter_um() / 2.0;
+        // Start the candidate shell at the minimum center separation of the two spheres.
         let shell = host.cell.diameter_um() / 2.0 + radius;
         let [lo, hi] = self.bounds;
+        // Take the first valid candidate and bound draws on crowded placements.
         (0..RELEASE_ATTEMPTS).find_map(|_| {
             let offset = sample_ball(rng);
             let length = offset.norm();
+            // Reject a zero vector because it cannot define a shell direction.
             if length == 0.0 {
                 return None;
             }
             let center = std::array::from_fn(|axis| {
                 host.cell.position_um[axis] + offset[axis] / length * (shell + radius * length)
             });
+            // Require full-sphere clearance from all six walls.
             let fits = center
                 .iter()
                 .all(|&value| (lo + radius..=hi - radius).contains(&value));
@@ -832,6 +882,7 @@ impl Transaction<'_> {
     /// Success if the root is live and its descendants were staged for removal.
     fn remove(&mut self, id: u64) -> Option<()> {
         self.get(id)?;
+        // Resolve the subtree before adding tombstones that would interrupt ownership walks.
         let descendants: Vec<_> = self
             .ids()
             .filter(|&candidate| {
@@ -845,6 +896,7 @@ impl Transaction<'_> {
                 false
             })
             .collect();
+        // Free capacity for later actions while retaining the consumed stable identities.
         self.alive -= descendants.len();
         for target in descendants {
             self.draft.insert(target, None);

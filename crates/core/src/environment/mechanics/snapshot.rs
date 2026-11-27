@@ -5,6 +5,7 @@
 //! neighborhood. Every worker owns a different destination cell, so neither
 //! a serial merge nor per-cell locks are needed.
 
+// Share wall confinement and overlap tolerances with the ordered solver.
 use super::{
     confine_center,
     relaxation::{
@@ -12,9 +13,13 @@ use super::{
         RELATIVE_OVERLAP_TOLERANCE,
     },
 };
+// Build candidate buckets from the same geometry used to calculate displacement.
 use crate::{Cell, environment::spatial::SpatialGrid, math::displacement};
+// Accumulate three-axis corrections before writing a cell center.
 use nalgebra::Vector3;
+// Derive a pair-direction key from a copy of the world stream.
 use rand::{RngExt, rngs::SmallRng};
+// Borrow the run pool so this solver stays within the configured worker budget.
 use rayon::{ThreadPool, prelude::*};
 
 /// Saved solver identity distinguishes this sweep from the ordered reference.
@@ -55,6 +60,7 @@ pub(crate) fn relax_snapshot(
     if cells.len() < 2 {
         return;
     }
+    // Separate invariant radii and IDs from centers that change each sweep.
     let mut geometry = Geometry {
         // Preserve stable per-pair identity across sweeps and worker counts.
         ids: cells.iter().map(|cell| cell.id).collect(),
@@ -67,6 +73,7 @@ pub(crate) fn relax_snapshot(
     };
     // The maximum contact distance is twice the largest radius.
     let width = 2.0 * geometry.radii.iter().copied().fold(0.0, f64::max);
+    // Keep the same sweep inline when dispatch would dominate the contact work.
     let pool = pool.filter(|_| cells.len() >= MIN_PARALLEL_CELLS);
     for sweep in 0..MAX_RELAXATION_SWEEPS {
         // Rebuild only after all previous destinations have joined.
@@ -74,8 +81,11 @@ pub(crate) fn relax_snapshot(
         geometry
             .centers
             .extend(cells.iter().map(|cell| cell.position_um));
+        // Refresh candidates from the frozen centers so prior corrections affect this sweep.
         let grid = SpatialGrid::new(geometry.centers.iter().copied(), width);
+        // Use one destination function for both worker modes.
         let update = |(slot, cell): (usize, &mut Cell)| {
+            // Reduce only a convergence flag across independent destinations.
             let (center, changed) = next_center(&geometry, &grid, slot, bounds, sweep);
             // A worker writes only this cell and never reads another destination.
             cell.position_um = center;
@@ -116,6 +126,9 @@ pub(crate) fn relax_snapshot(
 ///
 /// # Returns
 /// Updated center and whether the cell had any overlap above tolerance.
+///
+/// # Panics
+/// Panics if `slot` or a candidate index falls outside the captured geometry.
 fn next_center(
     geometry: &Geometry,
     grid: &SpatialGrid,
@@ -123,40 +136,53 @@ fn next_center(
     bounds: [f64; 2],
     sweep: usize,
 ) -> ([f64; 3], bool) {
+    // Read the old center even when this slot is being written by the caller.
     let center = geometry.centers[slot];
+    // Use the destination radius both for pair contact and wall clearance.
     let radius = geometry.radii[slot];
+    // Accumulate all half-overlap corrections in fixed candidate order.
     let mut sum = Vector3::zeros();
+    // Count actionable overlaps only so tangent cells do not dilute the correction.
     let mut contacts = 0;
+    // Skip the destination identity before examining neighboring spheres.
     for other in grid.candidates(slot).filter(|&other| other != slot) {
         let other_radius = geometry.radii[other];
+        // Two sphere centers can touch at the sum of their radii in µm.
         let contact = radius + other_radius;
         // Avoid a square root for separated or tangent spheres.
         let delta = displacement(geometry.centers[other], center);
+        // Compare squared lengths before paying for a distance or direction.
         let squared = delta.norm_squared();
         if squared >= contact * contact {
             continue;
         }
         let distance = squared.sqrt();
+        // Measure penetration in µm for both the tolerance and correction.
         let overlap = contact - distance;
+        // Scale the tolerance by the smaller radius and enforce the absolute cap.
         let tolerance =
             (RELATIVE_OVERLAP_TOLERANCE * radius.min(other_radius)).min(MAX_OVERLAP_TOLERANCE_UM);
         if overlap <= tolerance {
             continue;
         }
+        // Use the geometric outward axis when it is numerically usable.
         let direction = if distance > MIN_DIRECTION_DISTANCE_UM {
             delta / distance
         } else {
+            // Resolve coincident centers without coordinating workers or taking a world draw.
             pair_axis(geometry.ids[slot], geometry.ids[other], geometry.key, sweep)
         };
         // A single contact would push each sphere by half the overlap.
         sum += direction * (overlap * 0.5);
         contacts += 1;
     }
+    // Keep the exact old center when no neighbor requires correction.
     if contacts == 0 {
         return (center, false);
     }
     // Average the corrections to bound a destination's motion in dense packing.
     let mut next = (Vector3::from(center) + sum / f64::from(contacts)).into();
+    // Confine the full sphere after all pair contributions are combined.
     confine_center(&mut next, radius, bounds);
     (next, true)
 }
@@ -177,8 +203,10 @@ fn pair_axis(id: u64, other: u64, key: u64, sweep: usize) -> Vector3<f64> {
     // SplitMix64 finalizer distributes nearby stable IDs across directions.
     bits = (bits ^ (bits >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
     bits = (bits ^ (bits >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+    // Map the mixed pair key to one of six signed Cartesian directions.
     let axis = ((bits ^ (bits >> 31)) % 6) as usize;
     let mut direction = Vector3::zeros();
+    // Reverse the sign for the other member while keeping the same axis.
     direction[axis / 2] = if axis.is_multiple_of(2) == (id < other) {
         1.0
     } else {
