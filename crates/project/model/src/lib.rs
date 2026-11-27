@@ -180,13 +180,17 @@ pub struct Population {
 pub struct Experiment {
     pub schema_version: u32,
     pub seed: u32,
-    pub threads: u32,
+    /// Explicit worker cap. Omission uses every CPU available to the runtime.
+    pub threads: Option<u32>,
     pub time_step_min: f64,
     pub steps: u32,
     pub snapshot_interval: u32,
     pub capabilities: Vec<String>,
     /// Optional force solver settings. Omission selects positional relaxation.
     pub spherical_mechanics: Option<SphericalMechanics>,
+    /// Select snapshot overlap relaxation in the absence of the force solver.
+    #[serde(default)]
+    pub snapshot_contacts: bool,
     pub conditions: Vec<Condition>,
 }
 

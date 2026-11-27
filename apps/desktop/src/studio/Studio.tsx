@@ -29,6 +29,7 @@ export function Studio() {
   const [editorMounted, setEditorMounted] = useState(false);
   const [modalOpen, setModalOpen] = useState(false);
   const [phase, setPhase] = useState<RunStart>();
+  const [workers, setWorkers] = useState<number | "all" | undefined>("all");
   const editing = workspace === "editor";
   const selected = run.playback.dataset.sample;
   const { pause } = run.playback;
@@ -77,7 +78,7 @@ export function Studio() {
       }
       setPhase("preparing");
       selectWorkspace("simulation");
-      await run.launch(project.source, condition);
+      await run.launch(project.source, condition, workers);
       setNotice("");
     } finally {
       setPhase(undefined);
@@ -112,7 +113,7 @@ export function Studio() {
           })} />
       </div>
       <ExperimentControls project={project} editing={editing} busy={busy} active={run.active} previewing={!!run.placement}
-        onExample={chooseExample} onCondition={selectCondition} onClosePreview={run.clearPlacement}
+        onExample={chooseExample} workers={workers} onWorkers={setWorkers} onCondition={selectCondition} onClosePreview={run.clearPlacement}
         onValidate={() => void perform(async () => {
           if (await project.validate(project.source, project.condition) !== undefined) setNotice("Model validated.");
         })}
@@ -134,6 +135,10 @@ export function Studio() {
     <footer className="status-bar">
       <span role="status" className={`status ${phase ?? run.status ?? ""}`}>{phase ?? run.status ?? (run.active ? "preparing" : "ready")}</span>
       {!editing && run.inspection && <span title="Run condition">{run.inspection.record.condition}</span>}
+      {!editing && run.inspection?.record.execution && <span className="worker-count"
+        title={`Requested ${run.inspection.record.execution.requested_threads} CPU workers`}>
+        {run.inspection.record.execution.effective_threads} CPU {run.inspection.record.execution.effective_threads === 1 ? "worker" : "workers"}
+      </span>}
       {!editing && selected && <span className="step-readout">Step {selected.step.toLocaleString()}</span>}
     </footer>
   </div>;

@@ -20,7 +20,7 @@ use super::{
     // Stage biological decisions before exchange or removal.
     behavior::{ActiveEffects, CellState, Rules, killed_cells, observe_fates},
     // Constrain full spheres and resolve overlap after lifecycle commits.
-    environment::mechanics::{confine, integrate_forces, relax_contacts},
+    environment::mechanics::{confine, integrate_forces, relax_contacts, relax_snapshot},
     // Reuse ordered agent storage and shared geometry for motion and birth.
     math::sphere_volume,
     state::agent::Agents,
@@ -59,16 +59,31 @@ pub enum StepPhase {
     FieldAdvance(usize),
 }
 
+/// Bind the world inputs and its observation index for one scheduled step.
+pub(crate) struct StepInputs<'a> {
+    /// Fixed mechanisms in native population-slot order.
+    pub rules: &'a [Rules],
+    /// Grids read during planning and mutated only after capacity validation.
+    pub fields: &'a mut [Option<ScalarField>],
+    /// Inclusive cubic wall coordinates in µm.
+    pub bounds: [f64; 2],
+    /// Selected spherical contact policy, when enabled.
+    pub mechanics: Option<SphericalMechanics>,
+    /// Select independent overlap updates when no force law is configured.
+    pub snapshot_contacts: bool,
+    /// Index of the starting completed state.
+    pub step: u32,
+    /// Bounded worker pool for immutable numerical kernels, if explicitly selected.
+    pub pool: Option<&'a rayon::ThreadPool>,
+}
+
 /// Advance the supplied agents and fields through one ordered transition. Validate field slots
 /// and projected capacity before committing state or randomness, so the caller can retain its
 /// last completed state on rejection.
 ///
 /// # Parameters
 /// - `agents`: Mutable live-cell storage and next agent ID.
-/// - `rules`: Fixed rules indexed by population ID.
-/// - `fields`: Mutable field slots in declaration order, including inactive slots.
-/// - `bounds_um`: Inclusive lower and upper coordinates shared by the three axes, in µm.
-/// - `mechanics`: Resolved force settings, or positional relaxation when absent.
+/// - `inputs`: Resolved world settings, field slots, and optional worker pool.
 /// - `rng`: Committed random stream for this run.
 /// - `observe`: Receives each completed phase and its elapsed wall time.
 ///
@@ -80,23 +95,37 @@ pub enum StepPhase {
 /// exceeds the limit. Rejection leaves agents, fields, and the committed RNG unchanged.
 pub(super) fn step(
     agents: &mut Agents,
-    rules: &[Rules],
-    fields: &mut [Option<ScalarField>],
-    bounds_um: [f64; 2],
-    mechanics: Option<SphericalMechanics>,
+    inputs: StepInputs<'_>,
     rng: &mut SmallRng,
     observe: &mut dyn FnMut(StepPhase, Duration),
 ) -> Result<()> {
+    // The fixed scheduler does not use the starting step index.
+    let StepInputs {
+        rules,
+        fields,
+        bounds: bounds_um,
+        mechanics,
+        snapshot_contacts,
+        pool,
+        ..
+    } = inputs;
     // Stage all fallible biological work before mutation.
     let plan = plan_step(agents, rules, fields, bounds_um, rng, observe)?;
     // Publish the RNG and biological changes only after capacity validation.
     commit_biology(agents, rules, fields, bounds_um, rng, plan, observe);
     // Resolve walls and contacts on the post-division generation.
     let started = Instant::now();
-    apply_mechanics(&mut agents.cells, bounds_um, mechanics, rng);
+    apply_mechanics(
+        &mut agents.cells,
+        bounds_um,
+        mechanics,
+        snapshot_contacts,
+        rng,
+        pool,
+    );
     observe(StepPhase::Mechanics, started.elapsed());
     // Supply and transport prepare concentrations for the next step.
-    advance_fields(fields, observe);
+    advance_fields(fields, pool, observe);
     // Let the world publish only after all phases succeed.
     Ok(())
 }
@@ -291,7 +320,9 @@ fn commit_biology(
 /// - `cells`: Survivors and daughters in traversal order.
 /// - `bounds_um`: Cubic bounds in µm.
 /// - `mechanics`: Optional spherical force settings.
+/// - `snapshot_contacts`: Use independent overlap corrections when no force law is configured.
 /// - `rng`: Run stream for degenerate pairs.
+/// - `pool`: Bounded worker pool for the selected snapshot-based kernel.
 ///
 /// # Returns
 /// Updates centers using the selected solver.
@@ -299,7 +330,9 @@ fn apply_mechanics(
     cells: &mut [crate::Cell],
     bounds_um: [f64; 2],
     mechanics: Option<SphericalMechanics>,
+    snapshot_contacts: bool,
     rng: &mut SmallRng,
+    pool: Option<&rayon::ThreadPool>,
 ) {
     // Include wall handling in the mechanics measurement.
     // Include arrested cells and newborns in the wall pass.
@@ -310,7 +343,10 @@ fn apply_mechanics(
     // Use the confined, post-division geometry for contact.
     if let Some(settings) = mechanics {
         // Evaluate forces on one snapshot and apply the bounded displacement separately.
-        integrate_forces(cells, bounds_um, settings, rng);
+        integrate_forces(cells, bounds_um, settings, rng, pool);
+    } else if snapshot_contacts {
+        // Update disjoint destinations from one immutable geometry per sweep.
+        relax_snapshot(cells, bounds_um, rng, pool);
     } else {
         // Preserve the legacy positional trajectory for existing models.
         relax_contacts(cells, bounds_um, rng);
@@ -321,12 +357,14 @@ fn apply_mechanics(
 ///
 /// # Parameters
 /// - `fields`: Mutable grids in declaration order.
+/// - `pool`: Bounded worker pool for disjoint destination slabs.
 /// - `observe`: Reports wall time per active field.
 ///
 /// # Returns
 /// Publishes concentrations visible on the next step.
 fn advance_fields(
     fields: &mut [Option<ScalarField>],
+    pool: Option<&rayon::ThreadPool>,
     observe: &mut dyn FnMut(StepPhase, Duration),
 ) {
     // Preserve declaration indices when skipping inactive slots.
@@ -336,7 +374,7 @@ fn advance_fields(
             // Start timing only this field's advance.
             let started = Instant::now();
             // Transport post-exchange concentrations for the next observation phase.
-            field.advance();
+            field.advance(pool);
             // Identify the grid by its stable slot so the runtime can label it.
             observe(StepPhase::FieldAdvance(slot), started.elapsed());
         }

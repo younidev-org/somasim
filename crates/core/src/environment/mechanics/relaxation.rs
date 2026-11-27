@@ -22,13 +22,13 @@ use nalgebra::Vector3;
 use rand::rngs::SmallRng;
 
 /// Maximum number of ordered sweeps in one transition.
-const MAX_RELAXATION_SWEEPS: usize = 12;
+pub(super) const MAX_RELAXATION_SWEEPS: usize = 12;
 /// Fraction of the smaller radius allowed as residual overlap.
-const RELATIVE_OVERLAP_TOLERANCE: f64 = 0.01;
+pub(super) const RELATIVE_OVERLAP_TOLERANCE: f64 = 0.01;
 /// Upper limit on residual overlap allowed by the relative rule, in µm.
-const MAX_OVERLAP_TOLERANCE_UM: f64 = 0.01;
+pub(super) const MAX_OVERLAP_TOLERANCE_UM: f64 = 0.01;
 /// Minimum pair separation for a usable geometric direction, in µm.
-const MIN_DIRECTION_DISTANCE_UM: f64 = 1e-12;
+pub(super) const MIN_DIRECTION_DISTANCE_UM: f64 = 1e-12;
 
 /// Correct overlaps in the post-division cell slice. Positions change as pairs are processed,
 /// so rebuild buckets between sweeps. The sweep cap bounds work in crowded domains, where some

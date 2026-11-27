@@ -73,6 +73,7 @@ fn write_configuration(root: &Path, configuration: &serde_json::Value) -> Result
 /// # Parameters
 /// - `model`: Validated source including population rules and field geometry.
 /// - `condition_index`: Index of the selected condition in authored order.
+/// - `seed`: Effective seed for initialization and all later draws.
 /// - `settings`: Effective mechanics already checked by the caller.
 ///
 /// # Returns
@@ -83,6 +84,7 @@ fn write_configuration(root: &Path, configuration: &serde_json::Value) -> Result
 pub(crate) fn initial_world(
     model: &ValidatedModel,
     condition_index: usize,
+    seed: u32,
     settings: Option<&crate::RecordedSphericalMechanics>,
 ) -> Result<(World, Vec<Population>)> {
     // Resolve the selected condition once for population overrides and field supplies.
@@ -243,14 +245,13 @@ pub(crate) fn initial_world(
         attraction: settings.coefficients.attraction,
     });
     // Reject inconsistent engine inputs before seeding founders or opening result files.
-    let world = World::from_resolved(
-        bounds,
-        model.experiment.seed,
-        dt,
-        &populations,
-        fields,
-        mechanics,
-    )?;
+    let world = World::from_resolved(bounds, seed, dt, &populations, fields, mechanics)?;
+    let world = if model.experiment.snapshot_contacts {
+        // Keep the same solver on the inline path and when workers are available.
+        world.with_snapshot_contacts()
+    } else {
+        world
+    };
     let world = if model.rules.types.is_empty() {
         world
     } else {
@@ -300,6 +301,7 @@ pub(crate) fn run(
     root: &Path,
     record: &Record,
     model: &ValidatedModel,
+    execution: crate::Execution,
     cancelled: impl Fn() -> bool,
 ) -> Result<()> {
     // Keep timing outside scientific artifacts and capture partial work on early exit.
@@ -312,6 +314,8 @@ pub(crate) fn run(
     let mut completed_steps = 0;
     let mut snapshots = 0;
     let result = (|| -> Result<()> {
+        // Include private pool initialization in the setup time.
+        let pool = execution.pool()?;
         let condition_index = model
             .experiment
             .conditions
@@ -324,8 +328,12 @@ pub(crate) fn run(
         let supplies = model.field_supplies(condition_index);
         let legacy = model.environment.field.is_some();
         // Reuse the same setup path that produces the in-memory Studio preview.
-        let (mut world, populations) =
-            initial_world(model, condition_index, record.spherical_mechanics.as_ref())?;
+        let (mut world, populations) = initial_world(
+            model,
+            condition_index,
+            record.seed,
+            record.spherical_mechanics.as_ref(),
+        )?;
         // Record the same ordered definitions used to construct the world.
         let resolved_populations: Vec<_> = populations.iter().zip(&model.cells.populations)
             .map(|(population, declaration)| serde_json::json!({
@@ -386,7 +394,10 @@ pub(crate) fn run(
                 "output_schema_version": results::SCHEMA_VERSION,
                 "language_version": record.language_version,
                 "engine_version": somasim_core::VERSION,
-                "execution_mode": "sequential",
+                "execution_mode": execution.mode,
+                "requested_threads": execution.requested_threads,
+                "automatic_threads": execution.automatic,
+                "effective_threads": execution.effective_threads,
                 "threads": record.threads,
                 "condition": record.condition,
                 "seed": record.seed,
@@ -396,7 +407,11 @@ pub(crate) fn run(
                 "units": {"length": results::LENGTH_UNIT, "time": "min", "volume": "µm³", "concentration": "µM"},
                 "bounds_um": bounds,
                 "mechanics": record.spherical_mechanics.as_ref().map_or_else(
-                    || serde_json::json!({"solver": "positional_relaxation"}),
+                    || serde_json::json!({"solver": if record.snapshot_contacts {
+                        somasim_core::SNAPSHOT_CONTACT_VERSION
+                    } else {
+                        "positional_relaxation"
+                    }}),
                     |settings| serde_json::json!(settings),
                 ),
                 "regions": model.environment.regions,
@@ -436,7 +451,13 @@ pub(crate) fn run(
             })
             .collect::<Result<Vec<_>>>()?;
         let mut log = OpenOptions::new().append(true).open(root.join("run.log"))?;
-        writeln!(log, "Running {} with one thread", somasim_core::VERSION)?;
+        writeln!(
+            log,
+            "Running {} with {} CPU worker(s) (requested {})",
+            somasim_core::VERSION,
+            execution.effective_threads,
+            execution.requested_threads
+        )?;
         setup = Some(started.elapsed());
         let steps = model.experiment.steps;
         for scheduled_step in 0..=steps {
@@ -447,7 +468,7 @@ pub(crate) fn run(
             // Step zero exports the initialized world. Later frames use completed transitions.
             if scheduled_step > 0 {
                 let step_started = Instant::now();
-                let result = world.step_timed(|phase, elapsed| {
+                let result = world.step_with_pool(pool.as_ref(), |phase, elapsed| {
                     // Use declaration slots for field names, keeping disabled fields out of the totals.
                     let system = match phase {
                         StepPhase::Validation => "validation",
@@ -553,6 +574,10 @@ pub(crate) fn run(
         "engine_version": somasim_core::VERSION,
         "condition": record.condition,
         "threads": record.threads,
+        "requested_threads": execution.requested_threads,
+        "effective_threads": execution.effective_threads,
+        "execution_mode": execution.mode,
+        "automatic_threads": execution.automatic,
         "requested_steps": model.experiment.steps,
         "completed_steps": completed_steps,
         "exported_snapshots": snapshots,

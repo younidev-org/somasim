@@ -29,6 +29,8 @@ pub struct World {
     step_index: u32,
     /// Optional force settings selected at run construction.
     spherical_mechanics: Option<SphericalMechanics>,
+    /// Whether positional contact reads a frozen geometry per sweep.
+    snapshot_contacts: bool,
 }
 
 // Expose observation and transition through one owner so cells, fields, and time stay aligned.
@@ -216,7 +218,24 @@ impl World {
             step_index: 0,
             // Preserve the positional baseline for callers without force settings.
             spherical_mechanics: None,
+            // Keep existing engine callers on the ordered solver by default.
+            snapshot_contacts: false,
         })
+    }
+
+    /// Select snapshot-based overlap correction before stepping. Worker count controls
+    /// only dispatch, so this contact policy has the same trajectory at every budget.
+    ///
+    /// # Parameters
+    /// - `self`: Initialized world whose contact solver is being selected.
+    ///
+    /// # Returns
+    /// World configured for snapshot overlap corrections when no force law is selected.
+    pub fn with_snapshot_contacts(mut self) -> Self {
+        // Select the overlap algorithm without touching seeded founders.
+        self.snapshot_contacts = true;
+        // Return the same owner for the runtime's later setup.
+        self
     }
 
     /// Select the spherical force solver using caller-validated settings.
@@ -321,6 +340,28 @@ impl World {
     /// Returns an error for index overflow or scheduler rejection.
     pub fn step_timed(
         &mut self,
+        observe: impl FnMut(crate::StepPhase, std::time::Duration),
+    ) -> Result<()> {
+        // No Rayon work is scheduled for standalone or reference callers.
+        self.step_with_pool(None, observe)
+    }
+
+    /// Advance one transition using an optional caller-owned pool. Only numerical
+    /// kernels can use workers, so the callback and biological commits remain ordered.
+    ///
+    /// # Parameters
+    /// - `self`: World at its last completed step.
+    /// - `pool`: Bounded pool for force evaluation and transport, or none for reference execution.
+    /// - `observe`: Callback receiving each phase's elapsed wall time.
+    ///
+    /// # Returns
+    /// Success once the next world index has been published.
+    ///
+    /// # Errors
+    /// Returns index overflow or a rejected transition without publishing a new step.
+    pub fn step_with_pool(
+        &mut self,
+        pool: Option<&rayon::ThreadPool>,
         mut observe: impl FnMut(crate::StepPhase, std::time::Duration),
     ) -> Result<()> {
         // Reject index overflow before the scheduler can commit any effects.
@@ -336,7 +377,11 @@ impl World {
         self.colony.step_world(
             &mut self.fields,
             self.spherical_mechanics,
+            // Contact visibility does not depend on the current pool.
+            self.snapshot_contacts,
             self.step_index,
+            // Supply workers only to independently scheduled numerical tasks.
+            pool,
             &mut observe,
         )?;
         // Readers use this index to associate both cell and field snapshots with time.

@@ -251,3 +251,59 @@ fn bundled_projects_match_sources_and_exercise_their_controls() {
 fn read_json(path: &Path) -> Value {
     serde_json::from_slice(&fs::read(path).unwrap()).unwrap()
 }
+
+/// Compare a batch job to a standalone replay using the same seed and condition.
+#[test]
+fn batch_preserves_independent_results_and_worker_metadata() {
+    let work = tempfile::tempdir().unwrap();
+    let model = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../examples/projects/bacteria-kidney/model.soma");
+    let batch = work.path().join("batch");
+    run(&[
+        "batch",
+        path(&model),
+        path(&batch),
+        "--threads",
+        "3",
+        "--seed",
+        "13",
+        "--seed",
+        "14",
+    ]);
+    let found = read_json(&batch.join("batch.json"));
+    assert_eq!(found["execution"]["requested_threads"], 3);
+    let runs = found["runs"].as_array().unwrap();
+    assert_eq!(runs.len(), 4);
+    assert!(runs.iter().all(|entry| entry["status"] == "succeeded"));
+
+    let standalone = work.path().join("standalone");
+    run(&[
+        "run",
+        path(&model),
+        path(&standalone),
+        "--condition",
+        "supplied",
+        "--seed",
+        "14",
+        "--threads",
+        "2",
+    ]);
+    let record = read_json(&standalone.join("run.json"));
+    assert_eq!(record["seed"], 14);
+    assert_eq!(record["execution"]["requested_threads"], 2);
+    for file in [
+        "results/index.json",
+        "results/0.json",
+        "vtk/cells-12.vtp",
+        "vtk/field-nutrient-12.vti",
+    ] {
+        assert_eq!(
+            fs::read(standalone.join(file)).unwrap(),
+            fs::read(batch.join("supplied-14").join(file)).unwrap()
+        );
+    }
+    assert_ne!(
+        fs::read(batch.join("supplied-13/results/0.json")).unwrap(),
+        fs::read(batch.join("supplied-14/results/0.json")).unwrap()
+    );
+}

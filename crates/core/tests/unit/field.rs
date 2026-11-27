@@ -31,7 +31,7 @@ fn regional_overrides_follow_order_and_sources_add_only_at_interior_nodes() {
     grid.configure_region(|p| p == [2.0; 3], Some(3.0), 4.0);
     grid.configure_region(|_| false, Some(9.0), 5.0);
     assert_eq!(grid.sample([2.0; 3]), 3.0);
-    grid.advance();
+    grid.advance(None);
     assert_eq!(grid.sample([2.0; 3]), 9.0);
     assert_eq!(grid.sample([1.0, 2.0, 2.0]), 3.0);
     assert_eq!(grid.sample([3.0, 2.0, 2.0]), 0.0);
@@ -43,7 +43,7 @@ fn regional_overrides_follow_order_and_sources_add_only_at_interior_nodes() {
 #[test]
 fn diffusion_preserves_uniform_concentration() {
     let mut field = ScalarField::new([0.0, 4.0], 5, [40.0, 40.0], 0.002, 0.0).unwrap();
-    field.advance();
+    field.advance(None);
     assert_eq!(field.range_um(), [40.0, 40.0]);
 }
 
@@ -52,7 +52,7 @@ fn diffusion_preserves_uniform_concentration() {
 #[test]
 fn diffusion_moves_a_gradient_and_preserves_fixed_faces() {
     let mut field = ScalarField::new([0.0, 4.0], 5, [10.0, 0.0], 0.1, 0.05).unwrap();
-    field.advance();
+    field.advance(None);
     // Center has six interior neighbors. The interior corner has three fixed neighbors.
     assert!((field.sample([2.0; 3]) - 9.5).abs() < 1e-12);
     assert!((field.sample([1.0; 3]) - 6.5).abs() < 1e-12);
@@ -66,7 +66,7 @@ fn diffusion_spreads_an_impulse_to_all_six_axis_neighbors() {
     let mut field = ScalarField::new([0.0, 4.0], 5, [0.0, 0.0], 0.125, 0.0).unwrap();
     let center = field.node([2.0; 3]);
     field.values[center] = 8.0;
-    field.advance();
+    field.advance(None);
     assert_eq!(field.sample([2.0; 3]), 2.0);
     for axis in 0..3 {
         for coordinate in [1.0, 3.0] {
@@ -112,7 +112,7 @@ fn nearest_node_sampling_rounds_midpoints_up_and_clamps_to_faces() {
 fn regional_source_spreads_during_the_same_field_advance() {
     let mut field = ScalarField::new([0.0, 4.0], 5, [0.0; 2], 0.125, 0.0).unwrap();
     field.configure_region(|p| p == [2.0; 3], None, 8.0);
-    field.advance();
+    field.advance(None);
     assert_eq!(field.sample([2.0; 3]), 2.0);
     assert_eq!(field.sample([3.0, 2.0, 2.0]), 1.0);
 }
@@ -152,13 +152,13 @@ fn zero_flux_conserves_amount_and_keeps_concentrations_nonnegative() {
         ScalarField::with_boundary([0.0, 4.0], 5, 0.0, FieldBoundary::ZeroFlux, 0.125, 0.0)
             .unwrap();
     field.configure_region(|p| p == [0.0; 3], Some(8.0), 0.0);
-    field.advance();
+    field.advance(None);
     assert_eq!(field.sample([0.0; 3]), 5.0);
     for position in [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]] {
         assert_eq!(field.sample(position), 1.0);
     }
     for _ in 0..30 {
-        field.advance();
+        field.advance(None);
         assert!(field.values().iter().all(|&value| value >= 0.0));
         assert!((field.values().iter().sum::<f64>() - 8.0).abs() < 1e-12);
     }
@@ -172,7 +172,7 @@ fn zero_flux_face_supports_exchange_sources_and_decay() {
     field.exchange([0.1; 3], 2.0, 3.0);
     assert_eq!(field.sample([0.0; 3]), 3.0);
     field.configure_region(|p| p == [0.0; 3], None, 1.0);
-    field.advance();
+    field.advance(None);
     assert_eq!(field.sample([0.0; 3]), 2.0);
     assert_eq!(field.sample([4.0; 3]), 0.5);
 }
@@ -216,5 +216,43 @@ fn field_concentration_errors_identify_the_input() {
                 .starts_with(&format!("[ERROR] [{}]", code.as_str()))
         );
         assert!(error.to_string().contains("-1 µM"));
+    }
+}
+
+/// Compare bit patterns after nonuniform transport on writable and fixed faces.
+#[test]
+fn field_slabs_preserve_the_reference_stencil() {
+    for boundary in [
+        FieldBoundary::ZeroFlux,
+        FieldBoundary::FixedConcentration(8.0),
+    ] {
+        // An off-axis region produces a distinguishable value on each lattice axis.
+        let initialize = || {
+            let mut grid =
+                ScalarField::with_boundary([0.0, 18.0], 19, 1.0, boundary, 0.1, 0.01).unwrap();
+            grid.configure_region(|[x, y, z]| x < 6.0 && y > 9.0 && z < 11.0, Some(4.5), 0.125);
+            grid
+        };
+        let mut reference = initialize();
+        for _ in 0..8 {
+            reference.advance(None);
+        }
+        for workers in [2, 4] {
+            let pool = rayon::ThreadPoolBuilder::new()
+                .num_threads(workers)
+                .build()
+                .unwrap();
+            let mut parallel = initialize();
+            for _ in 0..8 {
+                parallel.advance(Some(&pool));
+            }
+            assert!(
+                reference
+                    .values()
+                    .iter()
+                    .zip(parallel.values())
+                    .all(|(left, right)| left.to_bits() == right.to_bits())
+            );
+        }
     }
 }

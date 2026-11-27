@@ -260,3 +260,116 @@ fn founder_input() -> ModelInput {
         label: "founder.soma".into(),
     }
 }
+
+/// Stop an active multicore run through its persisted stop marker before any final result is published.
+#[test]
+fn parallel_run_publishes_cancellation() {
+    use somasim_runtime::RunOptions;
+    use std::time::{Duration, Instant};
+
+    let work = tempfile::tempdir().unwrap();
+    let mut input = founder_input();
+    // Keep the worker alive without adding unbounded numbers of cells or snapshots.
+    input.source = input
+        .source
+        .replace("Growth = 16 um3/min", "Growth = 0 um3/min")
+        .replace("    DivideAt = 10 um\n", "")
+        .replace("Steps = 120", "Steps = 100000000")
+        .replace("SnapshotInterval = 2", "SnapshotInterval = 100000000");
+    let run = Run::prepare_with(
+        &work.path().join("cancel"),
+        &input,
+        None,
+        RunOptions {
+            threads: Some(somasim_runtime::WorkerRequest::Count(2)),
+            seed: None,
+        },
+    )
+    .unwrap();
+    let interrupt = AtomicBool::new(false);
+    std::thread::scope(|scope| {
+        let worker = scope.spawn(|| run.execute(&interrupt));
+        let timeout = Instant::now() + Duration::from_secs(10);
+        while !run.path().join("results/0.json").exists() {
+            if worker.is_finished() || Instant::now() > timeout {
+                interrupt.store(true, std::sync::atomic::Ordering::Relaxed);
+                panic!("worker did not publish its starting snapshot");
+            }
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        run.stop().unwrap();
+        assert!(
+            worker
+                .join()
+                .unwrap()
+                .unwrap_err()
+                .to_string()
+                .contains("cancelled")
+        );
+    });
+    let record = run.record().unwrap();
+    assert_eq!(record.status, Status::Cancelled);
+    assert!(record.error.is_none());
+    assert_eq!(record.execution.unwrap().requested_threads, 2);
+    assert!(run.results().is_err());
+}
+
+/// A failing condition must not suppress another batch job's results. An interrupted
+/// batch must publish each job's cancelled record, including work that was still queued.
+#[test]
+fn batch_reports_failed_and_cancelled_jobs() {
+    use somasim_runtime::run_batch;
+    let work = tempfile::tempdir().unwrap();
+    let mut input = founder_input();
+    // The bad condition activates a nonfinite rule expression on its first step.
+    input.source = input.source.replace(
+        "CELL founder:",
+        r#"CELL founder:
+    State:
+        reading = 0
+    Rule check:
+        When Field(oxygen) > 45 uM:
+            Set State(reading) = 1 / 0"#,
+    ) + "\nCONDITION bad:\n    For oxygen:\n        Initial = 50 uM\n        Boundary = 50 uM\n";
+    let finished = run_batch(
+        &work.path().join("mixed"),
+        &input,
+        &[],
+        &[17],
+        Some(somasim_runtime::WorkerRequest::Count(2)),
+        &AtomicBool::new(false),
+    )
+    .unwrap();
+    assert_eq!(
+        finished
+            .runs
+            .iter()
+            .map(|entry| entry.status)
+            .collect::<Vec<_>>(),
+        [Status::Succeeded, Status::Failed]
+    );
+    assert!(
+        finished.runs[1]
+            .error
+            .as_ref()
+            .unwrap()
+            .contains("nonfinite")
+    );
+
+    let stopped = run_batch(
+        &work.path().join("cancelled"),
+        &input,
+        &[],
+        &[17, 18],
+        Some(somasim_runtime::WorkerRequest::Count(2)),
+        &AtomicBool::new(true),
+    )
+    .unwrap();
+    assert_eq!(stopped.runs.len(), 4);
+    assert!(
+        stopped
+            .runs
+            .iter()
+            .all(|entry| entry.status == Status::Cancelled)
+    );
+}

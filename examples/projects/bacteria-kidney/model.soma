@@ -31,7 +31,7 @@ POPULATION colony OF bacterium:
 
 EXPERIMENT:
     Seed = 42
-    Threads = 1
+    SnapshotContacts = true
     TimeStep = 1 min
     Steps = 12
     SnapshotInterval = 2

@@ -37,7 +37,7 @@ use environment::{condition, environment, region_header};
 // Keep top-level dispatch and diagnostics consistent with nested declarations.
 use section::{Section, at, keyword, unsupported, value};
 // Emit the shared model so both input formats reach the same validator.
-use somasim_model::{Cells, Experiment, Model};
+use somasim_model::{Cells, Experiment, Model, SphericalMechanics};
 // Index names independently of author order and carry original bytes as a half-open range.
 use std::{collections::HashMap, ops::Range};
 
@@ -299,6 +299,8 @@ fn lower(nodes: &[Node], source_end: usize) -> Result<SpannedModel, Diagnostic> 
             word::SEED,
             // The thread count determines the requested concurrency.
             word::THREADS,
+            // Select the overlap solver explicitly so changing workers cannot change trajectories.
+            word::SNAPSHOT_CONTACTS,
             // The time step determines the physical duration of each transition.
             word::TIME_STEP,
             // The step count sets the run's length in transitions.
@@ -306,8 +308,8 @@ fn lower(nodes: &[Node], source_end: usize) -> Result<SpannedModel, Diagnostic> 
             // The sampling interval controls when completed states are recorded.
             word::SNAPSHOT_INTERVAL,
         ],
-        // All settings here are scalar assignments. Conditions have their own declarations.
-        &[],
+        // The preset mechanics block is optional. Conditions have separate declarations.
+        &[word::SPHERICAL_MECHANICS],
     )?;
     // Combine execution settings with the capabilities implied by the lowered cells.
     let experiment = Experiment {
@@ -315,8 +317,11 @@ fn lower(nodes: &[Node], source_end: usize) -> Result<SpannedModel, Diagnostic> 
         schema_version: MODEL_SCHEMA_VERSION,
         // Read the exact seed so the engine initializes the intended stream.
         seed: scope.integer(word::SEED)?,
-        // Read the requested worker count without truncating a fractional value.
-        threads: scope.integer(word::THREADS)?,
+        // Only an explicit Threads assignment limits the available CPU budget.
+        threads: scope
+            .find(word::THREADS)
+            .map(|_| scope.integer(word::THREADS))
+            .transpose()?,
         // Normalize the solver's transition interval to minutes.
         time_step_min: scope.number(word::TIME_STEP, Unit::Time)?,
         // Store the run length as a count of whole transitions.
@@ -325,9 +330,10 @@ fn lower(nodes: &[Node], source_end: usize) -> Result<SpannedModel, Diagnostic> 
         snapshot_interval: scope.integer(word::SNAPSHOT_INTERVAL)?,
         // Supply the validator's feature declarations without a separate source list.
         capabilities: capabilities(&cells),
-        // This mode preserves the dimensionless legacy relaxation. Physical
-        // forces require a separate integration contract before they can be authored.
-        spherical_mechanics: None,
+        // Omission preserves numerical replay for existing positional models.
+        spherical_mechanics: spherical_mechanics(scope)?,
+        // Keep the overlap solver choice separate from the worker budget.
+        snapshot_contacts: snapshot_contacts(scope)?,
         // Carry named conditions in source order so the first is the default.
         conditions,
     };
@@ -349,6 +355,84 @@ fn lower(nodes: &[Node], source_end: usize) -> Result<SpannedModel, Diagnostic> 
         // Keep diagnostic metadata outside the source-independent model.
         time_step_span,
     })
+}
+
+/// Read the optional snapshot overlap setting while preserving the ordered default.
+///
+/// # Parameters
+/// - `scope`: Checked experiment properties and parameter environment.
+///
+/// # Returns
+/// Whether the model explicitly selects snapshot overlap relaxation.
+///
+/// # Errors
+/// Reports a malformed or non-Boolean setting.
+fn snapshot_contacts(scope: Section<'_>) -> Result<bool, Diagnostic> {
+    // Existing models without this setting preserve the ordered solver.
+    let Some(node) = scope.find(word::SNAPSHOT_CONTACTS) else {
+        return Ok(false);
+    };
+    // Allow the same compile-time Boolean expressions as other configuration.
+    match expression::initializer(node, scope.params)?.value {
+        somasim_model::rules::Value::Bool(enabled) => Ok(enabled),
+        _ => Err(at(
+            node,
+            "TYPE_MISMATCH",
+            "SnapshotContacts requires a Boolean",
+        )),
+    }
+}
+
+/// Select the bundled model-unit force law without exposing uncalibrated physical coefficients.
+///
+/// # Parameters
+/// - `experiment`: Checked experiment containing zero or one mechanics blocks.
+///
+/// # Returns
+/// Preset settings plus the length-valued overrides, or no solver change.
+///
+/// # Errors
+/// Reports duplicate blocks, malformed headers, and invalid length properties.
+fn spherical_mechanics(experiment: Section<'_>) -> Result<Option<SphericalMechanics>, Diagnostic> {
+    // Accept a single well-formed block so later declarations cannot replace the solver.
+    let mut blocks = experiment
+        .items
+        .iter()
+        .filter(|node| keyword(node) == word::SPHERICAL_MECHANICS);
+    let Some(node) = blocks.next() else {
+        return Ok(None);
+    };
+    if node.head != word::SPHERICAL_MECHANICS {
+        return Err(unsupported(node));
+    }
+    if let Some(duplicate) = blocks.next() {
+        return Err(at(
+            duplicate,
+            "DUPLICATE_DECLARATION",
+            "mechanics block appears twice",
+        )
+        .with_related(node.span.clone(), "first declared here"));
+    }
+    // Length properties have an established engine conversion. Force coefficients stay in the preset.
+    let scope = Section::checked(
+        experiment.params,
+        node,
+        &[word::INTERACTION_MARGIN, word::MAX_DISPLACEMENT],
+        &[],
+    )?;
+    Ok(Some(SphericalMechanics {
+        // Resolve the engine's versioned default preset during shared validation.
+        preset: None,
+        // Let omission retain the preset's shell thickness.
+        interaction_margin_um: scope.optional(word::INTERACTION_MARGIN, Unit::Length)?,
+        // Keep these in the bundled model-force basis.
+        repulsion: None,
+        attraction: None,
+        // Zero adherence admits all nonzero net forces.
+        adherence: 0.0,
+        // Require an explicit geometric displacement limit.
+        max_displacement_um: scope.number(word::MAX_DISPLACEMENT, Unit::Length)?,
+    }))
 }
 
 /// Infer capability declarations for the shared validator once the cell definitions

@@ -134,8 +134,10 @@ def check_rust_run(condition):
     if "--compare-cli" in sys.argv:
         cli = Path(sys.argv[sys.argv.index("--compare-cli") + 1]).resolve()
         replay = work / f"cli-{path.name}"
+        budget = record.get("execution", {})
+        workers = "all" if budget.get("automatic") else str(budget.get("requested_threads", record["threads"]))
         subprocess.run(
-            [cli, "run", path / "inputs/model.soma", replay, "--condition", condition],
+            [cli, "run", path / "inputs/model.soma", replay, "--condition", condition, "--threads", workers],
             check=True,
         )
         for subdirectory in ("inputs", "results", "vtk"):
@@ -360,6 +362,25 @@ def check_simulation_panels():
     print("Cell division panel and window-resizing checks passed.")
 
 
+def check_parallel_workers():
+    """Select CPU workers in packaged Studio and check the effective run record."""
+    assert run("return document.querySelector('#example').value") == "cell-division"
+    assert run("""return document.querySelector('[aria-label="CPU workers"]').value""") == "all"
+    assert click("Run model")
+    finish()
+    run("document.querySelector('#run-files').open = true")
+    path = Path(check_rust_run("standard"))
+    record = json.loads((path / "run.json").read_text())
+    settings = record["execution"]
+    assert settings["automatic"] and record["snapshot_contacts"]
+    assert settings["requested_threads"] == settings["effective_threads"] >= 1
+    assert settings["mode"] == ("rayon" if settings["effective_threads"] > 1 else "sequential")
+    assert text(".worker-count").startswith(str(settings["effective_threads"]))
+    summary = json.loads((path / "results/index.json").read_text())
+    assert summary["snapshots"][-1]["total"] == 128
+    print(f"Packaged Studio worker selection passed ({settings['effective_threads']} effective).")
+
+
 def check_measurements(source):
     """Run authored measurements, check synchronized replay, and save both capture types."""
     assert click("Open model")
@@ -542,6 +563,9 @@ try:
         raise SystemExit(0)
     if "--compare-saved" in sys.argv:
         compare_kidney_runs(Path(sys.argv[sys.argv.index("--compare-saved") + 1]).resolve())
+        raise SystemExit(0)
+    if "--parallel" in sys.argv:
+        check_parallel_workers()
         raise SystemExit(0)
     if "--panels" in sys.argv:
         check_simulation_panels()

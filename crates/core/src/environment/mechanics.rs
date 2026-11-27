@@ -1,11 +1,11 @@
-//! Expose the two contact solvers and their shared wall constraint.
+//! Expose the contact solvers and their shared wall constraint.
 //!
 //! Mechanics runs after movement, growth, and division. The spherical force
 //! solver accumulates on a fixed snapshot. Positional relaxation applies each
 //! correction immediately, which lets subsequent pairs see the new centers.
 //!
 //! Each solver owns its traversal and displacement policy. Keeping the wall
-//! rule in this module gives seeding and both solvers the same interpretation
+//! rule in this module gives seeding and the solvers the same interpretation
 //! of how a sphere fits inside the domain.
 
 // Derive wall clearance from the current cell diameter.
@@ -14,6 +14,7 @@ use crate::Cell;
 // Keep each solver's position visibility and draw order local to its own module.
 mod forces;
 mod relaxation;
+mod snapshot;
 
 /// Expose the spherical force parameters at the engine boundary.
 pub use forces::SphericalMechanics;
@@ -21,6 +22,10 @@ pub use forces::SphericalMechanics;
 pub(crate) use forces::integrate_forces;
 /// Correct overlaps in stable traversal order.
 pub(crate) use relaxation::relax_contacts;
+/// Persist the selected snapshot relaxation algorithm for replay.
+pub use snapshot::VERSION as SNAPSHOT_CONTACT_VERSION;
+/// Evaluate each destination against the centers at the start of the sweep.
+pub(crate) use snapshot::relax_snapshot;
 
 /// Constrain one cell using its current radius and the cubic bounds. Call after seeding or
 /// after growth and division because a center inside the cube can still have a sphere

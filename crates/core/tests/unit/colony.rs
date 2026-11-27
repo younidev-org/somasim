@@ -574,7 +574,7 @@ fn asymmetric_division_preserves_identity_volume_and_deferred_behavior() {
     let starting_volume = colony.cell(1).unwrap().volume_um3;
 
     colony
-        .step_with_mechanics(&mut fields, Some(no_force), &mut |_, _| {})
+        .step_world(&mut fields, Some(no_force), false, 0, None, &mut |_, _| {})
         .unwrap();
 
     let parent = colony.cell(1).unwrap();
@@ -587,7 +587,7 @@ fn asymmetric_division_preserves_identity_volume_and_deferred_behavior() {
     assert_eq!(fields[0].as_ref().unwrap().sample([0.0; 3]), 1.0);
 
     colony
-        .step_with_mechanics(&mut fields, Some(no_force), &mut |_, _| {})
+        .step_world(&mut fields, Some(no_force), false, 0, None, &mut |_, _| {})
         .unwrap();
     assert_eq!(fields[0].as_ref().unwrap().sample([0.0; 3]), 3.0);
 }

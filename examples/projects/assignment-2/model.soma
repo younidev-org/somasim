@@ -244,7 +244,7 @@ POPULATION cafs_south OF fibroblast:
 
 EXPERIMENT:
     Seed = 42
-    Threads = 1
+    SnapshotContacts = true
     TimeStep = dt
     Steps = 2016
     SnapshotInterval = 72

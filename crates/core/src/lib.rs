@@ -1,4 +1,4 @@
-//! Run a seeded, sequential simulation of spherical cells in a cubic domain.
+//! Run a seeded simulation of spherical cells in a cubic domain.
 //!
 //! The crate exposes typed starting conditions and completed-state views. [World] owns the
 //! colony and field grids and publishes them together at one step index. The scheduler
@@ -8,7 +8,8 @@
 //! Keeping this boundary at resolved numerical inputs lets the CLI, Studio, and isolated
 //! tests exercise the same transition. File parsing, experiment supervision, and export
 //! belong to the calling layers. Stable agent traversal and explicit random streams make
-//! replay a property of the engine contract.
+//! replay a property of the engine contract. Optional workers evaluate independent
+//! numerical work while biological decisions and commits retain their traversal order.
 
 // Keep population rules and pre-commit decisions behind the crate API.
 mod behavior;
@@ -30,7 +31,7 @@ pub use behavior::{
     ChemotaxisRule, DivisionRule, FieldRule, InteractionRule, Population, PopulationId,
 };
 /// Expose concentration grids and the parameters for optional force integration.
-pub use environment::{FieldBoundary, ScalarField, SphericalMechanics};
+pub use environment::{FieldBoundary, SNAPSHOT_CONTACT_VERSION, ScalarField, SphericalMechanics};
 /// Expose the live cell view and the two owners used to advance simulations.
 pub use state::{Cell, Colony, World};
 

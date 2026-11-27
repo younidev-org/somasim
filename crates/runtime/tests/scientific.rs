@@ -1,7 +1,7 @@
 //! Exercise scientific behavior through the same Soma loader, runtime, and exports as the CLI.
 
 use serde_json::Value;
-use somasim_runtime::{ModelInput, Run};
+use somasim_runtime::{ModelInput, Run, RunOptions};
 use std::{fs, path::Path, sync::atomic::AtomicBool};
 use vtkio::{
     Vtk,
@@ -850,4 +850,67 @@ fn assignment_2_conditions_preserve_matching_founders() {
         ),
         "the seeded sphere plus cell radius must fit",
     );
+}
+
+/// Exercise both worker kernels before and after division, then compare complete scientific exports.
+#[test]
+fn parallel_coupled_runs_are_byte_identical() {
+    let work = tempfile::tempdir().unwrap();
+    let source = include_str!("../../../tests/fixtures/engine/tumor-lung/model.soma")
+        .replace("Count = 24", "Count = 160")
+        .replace("Resolution = 17", "Resolution = 25")
+        .replace("CELL tumor:", "CELL tumor:\n    State:\n        sensed = 0 uM\n    Rule sense:\n        Set State(sensed) = Field(oxygen)")
+        .replace(
+            "        Diffusion = 1 um2/min",
+            "        Diffusion = 2 um2/min",
+        )
+        .replace(
+            "CONDITION supplied:",
+            r#"    SphericalMechanics:
+        InteractionMargin = 1.5 um
+        MaxDisplacement = 0.25 um
+
+CONDITION supplied:"#,
+        );
+    let input = model_input(&source);
+    let reference = work.path().join("reference");
+    for (index, workers) in [1, 2, 2, 4, 4].into_iter().enumerate() {
+        let path = if index == 0 {
+            reference.clone()
+        } else {
+            work.path().join(format!("trial-{index}"))
+        };
+        let run = Run::prepare_with(
+            &path,
+            &input,
+            Some("supplied"),
+            RunOptions {
+                threads: Some(somasim_runtime::WorkerRequest::Count(workers)),
+                seed: None,
+            },
+        )
+        .unwrap();
+        run.execute(&AtomicBool::new(false)).unwrap();
+        let budget = run.record().unwrap().execution.unwrap();
+        assert_eq!(budget.requested_threads, workers);
+        assert!((1..=workers).contains(&budget.effective_threads));
+        if index != 0 {
+            for folder in ["results", "vtk"] {
+                let reference_files = fs::read_dir(reference.join(folder)).unwrap();
+                assert_eq!(
+                    reference_files.count(),
+                    fs::read_dir(path.join(folder)).unwrap().count()
+                );
+                for file in fs::read_dir(reference.join(folder)).unwrap() {
+                    let file = file.unwrap();
+                    assert_eq!(
+                        fs::read(file.path()).unwrap(),
+                        fs::read(path.join(folder).join(file.file_name())).unwrap(),
+                        "mismatch in {:?}",
+                        file.file_name()
+                    );
+                }
+            }
+        }
+    }
 }

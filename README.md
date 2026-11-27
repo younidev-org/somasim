@@ -31,6 +31,7 @@ Start with the [documentation index](docs/README.md) or go straight to the [firs
 
 - [Soma model authoring](docs/development/soma-language.md)
 - [Portable projects](docs/development/soma-project.md)
+- [Multicore execution and CLI batch runs](docs/development/parallel-execution.md)
 - [BioDynaMo to SomaSim porting guide](docs/research/biodynamo.md)
 - [MVP checklist · v0.1.0 to v1.0.0](docs/MVP_CHECKLIST.md)
 - [Repository layout](docs/architecture.md)

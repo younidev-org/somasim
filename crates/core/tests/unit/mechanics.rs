@@ -147,7 +147,7 @@ fn indexed_forces_match_all_pairs_for_mixed_radii() {
         .collect();
     let colony = Colony::new([-20.0, 20.0], 42, &populations).unwrap();
     let cells = colony.cells();
-    let actual = net_forces(cells, pinned_settings(), &mut rng);
+    let actual = net_forces(cells, pinned_settings(), &mut rng, None);
     for (i, cell) in cells.iter().enumerate() {
         let mut expected = [0.0; 3];
         for (j, neighbor) in cells.iter().enumerate() {
@@ -185,7 +185,12 @@ fn coincident_pair_reaction_is_opposite() {
         arrested: false,
         volume_um3: 1.0,
     });
-    let forces = net_forces(&cells, pinned_settings(), &mut SmallRng::seed_from_u64(42));
+    let forces = net_forces(
+        &cells,
+        pinned_settings(),
+        &mut SmallRng::seed_from_u64(42),
+        None,
+    );
     assert!(forces[0].norm() > 0.0);
     assert_eq!(forces[0], -forces[1]);
 }
@@ -205,24 +210,24 @@ fn force_integration_applies_adherence_mass_timestep_and_wall_limits() {
     };
     let mut rng = SmallRng::seed_from_u64(42);
     let mut cells = make_cells();
-    let force = net_forces(&cells, pinned_settings(), &mut rng)[1].norm();
+    let force = net_forces(&cells, pinned_settings(), &mut rng, None)[1].norm();
     let mut settings = SphericalMechanics {
         time_step_min: 2.0,
         adherence: force,
         max_displacement_um: 0.25,
         ..pinned_settings()
     };
-    integrate_forces(&mut cells, [-20.0, 20.0], settings, &mut rng);
+    integrate_forces(&mut cells, [-20.0, 20.0], settings, &mut rng, None);
     assert_eq!(cells[1].position_um[0], -14.0);
 
     settings.adherence = 0.0;
-    integrate_forces(&mut cells, [-20.0, 20.0], settings, &mut rng);
+    integrate_forces(&mut cells, [-20.0, 20.0], settings, &mut rng, None);
     assert_eq!(cells[0].position_um[0], -16.0);
     assert!((cells[1].position_um[0] - (-14.0 + 2.0 * force / cells[1].volume_um3)).abs() < 1e-12);
 
     settings.time_step_min = 100.0;
     cells = make_cells();
-    integrate_forces(&mut cells, [-20.0, 20.0], settings, &mut rng);
+    integrate_forces(&mut cells, [-20.0, 20.0], settings, &mut rng, None);
     assert_eq!(cells[0].position_um[0], -16.0);
     assert_eq!(cells[1].position_um[0], -13.75);
 }
@@ -275,5 +280,40 @@ fn force_worlds_remain_bounded_and_replay_across_layouts() {
                 );
             }
         }
+    }
+}
+
+/// Compare forces and the next random draw after batches containing coincident pairs.
+#[test]
+fn staged_pair_rows_preserve_sums_and_fallback_draws() {
+    use crate::PopulationId;
+    // Adjacent IDs share centers and radii vary, exercising both the draw and analytic branches.
+    let cells: Vec<_> = (0..550)
+        .map(|index| Cell {
+            id: index as u64,
+            population: PopulationId::from_index(0),
+            position_um: [(index / 2 % 17) as f64, (index / 34) as f64, 0.0],
+            volume_um3: crate::math::sphere_volume(3.0 + (index % 3) as f64),
+            arrested: false,
+        })
+        .collect();
+    let mut reference_rng = SmallRng::seed_from_u64(42);
+    let reference = net_forces(&cells, pinned_settings(), &mut reference_rng, None);
+    let next = reference_rng.random::<u64>();
+    for workers in [2, 4] {
+        let pool = rayon::ThreadPoolBuilder::new()
+            .num_threads(workers)
+            .build()
+            .unwrap();
+        let mut rng = SmallRng::seed_from_u64(42);
+        let result = net_forces(&cells, pinned_settings(), &mut rng, Some(&pool));
+        assert!(
+            reference
+                .iter()
+                .flatten()
+                .zip(result.iter().flatten())
+                .all(|(left, right)| left.to_bits() == right.to_bits())
+        );
+        assert_eq!(rng.random::<u64>(), next);
     }
 }

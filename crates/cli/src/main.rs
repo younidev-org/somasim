@@ -5,9 +5,9 @@ mod diagnostics;
 // Keep portable project commands out of simulation dispatch.
 mod project;
 
-use anyhow::Result;
+use anyhow::{Result, ensure};
 use clap::{Parser, Subcommand};
-use somasim_runtime::{ModelInput, Run, Status};
+use somasim_runtime::{ModelInput, Run, RunOptions, Status, WorkerRequest, run_batch};
 use std::{
     path::PathBuf,
     process::ExitCode,
@@ -44,6 +44,26 @@ enum Action {
         /// Use the first declared condition if omitted.
         #[arg(long)]
         condition: Option<String>,
+        /// Override the model using a worker count or `all`.
+        #[arg(long)]
+        threads: Option<WorkerRequest>,
+        /// Override the model seed.
+        #[arg(long)]
+        seed: Option<u32>,
+    },
+    /// Run independent condition and seed combinations within one CPU budget.
+    Batch {
+        model: PathBuf,
+        output: PathBuf,
+        /// Conditions to run. Repeat the option, or omit it for all conditions.
+        #[arg(long)]
+        condition: Vec<String>,
+        /// Seeds to run. Repeat the option, or omit it for the authored seed.
+        #[arg(long)]
+        seed: Vec<u32>,
+        /// Total CPU workers across independent runs, or `all`.
+        #[arg(long)]
+        threads: Option<WorkerRequest>,
     },
     /// Stop an active simulation.
     Stop { run: PathBuf },
@@ -101,15 +121,44 @@ fn dispatch() -> Result<()> {
             model,
             output,
             condition,
+            threads,
+            seed,
         } => {
-            let interrupt = Arc::new(AtomicBool::new(false));
-            let handler = Arc::clone(&interrupt);
-            ctrlc::set_handler(move || handler.store(true, Ordering::Relaxed))?;
+            let interrupt = interrupt_flag()?;
             let input = ModelInput::read(&model)?;
-            let run = Run::prepare_input(&output, &input, condition.as_deref())?;
+            let run = Run::prepare_with(
+                &output,
+                &input,
+                condition.as_deref(),
+                RunOptions { seed, threads },
+            )?;
             eprintln!("Run directory: {}", run.path().display());
             run.execute(&interrupt)?;
             println!("Results saved to {}", run.path().join("results").display());
+        }
+        Action::Batch {
+            model,
+            output,
+            condition,
+            seed,
+            threads,
+        } => {
+            let interrupt = interrupt_flag()?;
+            let input = ModelInput::read(&model)?;
+            let summary = run_batch(&output, &input, &condition, &seed, threads, &interrupt)?;
+            println!(
+                "Batch report saved to {}",
+                output.join("batch.json").display()
+            );
+            let unsuccessful = summary
+                .runs
+                .iter()
+                .filter(|entry| entry.status != Status::Succeeded)
+                .count();
+            ensure!(
+                unsuccessful == 0,
+                "{unsuccessful} batch run(s) did not complete successfully"
+            );
         }
         Action::Stop { run } => Run::open(&run)?.stop()?,
         Action::Inspect { run, logs, results } => {
@@ -130,4 +179,18 @@ fn dispatch() -> Result<()> {
         }
     }
     Ok(())
+}
+
+/// Install cooperative Ctrl+C handling before starting any run workers.
+///
+/// # Returns
+/// A shared flag read at completed transition boundaries.
+///
+/// # Errors
+/// Reports failure to register the interrupt handler.
+fn interrupt_flag() -> Result<Arc<AtomicBool>> {
+    let interrupt = Arc::new(AtomicBool::new(false));
+    let handler = Arc::clone(&interrupt);
+    ctrlc::set_handler(move || handler.store(true, Ordering::Relaxed))?;
+    Ok(interrupt)
 }

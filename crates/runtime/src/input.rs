@@ -103,7 +103,8 @@ impl ModelInput {
             .position(|entry| entry.id == condition)
             .with_context(|| format!("unknown experiment condition {condition}"))?;
         let mechanics = RecordedSphericalMechanics::from_model(&model);
-        let (world, _) = simulation::initial_world(&model, index, mechanics.as_ref())?;
+        let (world, _) =
+            simulation::initial_world(&model, index, model.experiment.seed, mechanics.as_ref())?;
         // Preview only assembles data in memory, so it never reserves a run directory.
         Ok(PlacementPreview {
             cells: simulation::sample_cells(&world),

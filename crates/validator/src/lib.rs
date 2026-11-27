@@ -12,6 +12,27 @@ use somasim_core::limits::{
 use somasim_model::{FieldBoundaryPolicy, Model, SphericalCoefficients};
 use std::{collections::HashSet, ops::Deref};
 
+/// Maximum requested worker count accepted in a model or run override.
+pub const MAX_THREADS: u32 = 64;
+
+/// Check the authoring range before the runtime clamps workers to the host budget.
+///
+/// # Parameters
+/// - `requested`: Authored or overridden requested worker count.
+///
+/// # Returns
+/// Success when the request can be passed to runtime budget resolution.
+///
+/// # Errors
+/// Rejects zero and values above the shared worker limit.
+pub fn validate_threads(requested: u32) -> Result<()> {
+    ensure!(
+        (1..=MAX_THREADS).contains(&requested),
+        "experiment.threads: expected 1 through {MAX_THREADS}, got {requested}"
+    );
+    Ok(())
+}
+
 /// A model the simulator can execute. The validated fields are read-only.
 #[derive(Debug)]
 pub struct ValidatedModel {
@@ -172,6 +193,11 @@ pub fn validate(model: Model) -> Result<ValidatedModel> {
         "experiment.time_step_min",
     )?;
     let dt = experiment.time_step_min;
+    // A run owns only one solver and changing thread counts cannot switch it.
+    ensure!(
+        !experiment.snapshot_contacts || experiment.spherical_mechanics.is_none(),
+        "experiment: SnapshotContacts cannot be combined with SphericalMechanics"
+    );
     // Validate mechanics before the core receives its infallible step settings.
     let spherical_coefficients = if let Some(settings) = &experiment.spherical_mechanics {
         // Zero allows any nonzero net force to move a cell.
@@ -277,10 +303,9 @@ pub fn validate(model: Model) -> Result<ValidatedModel> {
         experiment.seed > 0,
         "experiment.seed: expected a positive seed"
     );
-    ensure!(
-        experiment.threads == 1,
-        "experiment.threads: the simulator currently supports one thread"
-    );
+    if let Some(threads) = experiment.threads {
+        validate_threads(threads)?;
+    }
     ensure!(
         experiment.steps > 0
             && (1..=experiment.steps).contains(&experiment.snapshot_interval)

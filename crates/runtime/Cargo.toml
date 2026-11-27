@@ -16,3 +16,4 @@ tempfile.workspace = true
 somasim-core = { path = "../core" }
 vtkio = { version = "0.6.3", default-features = false, features = ["xml"] }
 base64 = "0.13"
+rayon = "1.12"

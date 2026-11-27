@@ -8,12 +8,16 @@
 //! The mutable node range comes from the grid's boundary policy. Fixed faces retain their
 //! values, and missing neighbors at sealed faces contribute zero flux. The ordered neighbor
 //! sum preserves floating-point replay and keeps transport independent of the traversal
-//! order used by cells.
+//! order used by cells. A bounded worker pool can dispatch independent destination
+//! z slabs after source addition. The current grid stays immutable until all slabs join.
 
 // Advance the grid buffers in place after exchange.
 use super::ScalarField;
 // Pair each source increment with the concentration at the same index.
-use ndarray::Zip;
+use ndarray::{Axis, Zip, parallel::prelude::*};
+
+/// Below this resolution, a full grid is usually cheaper than dispatching slab work.
+const PARALLEL_MIN_RESOLUTION: usize = 17;
 
 // Keep numerical transport beside the grid and its boundary policy.
 impl ScalarField {
@@ -23,10 +27,11 @@ impl ScalarField {
     ///
     /// # Parameters
     /// - `self`: Mutable grid after all cell exchanges for the step.
+    /// - `pool`: Optional bounded worker pool for the destination slabs.
     ///
     /// # Returns
     /// Commits regional sources and transport to the field in place.
-    pub(crate) fn advance(&mut self) {
+    pub(crate) fn advance(&mut self, pool: Option<&rayon::ThreadPool>) {
         // Supply enters before diffusion so it can spread during this step.
         self.add_sources();
         // Source addition already completes the field step when both transport terms are disabled.
@@ -35,7 +40,7 @@ impl ScalarField {
             return;
         }
         // Evaluate every mutable node from the same source-updated grid.
-        self.transport();
+        self.transport(pool);
         // Publish the completed stencil update without copying the grid.
         std::mem::swap(&mut self.values, &mut self.next);
     }
@@ -62,34 +67,41 @@ impl ScalarField {
     ///
     /// # Parameters
     /// - `self`: Field with a stable current buffer and separate scratch buffer.
+    /// - `pool`: Optional worker pool confined to this stencil pass.
     ///
     /// # Returns
     /// Fills mutable scratch nodes for publication by the caller.
-    fn transport(&mut self) {
-        // Read the edge index for the clamped neighbor lookup.
-        let last = self.resolution - 1;
-        // Include face nodes only when they are part of the evolving field.
+    fn transport(&mut self, pool: Option<&rayon::ThreadPool>) {
+        // Use the same interval on all axes, excluding prescribed faces when present.
         let start = self.first_mutable;
-        // Exclude the last plane on every axis for fixed concentration.
         let end = self.resolution - start;
-        // Read one grid and write the other so every update sees the same concentrations.
+        let last = self.resolution - 1;
+        // Share immutable source values and coefficients across all destination slabs.
         let c = &self.values;
-        // Sweep only the nodes that the policy allows to evolve.
-        for z in start..end {
-            // Use the same mutable interval on every axis.
+        let diffusion = self.diffusion_step;
+        let decay = self.decay_step;
+        // Each task owns its destination z plane. Both modes call the same arithmetic.
+        let update = |(z, mut plane): (usize, ndarray::ArrayViewMut2<'_, f64>)| {
+            if !(start..end).contains(&z) {
+                // Fixed z faces never receive destination writes.
+                return;
+            }
+            // Keep the innermost loop contiguous and preserve the stencil sum order.
             for y in start..end {
-                // Keep the innermost loop contiguous.
                 for x in start..end {
-                    // Evaluate the six neighbors in their established sum order.
                     let (center, laplacian) = laplacian(c, [z, y, x], last);
-                    // Apply the scaled diffusion increment to the starting center.
-                    self.next[[z, y, x]] = (center + self.diffusion_step * laplacian
-                        // Apply decay to the same starting value used by the explicit stencil.
-                        - self.decay_step * center)
-                        // Prevent a negative concentration from reaching cell observations.
-                        .max(0.0);
+                    // Explicit decay uses the old center, just like diffusion.
+                    plane[[y, x]] = (center + diffusion * laplacian - decay * center).max(0.0);
                 }
             }
+        };
+        let slabs = self.next.axis_iter_mut(Axis(0));
+        if let Some(pool) = pool.filter(|_| self.resolution >= PARALLEL_MIN_RESOLUTION) {
+            // Join every slab before the caller swaps the scratch and current buffers.
+            pool.install(|| slabs.into_par_iter().enumerate().for_each(update));
+        } else {
+            // The reference path evaluates the same slabs inline.
+            slabs.enumerate().for_each(update);
         }
     }
 }

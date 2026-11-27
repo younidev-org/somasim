@@ -281,6 +281,8 @@ pub mod word {
         SEED = "Seed";
         /// Sets the run's requested thread count.
         THREADS = "Threads";
+        /// Select disjoint, snapshot-based overlap corrections.
+        SNAPSHOT_CONTACTS = "SnapshotContacts";
         /// Sets the number of simulation steps to execute.
         STEPS = "Steps";
         /// Sets the number of steps between output snapshots.

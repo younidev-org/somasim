@@ -172,46 +172,8 @@ impl Colony {
     /// Returns an error for an unavailable required field or an oversized projected
     /// generation. No state is committed on rejection.
     pub fn step(&mut self, fields: &mut [Option<ScalarField>]) -> Result<()> {
-        // Standalone colony callers retain the positional contact policy.
-        self.step_with_mechanics(fields, None, &mut |_, _| {})
-    }
-
-    /// Advance a colony with the contact policy selected by its world.
-    ///
-    /// # Parameters
-    /// - `self`: Colony supplying ordered storage, rules, bounds, and RNG.
-    /// - `fields`: Mutable grid slots in declaration order.
-    /// - `mechanics`: Validated force settings, or positional contact when absent.
-    /// - `observe`: Callback receiving completed phase durations.
-    ///
-    /// # Returns
-    /// Success after the scheduler commits the complete step.
-    ///
-    /// # Errors
-    /// Returns the scheduler error if field slots or projected live count are invalid.
-    pub(super) fn step_with_mechanics(
-        &mut self,
-        fields: &mut [Option<ScalarField>],
-        mechanics: Option<SphericalMechanics>,
-        observe: &mut dyn FnMut(crate::StepPhase, std::time::Duration),
-    ) -> Result<()> {
-        // Delegate all mutation order to the shared scheduler.
-        scheduler::step(
-            // Allow lifecycle changes to update both live storage and the next ID.
-            &mut self.agents,
-            // Borrow resolved configuration read-only for the duration of the step.
-            &self.rules,
-            // Update the caller’s grids in the same transition as the cells.
-            fields,
-            // Use the same walls as initialization.
-            self.bounds_um,
-            // Use the world’s chosen contact policy at the existing mechanics boundary.
-            mechanics,
-            // Continue the run’s random stream across step boundaries.
-            &mut self.rng,
-            // Forward timings without changing phase order.
-            observe,
-        )
+        // Standalone colonies retain the sequential positional contact policy.
+        self.step_world(fields, None, false, 0, None, &mut |_, _| {})
     }
 
     /// Advance the optional authored program at the world's starting step index.
@@ -220,7 +182,9 @@ impl Colony {
     /// - `self`: Colony with the live generation and its random stream.
     /// - `fields`: Field grids owned by the world.
     /// - `mechanics`: The selected contact integration policy.
+    /// - `snapshot_contacts`: Select snapshot overlap corrections when no force law is supplied.
     /// - `step`: The last committed step.
+    /// - `pool`: Optional pool used only for numerical phases.
     /// - `observe`: Phase-duration observer.
     ///
     /// # Returns
@@ -232,37 +196,35 @@ impl Colony {
         &mut self,
         fields: &mut [Option<ScalarField>],
         mechanics: Option<SphericalMechanics>,
+        snapshot_contacts: bool,
         step: u32,
+        pool: Option<&rayon::ThreadPool>,
         observe: &mut dyn FnMut(crate::StepPhase, std::time::Duration),
     ) -> Result<()> {
-        // Choose the added transaction only when an authored state layout exists.
+        // Both schedulers use the same numerical settings and worker budget.
+        let inputs = scheduler::StepInputs {
+            // Preserve native rule slot order.
+            rules: &self.rules,
+            // Lend the world's mutable grid slots.
+            fields,
+            // Preserve the cube used for founder placement.
+            bounds: self.bounds_um,
+            // Use the selected contact law in either scheduler.
+            mechanics,
+            // Keep overlap policy independent of worker selection.
+            snapshot_contacts,
+            // The authored scheduler uses the index for age and lifecycle.
+            step,
+            // Pass a pool only when selected explicitly by the world caller.
+            pool,
+        };
+        // Models without an authored state layout keep the fixed transition order.
         if let Some(program) = &mut self.authored {
-            scheduler::authored::step(
-                // Keep all live-agent updates behind the selected scheduler.
-                &mut self.agents,
-                // Bind persistent authored state to this colony.
-                program,
-                // Pass the fixed world inputs together at the starting observation boundary.
-                scheduler::authored::StepInputs {
-                    // Preserve native rule slot order.
-                    rules: &self.rules,
-                    // Lend the same field slots used by the fixed scheduler.
-                    fields,
-                    // Keep authored placement within the seeded cube.
-                    bounds: self.bounds_um,
-                    // Use the configured contact policy in either scheduler.
-                    mechanics,
-                    // Age and lifecycle events use this completed index.
-                    step,
-                },
-                // The authored scheduler commits its tentative draws only on success.
-                &mut self.rng,
-                // Phase timing must follow the chosen scheduler's boundaries.
-                observe,
-            )
+            // The transaction publishes its tentative draws only on success.
+            scheduler::authored::step(&mut self.agents, program, inputs, &mut self.rng, observe)
         } else {
-            // Preserve the original fixed scheduler for models without authored state.
-            self.step_with_mechanics(fields, mechanics, observe)
+            // The fixed path shares mechanics and transport, but keeps its existing biological plan.
+            scheduler::step(&mut self.agents, inputs, &mut self.rng, observe)
         }
     }
 }

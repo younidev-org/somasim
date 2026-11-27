@@ -57,8 +57,8 @@ export function useSimulation(reportError: (message: string) => void) {
     setPath(next);
   }
 
-  async function launch(source: string, condition: string) {
-    showRun(await studioApi.launch(source, condition));
+  async function launch(source: string, condition: string, threads?: number | "all") {
+    showRun(await studioApi.launch(source, condition, threads));
     setActive(true);
   }
 

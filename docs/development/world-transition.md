@@ -100,6 +100,12 @@ A cell moves mechanically only when its net force magnitude exceeds adherence. T
 
 The [isolated mechanics tests](../../crates/core/tests/unit/mechanics.rs) cover pinned force vectors, signed attraction and repulsion, coincident fallback, exhaustive all-pairs comparison, adherence, time and mass scaling, caps, and walls. Existing models keep positional relaxation when the setting is omitted.
 
+With a bounded worker pool, spherical force tasks stage one ordered row of pair results per reference slot in a contiguous batch. Workers read the same centers and radii. The caller merges the rows in original traversal order and draws the fallback vector for each marked coincident pair at its original position in that order. The original positional solver stays ordered because later corrections read earlier positions. Transport workers write disjoint z slabs from the same source-adjusted grid, using the sequential per-node expression. The scheduler joins all slabs before swapping buffers. The random stream, commit order, and published time boundary match the sequential reference. [Parallel verification](parallel-execution.md)
+
+### Snapshot overlap relaxation
+
+`SnapshotContacts = true` selects a separate positional solver. Per sweep, each destination reads the frozen centers and post-lifecycle radii, sums half-overlap corrections in candidate order, and divides by the number of actionable contacts. It then clamps its full sphere to the domain. A coincident pair receives opposite Cartesian directions keyed by its stable IDs, sweep index, and a copy of the seeded stream. This preserves biological draw order. The scheduler rebuilds the grid after all destinations join and stops at a correction-free sweep or at the existing 12-sweep cap. This geometric method can produce a different trajectory from ordered contact while producing the same trajectory at every worker count.
+
 ## Stable-ID lookup
 
 Use `World::cell(id)` or `Colony::cell(id)` to read a live agent by its run-local ID. The lookup follows stable compaction at the removal commit and includes newborns after the birth commit. The public world exposes these changes after the step succeeds. Removed and unknown IDs return `None`. Observation and mechanics still traverse the ordered live slice, which preserves draw assignment. The [world transition tests](../../crates/core/tests/world_transition.rs) cover compaction, newborn visibility, and lookup after rejection.

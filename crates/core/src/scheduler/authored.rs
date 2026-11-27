@@ -7,9 +7,11 @@
 mod effects;
 mod observe;
 
-use super::{StepPhase, advance_fields, apply_mechanics, lifecycle, validate_dependencies};
+use super::{
+    StepInputs, StepPhase, advance_fields, apply_mechanics, lifecycle, validate_dependencies,
+};
 use crate::{
-    Cell, MAX_CELLS, ScalarField, SphericalMechanics,
+    Cell, MAX_CELLS, ScalarField,
     behavior::{ActiveEffects, CellState, Rules, killed_cells, observe_fates},
     diagnostic::DiagnosticCode,
     environment::spatial::SpatialGrid,
@@ -261,20 +263,6 @@ impl Program {
     }
 }
 
-/// Bind the world inputs and its observation index for one authored step.
-pub(crate) struct StepInputs<'a> {
-    /// Fixed mechanisms in native population-slot order.
-    pub rules: &'a [Rules],
-    /// Grids read during planning and mutated only after capacity validation.
-    pub fields: &'a mut [Option<ScalarField>],
-    /// Inclusive cubic wall coordinates in µm.
-    pub bounds: [f64; 2],
-    /// Selected spherical contact policy, when enabled.
-    pub mechanics: Option<SphericalMechanics>,
-    /// Index of the starting completed state.
-    pub step: u32,
-}
-
 /// Advance one authored step while keeping the committed state available on failure.
 ///
 /// # Parameters
@@ -302,7 +290,9 @@ pub(crate) fn step(
         fields,
         bounds,
         mechanics,
+        snapshot_contacts,
         step,
+        pool,
     } = inputs;
     let started = Instant::now();
     validate_dependencies(rules, fields)?;
@@ -428,7 +418,14 @@ pub(crate) fn step(
         .filter(|agent| agent.state.parent.is_none())
         .map(|agent| agent.cell.clone())
         .collect();
-    apply_mechanics(&mut visible, bounds, mechanics, &mut trial);
+    apply_mechanics(
+        &mut visible,
+        bounds,
+        mechanics,
+        snapshot_contacts,
+        &mut trial,
+        pool,
+    );
     for cell in visible {
         working.agents.get_mut(&cell.id).unwrap().cell.position_um = cell.position_um;
     }
@@ -443,7 +440,7 @@ pub(crate) fn step(
     *agents = replacement;
     *rng = trial;
     observe(StepPhase::Mechanics, started.elapsed());
-    advance_fields(fields, observe);
+    advance_fields(fields, pool, observe);
     Ok(())
 }
 

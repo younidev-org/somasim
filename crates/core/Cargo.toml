@@ -7,8 +7,9 @@ license.workspace = true
 [dependencies]
 anyhow.workspace = true
 nalgebra = { version = "0.34", default-features = false, features = ["std"] }
-ndarray = "0.17"
+ndarray = { version = "0.17", features = ["rayon"] }
 rand = { version = "0.10.3", default-features = false }
+rayon = "1.12"
 somasim-model.workspace = true
 
 [dev-dependencies]

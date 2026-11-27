@@ -7,7 +7,7 @@ mod title_bar;
 use anyhow::{Context, Result, ensure};
 use serde::Serialize;
 use somasim_project::{EXTENSION, Project};
-use somasim_runtime::{Frame, ModelInput, Record, Results, Run};
+use somasim_runtime::{Frame, ModelInput, Record, Results, Run, RunOptions, WorkerRequest};
 use std::{
     fs,
     io::Write,
@@ -196,6 +196,7 @@ fn launch(
     active: State<'_, Active>,
     source: String,
     condition: Option<String>,
+    threads: Option<WorkerRequest>,
 ) -> Ipc<PathBuf> {
     ipc((|| {
         ensure!(
@@ -214,7 +215,15 @@ fn launch(
                 source,
                 label: "model.soma".into(),
             };
-            Run::prepare_input(&runs.join(id.to_string()), &input, condition.as_deref())
+            Run::prepare_with(
+                &runs.join(id.to_string()),
+                &input,
+                condition.as_deref(),
+                RunOptions {
+                    threads,
+                    ..RunOptions::default()
+                },
+            )
         };
         let run = match prepare() {
             Ok(run) => run,

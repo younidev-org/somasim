@@ -91,11 +91,12 @@ population_item = "Region", "=", name, NEWLINE
 experiment     = "EXPERIMENT", ":", NEWLINE, INDENT, { experiment_item }, DEDENT ;
 experiment_item = ("Seed" | "Threads" | "Steps" | "SnapshotInterval"), "=", expression, NEWLINE
                 | "TimeStep", "=", expression, NEWLINE
+                | "SnapshotContacts", "=", expression, NEWLINE
                 | mechanics | delivery | schedule | recruitment ;
-(* Mechanics dimensions: InteractionMargin and MaxDisplacement are lengths,
-   Repulsion and Attraction are newtons per unit length, and Adherence is
-   measured in newtons. Expressions may refer to parameters with these dimensions.
-   Physical integration requires the planned mobility/drag contract. *)
+(* The executable mechanics block requires MaxDisplacement and accepts optional
+   InteractionMargin. Both are lengths. The versioned preset supplies the force
+   terms in model units. The physical overrides shown here remain reserved until
+   the mobility/drag contract establishes their conversion. *)
 mechanics      = "SphericalMechanics", ":", NEWLINE, INDENT, { mechanics_item }, DEDENT ;
 mechanics_item = ("InteractionMargin" | "MaxDisplacement"), "=", expression, NEWLINE
                | ("Repulsion" | "Attraction"), "=", expression, NEWLINE

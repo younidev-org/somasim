@@ -2,6 +2,8 @@
 
 // Keep format selection upstream of simulation and run archiving.
 mod authored;
+mod batch;
+mod execution;
 mod input;
 mod measurements;
 mod playback;
@@ -9,6 +11,9 @@ mod results;
 mod simulation;
 mod vtk;
 
+/// Bounded independent execution and its saved report.
+pub use batch::{BatchEntry, BatchSummary, run_batch};
+pub use execution::{AllWorkers, Execution, ExecutionMode, WorkerRequest};
 /// Source diagnostics with the original model document for annotated reports.
 pub use input::SomaSourceError;
 /// Runtime source boundary for standalone Soma and project archives.
@@ -86,13 +91,20 @@ pub struct Record {
     pub expected_engine_version: String,
     pub engine_version: Option<String>,
     pub seed: u32,
+    /// Effective thread count. Retained for historical readers of the run record.
     pub threads: u32,
+    /// Worker budgets and mode. Historical saved results may omit these settings.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub execution: Option<Execution>,
     pub steps: u32,
     pub snapshot_interval: u32,
     pub time_step_min: f64,
     /// Effective force settings and numerical policy for runs using spherical mechanics.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub spherical_mechanics: Option<RecordedSphericalMechanics>,
+    /// Snapshot relaxation is a separate geometric solver from ordered contact.
+    #[serde(default)]
+    pub snapshot_contacts: bool,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub field: String,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -156,6 +168,15 @@ impl RecordedSphericalMechanics {
     }
 }
 
+/// Entry-point overrides kept separate from the exact archived source.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct RunOptions {
+    /// Override the model's positive seed, when supplied.
+    pub seed: Option<u32>,
+    /// Override the requested number of CPU workers, when supplied.
+    pub threads: Option<WorkerRequest>,
+}
+
 /// A directory containing the original model, run state, and results.
 #[derive(Clone, Debug)]
 pub struct Run {
@@ -176,7 +197,35 @@ impl Run {
     /// # Errors
     /// Returns validation or archive errors. Invalid source does not create a run directory.
     pub fn prepare_input(path: &Path, input: &ModelInput, condition: Option<&str>) -> Result<Self> {
+        Self::prepare_with(path, input, condition, RunOptions::default())
+    }
+
+    /// Prepare a run with an entry-point override recorded beside its authored inputs.
+    ///
+    /// # Parameters
+    /// - `path`: New run directory with an existing parent.
+    /// - `input`: Original source to retain for replay and diagnostics.
+    /// - `condition`: Optional condition name in that source.
+    /// - `options`: Explicit seed and worker overrides.
+    ///
+    /// # Returns
+    /// A prepared run with an effective execution budget in its record.
+    ///
+    /// # Errors
+    /// Reports validation, condition, worker range, or archive errors.
+    pub fn prepare_with(
+        path: &Path,
+        input: &ModelInput,
+        condition: Option<&str>,
+        options: RunOptions,
+    ) -> Result<Self> {
         let model = input.validate()?;
+        let seed = options.seed.unwrap_or(model.experiment.seed);
+        ensure!(seed > 0, "experiment.seed: expected a positive seed");
+        let execution = Execution::resolve(WorkerRequest::selected(
+            options.threads,
+            model.experiment.threads,
+        ))?;
         let conditions = &model.experiment.conditions;
         let condition = condition.unwrap_or(&conditions[0].id);
         ensure!(
@@ -195,12 +244,14 @@ impl Run {
             engine: ENGINE.into(),
             expected_engine_version: somasim_core::VERSION.into(),
             engine_version: None,
-            seed: model.experiment.seed,
-            threads: model.experiment.threads,
+            seed,
+            threads: execution.effective_threads,
+            execution: Some(execution),
             steps: model.experiment.steps,
             snapshot_interval: model.experiment.snapshot_interval,
             time_step_min: model.experiment.time_step_min,
             spherical_mechanics: RecordedSphericalMechanics::from_model(&model),
+            snapshot_contacts: model.experiment.snapshot_contacts,
             field: model
                 .environment
                 .field
@@ -379,17 +430,34 @@ impl Run {
             let source = self.root.join("inputs").join(input::SOMA_SOURCE_FILE);
             let model = ModelInput::read_soma(&source)?.validate()?;
             // Reject a mismatch before executing a prepared run with different force settings.
+            ensure!(
+                record.snapshot_contacts == model.experiment.snapshot_contacts,
+                "archived contact solver differs from the prepared run"
+            );
             let mechanics = RecordedSphericalMechanics::from_model(&model);
             ensure!(
                 record.spherical_mechanics.is_none() || record.spherical_mechanics == mechanics,
                 "archived spherical mechanics settings differ from the prepared run"
             );
             // Older prepared runs may lack resolved settings. Publish them before stepping.
-            if record.spherical_mechanics != mechanics {
-                record.spherical_mechanics = mechanics;
-                self.save(&record)?;
-            }
-            simulation::run(&self.root, &record, &model, || self.cancelled(interrupt))
+            record.spherical_mechanics = mechanics;
+            // A prepared run may have moved to a host with a different CPU allocation.
+            let execution = Execution::resolve(record.execution.map_or(
+                WorkerRequest::Count(record.threads),
+                |value| {
+                    if value.automatic {
+                        WorkerRequest::All(AllWorkers::All)
+                    } else {
+                        WorkerRequest::Count(value.requested_threads)
+                    }
+                },
+            ))?;
+            record.execution = Some(execution);
+            record.threads = execution.effective_threads;
+            self.save(&record)?;
+            simulation::run(&self.root, &record, &model, execution, || {
+                self.cancelled(interrupt)
+            })
         })();
         // Publish the worker's outcome rather than sampling the stop request a second time.
         self.finish(&mut record, work)

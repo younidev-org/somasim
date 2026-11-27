@@ -5,7 +5,13 @@ export type Theme = "light" | "dark";
 export type Status = "prepared" | "building" | "built" | "running" | "converting" | "succeeded" | "failed" | "cancelled";
 
 export interface Inspection {
-  record: { status: Status; condition: string; error: string | null; steps: number };
+  record: {
+    status: Status;
+    condition: string;
+    error: string | null;
+    steps: number;
+    execution?: { requested_threads: number; effective_threads: number; mode: "sequential" | "rayon" };
+  };
   log: string;
   timing_report: string | null;
 }

@@ -14,7 +14,8 @@ export const studioApi = {
   saveModel: (path: string, source: string) => invoke<void>("save_model", { path, source }),
   validate: (source: string) => invoke<Validation>("validate_model", { source }),
   preview: (source: string, condition: string) => invoke<PlacementPreview>("preview_model", { source, condition }),
-  launch: (source: string, condition: string) => invoke<string>("launch", { source, condition }),
+  launch: (source: string, condition: string, threads?: number | "all") =>
+    invoke<string>("launch", { source, condition, threads: threads ?? null }),
   stop: (path: string) => invoke<void>("stop", { path }),
   inspect: (path: string) => invoke<Inspection>("inspect", { path }),
   results: (path: string) => invoke<Results>("results", { path }),
