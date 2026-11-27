@@ -8,6 +8,8 @@
 mod effects;
 // Keep rule observations tied to the original geometry and authored state.
 mod observe;
+// Form typed proposals before applying any group-local writes.
+mod proposal;
 
 use super::{
     StepInputs, StepPhase, advance_fields, apply_mechanics, lifecycle, validate_dependencies,
@@ -21,8 +23,9 @@ use crate::{
     state::agent::Agents,
 };
 use anyhow::{Context, Result, ensure};
-use effects::{Group, Working};
+use effects::Working;
 use observe::Snapshot;
+use proposal::Group;
 use rand::{RngExt, rngs::SmallRng};
 use somasim_model::rules::{Dimension, Expr, Lifecycle, RuleProgram, Value, ValueType};
 use std::{
