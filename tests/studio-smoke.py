@@ -108,6 +108,34 @@ def edit_soma(source):
     """, source)
 
 
+def check_editor_completion():
+    """Accept a real Monaco suggestion while editing an incomplete Soma block."""
+    original = Path(__file__).resolve().parents[1] / "examples/projects/cell-division/model.soma"
+    edit_soma("CELL founder:\n    Gro")
+    wait(lambda: run("""
+        return Array.from(document.querySelectorAll('.monaco-editor .view-line'))
+            .some(line => line.textContent.trim() === 'Gro');
+    """))
+    run("""
+        const trigger = new KeyboardEvent('keydown', {
+            key: ' ', code: 'Space', ctrlKey: true, bubbles: true, cancelable: true,
+        });
+        Object.defineProperty(trigger, 'keyCode', { value: 32 });
+        document.activeElement.dispatchEvent(trigger);
+    """)
+    wait(lambda: "Growth" in text(".suggest-widget.visible"))
+    assert "Threads" not in text(".suggest-widget.visible")
+    run("""
+        const accept = new KeyboardEvent('keydown', {
+            key: 'Enter', code: 'Enter', bubbles: true, cancelable: true,
+        });
+        Object.defineProperty(accept, 'keyCode', { value: 13 });
+        document.activeElement.dispatchEvent(accept);
+    """)
+    wait(lambda: "Growth =" in text(".monaco-editor .view-lines").replace("\u00a0", " "))
+    edit_soma(original.read_text())
+
+
 def select(selector, value):
     run("""
     const input = document.querySelector(arguments[0]);
@@ -654,6 +682,7 @@ try:
                 && colors.every(Boolean) && new Set(colors).size === samples.length
                 && boundsUnit && getComputedStyle(boundsUnit).color === colors[3];
         """, background))
+    check_editor_completion()
     workspace_shortcut("ArrowRight")
     wait(lambda: workspace("simulation"))
     run("""

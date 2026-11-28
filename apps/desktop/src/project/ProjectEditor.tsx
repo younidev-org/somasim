@@ -2,6 +2,7 @@
 import { useEffect, useRef } from "react";
 import * as monaco from "monaco-editor/esm/vs/editor/editor.api";
 import "monaco-editor/esm/vs/editor/contrib/hover/browser/hoverContribution.js";
+import "monaco-editor/esm/vs/editor/contrib/suggest/browser/suggestController.js";
 import { applyMarkers } from "./SomaLanguage";
 import { ModelOutline } from "./ModelOutline";
 import "./SomaTheme";
@@ -27,6 +28,7 @@ export default function ProjectEditor({ source, onChange, issues, theme, readOnl
       language: "soma", ariaLabel: "Soma source", automaticLayout: true,
       minimap: { enabled: false }, scrollBeyondLastLine: false, tabSize: 4,
       insertSpaces: true, renderValidationDecorations: "on",
+      wordBasedSuggestions: "off", quickSuggestions: { other: "on", comments: "off", strings: "off" },
       fontFamily: '"DejaVu Sans Mono", ui-monospace, monospace',
       fontSize: 14, lineHeight: 23, padding: { top: 10, bottom: 10 },
       lineNumbersMinChars: 3, renderLineHighlight: "all",

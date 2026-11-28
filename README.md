@@ -21,6 +21,8 @@ Choose a bundled example and select a condition when available. **Preview placem
 
 The empty Simulation workspace offers direct actions to run the current model, preview its founders, or open a saved run with the file picker. Use **Outline** in the editor header to make more room for source, and **Field display** to adjust palette, opacity, and concentration range without resizing the viewer.
 
+In the Soma editor, type to get suggestions or press **Ctrl+Space** to open them on demand. Suggestions follow the enclosing block and include matching fields, regions, conditions, agent types, and local names from the model. Hover over a built-in to read its help. Completion and help work offline, including in incomplete drafts.
+
 The viewport has isometric, perspective, and axis-aligned views. Filter cells by population, arrest state, diameter, or region. Inspect a cell by its stable ID, use the ruler between two sampled points, or inspect a field node's concentration and gradient. Change the field palette, opacity, slice, and display range independently of the underlying values.
 
 For runs with a `MEASUREMENTS` block, use **+ Panel → Measurements** to open the saved charts. The chart builder supports time-series lines, points, bars, tables, and paired scatter plots. Use **Save PNG** to export the current view with an optional transparent background, or include the open analysis panels. [Measurement syntax](docs/development/soma-language.md#measurements)

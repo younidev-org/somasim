@@ -1,7 +1,8 @@
-// Highlight Soma's source conventions and map shared validation ranges to Monaco coordinates.
+// Register Soma highlighting, completion, hover help, and byte-span diagnostics in Monaco.
 import * as monaco from "monaco-editor/esm/vs/editor/editor.api";
 import EditorWorker from "monaco-editor/esm/vs/editor/editor.worker?worker";
 import type { SourceIssue } from "../types";
+import { completeSoma, describeSomaToken, somaCompletionTriggers } from "./SomaCompletion";
 
 const browser = globalThis as typeof globalThis & { MonacoEnvironment?: monaco.Environment };
 browser.MonacoEnvironment = { getWorker: () => new EditorWorker() };
@@ -13,6 +14,36 @@ monaco.languages.setLanguageConfiguration(language, {
   brackets: [["[", "]"], ["(", ")"]],
   autoClosingPairs: [{ open: "[", close: "]" }, { open: "(", close: ")" }],
   folding: { offSide: true },
+});
+
+monaco.languages.registerHoverProvider(language, {
+  provideHover(model, position) {
+    const { lineNumber, column } = position;
+    const help = describeSomaToken(model.getLineContent(lineNumber), column - 1);
+    if (!help) return null;
+    return { range: new monaco.Range(lineNumber, help.start + 1, lineNumber, help.end + 1), contents: [{ value: help.detail }] };
+  },
+});
+
+const completionKinds = {
+  block: monaco.languages.CompletionItemKind.Struct,
+  property: monaco.languages.CompletionItemKind.Property,
+  keyword: monaco.languages.CompletionItemKind.Keyword,
+  reference: monaco.languages.CompletionItemKind.Reference,
+  function: monaco.languages.CompletionItemKind.Function,
+  value: monaco.languages.CompletionItemKind.Constant,
+};
+
+monaco.languages.registerCompletionItemProvider(language, {
+  triggerCharacters: somaCompletionTriggers,
+  provideCompletionItems(model, position) {
+    const { lineNumber, column } = position;
+    const { start, end, suggestions } = completeSoma(model.getLinesContent(), lineNumber - 1, column - 1);
+    const range = new monaco.Range(lineNumber, start + 1, lineNumber, end + 1);
+    return { suggestions: suggestions.map(item => ({
+      label: item.label, insertText: item.insert, kind: completionKinds[item.kind], detail: item.detail, range,
+    })) };
+  },
 });
 
 // Match unit spellings only after quantities so declared identifiers keep their own color.
