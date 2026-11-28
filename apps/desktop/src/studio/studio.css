@@ -16,6 +16,7 @@
   padding-inline: 10px;
 }
 .app-toolbar {
+  flex-wrap: wrap;
   gap: 9px;
   min-height: 46px;
   padding-block: 5px;
@@ -46,6 +47,8 @@
 }
 .inline-control { display: flex; align-items: center; gap: 6px; margin: 0; min-width: 0; }
 .inline-control select { max-width: 100%; min-width: 0; }
+.experiment-bar #example { max-width: clamp(12rem, 26vw, 24rem); }
+.experiment-bar .condition select { max-width: clamp(10rem, 26vw, 21rem); }
 .run-details { margin-inline-start: auto; }
 .run-progress { display: flex; align-items: center; gap: 8px; color: var(--muted); font-size: .9rem; }
 .run-progress progress { width: clamp(54px, 9vw, 125px); height: 8px; accent-color: var(--run); }
@@ -85,9 +88,11 @@
 @media (max-width: 1040px) {
   .workspace-tabs kbd, .file-actions span, .settings > summary span, .stop-command span { display: none; }
 }
+@media (max-width: 800px) {
+  .run-command kbd { display: none; }
+}
 @media (max-width: 650px) {
   .studio { height: auto; min-height: 100dvh; }
-  .app-toolbar { flex-wrap: wrap; }
 }
 @media (max-width: 400px) {
   .app-toolbar { gap: 6px; padding-inline: 6px; }

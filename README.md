@@ -19,6 +19,8 @@ Use **New** to create a `.somaproj` from the cell division example. **Open**, **
 
 Choose a bundled example and select a condition when available. **Preview placement** shows seeded populations and named regions. **Run model** or **Ctrl+Enter** validates the draft and switches to Simulation when the model is ready. Watch the step counter in the experiment bar or use **Stop** to cancel. Use **Play** to start playback, drag to orbit, scroll to zoom, or use **Fit cells** to center the colony.
 
+The empty Simulation workspace offers direct actions to run the current model, preview its founders, or open a saved run with the file picker. Use **Outline** in the editor header to make more room for source, and **Field display** to adjust palette, opacity, and concentration range without resizing the viewer.
+
 The viewport has isometric, perspective, and axis-aligned views. Filter cells by population, arrest state, diameter, or region. Inspect a cell by its stable ID, use the ruler between two sampled points, or inspect a field node's concentration and gradient. Change the field palette, opacity, slice, and display range independently of the underlying values.
 
 For runs with a `MEASUREMENTS` block, use **+ Panel → Measurements** to open the saved charts. The chart builder supports time-series lines, points, bars, tables, and paired scatter plots. Use **Save PNG** to export the current view with an optional transparent background, or include the open analysis panels. [Measurement syntax](docs/development/soma-language.md#measurements)

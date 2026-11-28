@@ -7,12 +7,13 @@ import { ModelOutline } from "./ModelOutline";
 import "./SomaTheme";
 import type { SourceIssue, Theme } from "../types";
 
-export default function ProjectEditor({ source, onChange, issues, theme, readOnly }: {
+export default function ProjectEditor({ source, onChange, issues, theme, readOnly, outlineOpen }: {
   source: string;
   onChange: (source: string) => void;
   issues: SourceIssue[];
   theme: Theme;
   readOnly: boolean;
+  outlineOpen: boolean;
 }) {
   const host = useRef<HTMLDivElement>(null);
   const editor = useRef<monaco.editor.IStandaloneCodeEditor>();
@@ -55,9 +56,9 @@ export default function ProjectEditor({ source, onChange, issues, theme, readOnl
   useEffect(() => { editor.current?.updateOptions({ readOnly }); }, [readOnly]);
   useEffect(() => { monaco.editor.setTheme(`soma-${theme}`); }, [theme]);
 
-  return <div className="editor-body">
+  return <div className={`editor-body${outlineOpen ? " with-outline" : ""}`}>
     <div ref={host} className="soma-editor" />
-    <ModelOutline source={source} onJump={(lineNumber, column) => {
+    <ModelOutline source={source} visible={outlineOpen} onJump={(lineNumber, column) => {
       const instance = editor.current;
       if (!instance) return;
       instance.setPosition({ lineNumber, column });

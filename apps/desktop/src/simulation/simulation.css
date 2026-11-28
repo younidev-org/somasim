@@ -32,6 +32,20 @@
 
 .workspace-body { min-height: 0; height: 100%; }
 .workspace-body .viewport { height: 100%; }
+.viewer-start {
+  height: 100%; min-height: 200px; display: grid; justify-items: center; align-content: center;
+  gap: 10px; padding: 16px; overflow: auto; text-align: center; background: var(--sheet);
+}
+.viewer-start-icon {
+  display: grid; place-items: center; width: 46px; height: 46px; color: var(--accent);
+  background: var(--pane); border: 1px solid var(--line); border-radius: 4px;
+}
+.viewer-start-icon .icon { width: 24px; height: 24px; }
+.viewer-start h2 { font-size: 1.2rem; }
+.viewer-start p { max-width: 40ch; color: var(--muted); }
+.viewer-start progress { width: min(12rem, 90%); accent-color: var(--run); }
+.viewer-start-actions { display: flex; flex-wrap: wrap; justify-content: center; gap: 6px; margin-top: 4px; }
+.viewer-start-actions button { min-height: 32px; }
 .placement-summary ul { margin: 6px 0 0; padding-left: 1.4em; }
 
 .view-units, .timeline output, .counts strong { font-family: var(--mono); font-size: .85rem; }
@@ -69,6 +83,7 @@
   min-height: 38px; padding: 5px 8px; border-top: 1px solid var(--line); background: var(--chrome);
 }
 .timeline button { min-width: 26px; }
+.timeline-transport { display: flex; flex: none; gap: 4px; }
 .timeline .play { min-width: 76px; }
 .timeline input[type="range"] { flex: 1 1 4rem; min-width: 0; margin: 0 4px; }
 .timeline output { inline-size: 20ch; text-align: end; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -103,17 +118,27 @@ table { border-collapse: collapse; width: 100%; margin-top: 8px; background: var
 }
 
 .field-controls {
+  position: relative;
   display: flex; align-items: center; flex-wrap: wrap; gap: 5px 10px;
   padding: 5px 8px; border-top: 1px solid var(--line); background: var(--chrome);
 }
 .field-controls input[type="range"] { width: 7rem; }
-.field-controls select[aria-label="Scalar field"] { width: 11rem; }
+.field-controls select[aria-label="Scalar field"] { width: clamp(7rem, 14vw, 11rem); }
 .slice-position { display: inline-block; width: 17ch; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.field-controls .field-scale { width: 32ch; white-space: nowrap; }
 .slice-position, .field-scale { font-family: var(--mono); font-size: .85rem; }
-.field-scale { display: inline-flex; gap: 5px; align-items: center; }
-.field-ramp { width: 38px; height: 8px; background: linear-gradient(90deg, #172e52, #f5cc4a); }
+.field-scale { display: inline-grid; grid-template-columns: minmax(0, 1fr) 48px minmax(0, 1fr); align-items: center; gap: 5px; width: 28ch; }
+.field-tick { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.field-tick:first-child { text-align: end; }
+.field-ramp { height: 8px; }
 .empty-frame { position: absolute; top: 12px; left: 12px; color: var(--view-text); pointer-events: none; }
 .snapshot-loading ~ .empty-frame { top: 44px; }
-.opacity-control input[type="range"] { width: 64px; }
+.field-controls .field-display-options { position: static; }
+.field-display-options .popover-body {
+  top: auto; bottom: calc(100% + 4px); right: 8px; width: min(240px, 85vw);
+}
+.field-display-settings { display: grid; gap: 7px; }
+.field-display-settings label { justify-content: space-between; }
+.field-display-settings input[type="range"] { width: 7rem; }
+.field-display-settings input[type="number"] { max-width: 9rem; }
+.field-display-settings output { min-width: 4ch; text-align: end; font-family: var(--mono); }
 .region-summary ul { margin: 7px 10px; padding-left: 15px; }

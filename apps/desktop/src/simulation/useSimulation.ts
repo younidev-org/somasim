@@ -11,6 +11,7 @@ export function useSimulation(reportError: (message: string) => void) {
   const [inspection, setInspection] = useState<Inspection>();
   const [results, setResults] = useState<Results>();
   const [active, setActive] = useState(false);
+  const [opening, setOpening] = useState(false);
   const [placement, setPlacement] = useState<PlacementPreview | null>(null);
   const playback = usePlayback(path, results, reportError);
   const status = inspection?.record.status;
@@ -21,22 +22,27 @@ export function useSimulation(reportError: (message: string) => void) {
     let timer: ReturnType<typeof setTimeout>;
 
     async function inspect() {
+      let terminal = false;
       try {
         const next = await studioApi.inspect(path);
         if (!current) return;
+        terminal = finished(next.record.status);
         setInspection(next);
         if (next.record.status === "succeeded") {
           const loaded = await studioApi.results(path);
           if (!current) return;
           setResults(loaded);
         }
+        setOpening(false);
         if (next.record.error) reportError(next.record.error);
-        if (finished(next.record.status)) setActive(false);
+        if (terminal) setActive(false);
         else if (active) timer = setTimeout(inspect, 500);
       } catch (error) {
         if (!current) return;
         reportError(String(error));
-        if (active) timer = setTimeout(inspect, 1000);
+        setOpening(false);
+        if (terminal) setActive(false);
+        else if (active) timer = setTimeout(inspect, 1000);
       }
     }
 
@@ -53,6 +59,7 @@ export function useSimulation(reportError: (message: string) => void) {
     if (next === path) return;
     setInspection(undefined);
     setResults(undefined);
+    setOpening(true);
     playback.reset();
     setPath(next);
   }
@@ -62,9 +69,16 @@ export function useSimulation(reportError: (message: string) => void) {
     setActive(true);
   }
 
-  async function openRun(path: string) {
-    await studioApi.inspect(path);
-    showRun(path);
+  async function openRun(next: string) {
+    setOpening(true);
+    try {
+      await studioApi.inspect(next);
+      if (next === path) setOpening(false);
+      showRun(next);
+    } catch (error) {
+      setOpening(false);
+      throw error;
+    }
   }
 
   async function preview(source: string, condition: string) {
@@ -73,7 +87,7 @@ export function useSimulation(reportError: (message: string) => void) {
   }
 
   return {
-    path, status, active, inspection, results, placement, playback, launch, openRun, preview, clearPlacement,
+    path, status, active, opening, inspection, results, placement, playback, launch, openRun, preview, clearPlacement,
     stop: () => studioApi.stop(path),
     openExports: () => studioApi.openExports(path),
   };

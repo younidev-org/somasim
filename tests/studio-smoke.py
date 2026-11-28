@@ -248,6 +248,7 @@ def viewport_background():
 
 def check_scientific_playback(path):
     """Open the same extinction fixture used by the ParaView and vtk.js readback checks."""
+    assert click("Preview founders")
     wait(lambda: run("return document.querySelector('.canvas-host canvas')?.width > 300"))
     run("document.querySelector('.settings > summary').click()")
     assert run("return !!document.querySelector('[aria-label=Skybox]')"), "Skybox setting is missing"
@@ -297,8 +298,18 @@ def check_scientific_playback(path):
     select('[aria-label="Probe mode"]', "field")
     click_viewport(wait(tracer_peak_position))
     wait(lambda: "8 µM" in text(".probe-readout") and "Grid node 1, 2, 3" in text(".probe-readout"))
+    # Opening the display options should keep the same canvas and slice geometry.
+    assert run("""
+        const view = document.querySelector('.canvas-host');
+        const height = view.getBoundingClientRect().height;
+        const panel = document.querySelector('.field-display-options');
+        panel.querySelector('summary').click();
+        return panel.open && view.getBoundingClientRect().height === height;
+    """)
     fill('[aria-label="Field opacity"]', "0.5")
     wait(lambda: run("return document.querySelector('[aria-label=\"Field opacity\"]').value === '0.5'"))
+    run("document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))")
+    assert run("return !document.querySelector('.field-display-options').open")
     fill('[aria-label="Snapshot timeline"]', "2")
     wait(lambda: text(".timeline output") == "0.3 / 0.3 min"
          and text(".counts strong") == "0 total"
@@ -316,6 +327,8 @@ def check_scientific_playback(path):
 def open_panel(label):
     if enabled(f"Close {label}"):
         return
+    # Opening a run mounts the analysis menu only after its results arrive.
+    wait(lambda: run("return !!document.querySelector('.panel-menu > summary')"))
     run("document.querySelector('.panel-menu > summary').click()")
     wait(lambda: click(label))
 
@@ -579,6 +592,11 @@ try:
     assert run("return document.querySelector('#example').value") == "cell-division"
     assert run("return !document.querySelector('[aria-label=Backend]')"), "Studio still offers backend selection"
     wait(lambda: enabled("Run model"))
+    assert enabled("Run current model") and enabled("Open saved run")
+    assert click("Preview founders")
+    wait(lambda: text("#viewer-heading") == "Placement preview")
+    assert click("Close preview")
+    wait(lambda: enabled("Run current model"))
     for theme in ("light", "dark"):
         changed = run("return document.documentElement.dataset.theme") != theme
         if changed:
@@ -604,6 +622,11 @@ try:
             && document.activeElement.id === 'editor-tab'
             && document.getElementById('simulation-tab').tabIndex === -1;
     """)
+    # The outline can free editor space without destroying Monaco or its text buffer.
+    assert click("Model outline")
+    assert run("return document.querySelector('#model-outline').hidden && !!document.querySelector('.monaco-editor textarea')")
+    assert click("Model outline")
+    assert run("return !document.querySelector('#model-outline').hidden")
     assert click("Collapse ENVIRONMENT")
     wait(lambda: not enabled("Field oxygen"))
     assert click("Expand ENVIRONMENT")

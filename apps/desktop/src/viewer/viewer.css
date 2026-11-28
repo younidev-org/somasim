@@ -1,12 +1,12 @@
 .viewport > .viewport-tools { max-width: calc(100% - 20px); color: var(--text); }
-.viewer-filters > summary, .field-display-options > summary {
+.viewer-filters > summary {
   cursor: pointer;
   padding: 3px 6px;
   border: 1px solid var(--line);
   background: var(--pane);
   white-space: nowrap;
 }
-.viewer-filter-panel, .field-display-settings {
+.viewer-filter-panel {
   display: grid;
   gap: 8px;
   padding: 10px;
@@ -25,10 +25,6 @@
 .viewer-filter-panel :is(input, select), .cell-id-lookup input { width: 100%; min-width: 0; }
 .viewer-filter-panel .filter-region { grid-column: 1 / -1; }
 .filter-visible { align-self: center; color: var(--muted); }
-.field-display-options[open] { flex-basis: 100%; }
-.field-display-options[open] > summary { width: fit-content; }
-.field-display-settings { display: flex; align-items: center; flex-wrap: wrap; }
-.field-display-settings input { width: 6.5rem; }
 .viewport > .viewer-inspection { pointer-events: auto; max-width: min(300px, calc(100% - 20px)); }
 .cell-id-lookup { display: flex; align-items: end; gap: 6px; margin-top: 6px; }
 .viewer-inspection button { font-family: inherit; }
@@ -36,4 +32,3 @@
 /* Keep instrument widths independent of selected labels and browser viewport units. */
 .viewport-tools select[aria-label="Camera view"] { width: 8rem; }
 .viewport-tools select[aria-label="Probe mode"] { width: 7rem; }
-.field-scale .field-ramp { width: 48px; flex: none; }

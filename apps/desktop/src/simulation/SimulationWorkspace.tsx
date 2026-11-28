@@ -13,6 +13,7 @@ import { PanelMenu, panelLabels, type ResultPanel } from "./PanelMenu";
 import { PlaybackControls } from "./PlaybackControls";
 import { composeScreenshot } from "./screenshot";
 import { ScreenshotDialog } from "./ScreenshotDialog";
+import { SimulationEmptyState, type SimulationActions } from "./SimulationEmptyState";
 import type { SimulationState } from "./useSimulation";
 
 const VtkViewer = lazy(() => import("../viewer/VtkViewer"));
@@ -41,15 +42,19 @@ function PlacementSummary({ placement }: { placement: PlacementPreview }) {
   </section>;
 }
 
-export function SimulationWorkspace({ run, visible, theme, skybox, onDialogChange, onScreenshotSaved }: {
-  run: Pick<SimulationState, "path" | "placement" | "active" | "results" | "playback" | "inspection">;
+export function SimulationWorkspace({ run, visible, theme, skybox, actions, exampleDescription, preparing, onDialogChange, onScreenshotSaved }: {
+  run: Pick<SimulationState, "path" | "placement" | "active" | "opening" | "results" | "playback" | "inspection" | "status">;
   visible: boolean;
   theme: Theme;
   skybox: SkyboxPreset;
+  actions: SimulationActions;
+  exampleDescription?: string;
+  preparing: boolean;
   onDialogChange: (open: boolean) => void;
   onScreenshotSaved: () => void;
 }) {
   const { path, placement, active, results, playback } = run;
+  const hasScene = !!placement || !!results;
   const { available, field, frame, slice, sample, ready, loading, selectField } = playback.dataset;
   const viewer = useRef<VtkViewerHandle>(null);
   const analysis = useRef<HTMLElement>(null);
@@ -167,21 +172,22 @@ export function SimulationWorkspace({ run, visible, theme, skybox, onDialogChang
         <h2 id="viewer-heading">{placement ? "Placement preview" : "Cell viewer"}</h2>
         <div className="viewer-heading-actions">
           <span className="view-units" title="Position and diameter in micrometers">XYZ · µm</span>
-          <PanelMenu available={availablePanels} open={panels}
-            onAdd={panel => setPanels(previous => [...previous, panel])} />
-          <ScreenshotDialog enabled={!active && (!!placementCells || ready)} hasAnalysis={hasPanels}
-            pause={playback.pause} capture={capture} onDialogChange={onDialogChange} onSaved={onScreenshotSaved} />
+          {hasScene && <PanelMenu available={availablePanels} open={panels}
+            onAdd={panel => setPanels(previous => [...previous, panel])} />}
+          {hasScene && <ScreenshotDialog enabled={!active && (!!placementCells || ready)} hasAnalysis={hasPanels}
+            pause={playback.pause} capture={capture} onDialogChange={onDialogChange} onSaved={onScreenshotSaved} />}
         </div>
       </div>
       <div className="workspace-body">
-        <Suspense fallback={<div className="viewport"><p className="viewport-message">Loading viewer…</p></div>}>
+        {hasScene ? <Suspense fallback={<div className="viewport"><p className="viewport-message" role="status">Loading viewer…</p></div>}>
           <VtkViewer key={`${path}:${placement ? "preview" : "run"}`} ref={viewer} cells={placementCells ?? frame}
             regions={showRegions ? regions : noRegions} allRegions={regions}
             field={placement ? null : slice} fieldName={placement ? "" : field}
             axis={axis} index={plane} range={displayRange} palette={palette} opacity={opacity} skybox={skybox}
             loading={!placement && (active || loading)} step={placement ? undefined : sample?.step}
             requestedStep={playback.selected?.step} populations={placement?.populations ?? results?.populations ?? []} />
-        </Suspense>
+        </Suspense> : <SimulationEmptyState actions={actions} exampleDescription={exampleDescription}
+          pending={preparing || active ? "run" : run.opening ? "open" : undefined} status={run.status} />}
       </div>
       <div className="viewer-controls">
         <FieldControls fields={placement ? [] : available.fields} field={placement ? "" : field} onField={name => {
@@ -194,7 +200,7 @@ export function SimulationWorkspace({ run, visible, theme, skybox, onDialogChang
           opacity={opacity} onOpacity={setOpacity} showRegions={showRegions} onShowRegions={setShowRegions}
           palette={palette} onPalette={setPalette} rangeMode={rangeMode} onRangeMode={setRangeMode}
           manualRange={manualRange} onManualRange={setManualRange} />
-        {!placement && <PlaybackControls playback={playback} />}
+        {!placement && hasScene && <PlaybackControls playback={playback} />}
       </div>
     </section>
   </div>;

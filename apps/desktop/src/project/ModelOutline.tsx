@@ -51,19 +51,19 @@ function OutlineRow({ entry, filtering, jump }: { entry: Entry; filtering: boole
   </li>;
 }
 
-export function ModelOutline({ source, onJump }: { source: string; onJump: (line: number, column: number) => void }) {
+export function ModelOutline({ source, visible, onJump }: { source: string; visible: boolean; onJump: (line: number, column: number) => void }) {
   const [filter, setFilter] = useState("");
   const entries = useMemo(() => indexBlocks(source), [source]);
   const query = filter.trim().toLowerCase();
-  const visible = query ? filterBlocks(entries, query) : entries;
-  return <aside className="model-outline" aria-labelledby="outline-heading">
+  const matches = query ? filterBlocks(entries, query) : entries;
+  return <aside className="model-outline" id="model-outline" aria-labelledby="outline-heading" hidden={!visible}>
     <h2 className="pane-heading" id="outline-heading">Model outline</h2>
     <div className="outline-search">
       <input type="search" aria-label="Filter model outline" placeholder="Filter declarations" value={filter}
         onChange={event => setFilter(event.target.value)} />
     </div>
-    {visible.length > 0 ? <ul>
-      {visible.map(entry => <OutlineRow key={entry.line} entry={entry} filtering={!!query}
+    {matches.length > 0 ? <ul>
+      {matches.map(entry => <OutlineRow key={entry.line} entry={entry} filtering={!!query}
         jump={item => onJump(item.line, item.column)} />)}
     </ul> : <p className="no-samples">{query ? "No matching declarations." : "No declarations yet."}</p>}
   </aside>;

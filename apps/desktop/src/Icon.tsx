@@ -12,6 +12,8 @@ const paths = {
   settings: "M3 6h18M8 3v6M3 12h18m-5-3v6M3 18h18m-11-3v6",
   code: "M8 6l-6 6 6 6M16 6l6 6-6 6M14 4l-4 16",
   simulation: "M12 3l8 4.5v9L12 21l-8-4.5v-9L12 3zM4 7.5l8 4.5 8-4.5M12 12v9",
+  preview: "M2 12s4-6 10-6 10 6 10 6-4 6-10 6S2 12 2 12zm13 0a3 3 0 1 1-6 0 3 3 0 0 1 6 0z",
+  outline: "M4 4h16v16H4zM14 4v16M17 8h1m-1 4h1m-1 4h1",
   files: "M4 3h10l4 4v14H4zM14 3v5h4M8 12h6m-6 4h6",
   folder: "M3 7V5h7l2 2h9v4M3 7v12h15l3-8H7l-4 8",
   copy: "M8 8h12v12H8zm8-3V4H4v12h1",

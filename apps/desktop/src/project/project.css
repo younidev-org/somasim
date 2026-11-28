@@ -6,7 +6,8 @@
 .file-dialog .button-row { justify-content: flex-end; }
 
 .source-workspace { grid-template-rows: auto minmax(0, 1fr); background: var(--sheet); }
-.editor-body { display: grid; grid-template-columns: minmax(0, 1fr) clamp(215px, 22vw, 320px); min-height: 0; }
+.editor-body { display: grid; grid-template-columns: minmax(0, 1fr); min-height: 0; }
+.editor-body.with-outline { grid-template-columns: minmax(0, 1fr) clamp(215px, 22vw, 320px); }
 .soma-editor { min-width: 0; }
 .model-outline { min-width: 0; overflow: auto; background: var(--pane); border-left: 1px solid var(--line); }
 .model-outline .pane-heading { position: sticky; top: 0; z-index: 1; }
@@ -23,11 +24,12 @@
 .source-heading h2 { min-width: 0; display: flex; align-items: center; gap: 6px; font-family: var(--mono); }
 .source-heading h2 span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .source-heading .icon { color: var(--accent); }
-.document-status { display: flex; gap: 10px; font-size: .88rem; color: var(--muted); white-space: nowrap; }
+.document-status { display: flex; align-items: center; gap: 10px; font-size: .88rem; color: var(--muted); white-space: nowrap; }
 .document-status .unsaved { color: var(--accent); }
 .soma-editor { min-height: 0; height: 100%; }
 
 @media (max-width: 650px) {
   .source-workspace { min-height: max(340px, 55vh); }
-  .editor-body { grid-template-columns: minmax(0, 1fr) minmax(120px, 34%); }
+  .editor-body.with-outline { grid-template-columns: minmax(0, 1fr) minmax(120px, 34%); }
+  .outline-command span { display: none; }
 }

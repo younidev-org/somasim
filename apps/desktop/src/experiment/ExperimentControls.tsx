@@ -6,7 +6,7 @@ import type { ProjectState } from "../project/useProject";
 
 export function ExperimentControls({ project, editing, busy, active, previewing, onExample, onCondition, onValidate,
   onPreview, onClosePreview, workers, onWorkers, children }: {
-  project: Pick<ProjectState, "exampleId" | "source" | "validated" | "condition" | "conditions">;
+  project: Pick<ProjectState, "exampleId" | "path" | "source" | "validated" | "condition" | "conditions">;
   editing: boolean;
   busy: boolean;
   active: boolean;
@@ -26,7 +26,7 @@ export function ExperimentControls({ project, editing, busy, active, previewing,
     <label className="inline-control" htmlFor="example">Model
       <select id="example" title={example?.description} value={exampleId} disabled={busy || active}
         onChange={event => onExample(event.target.value)}>
-        {!example && <option value="">Custom model</option>}
+        {!example && <option value="">{project.path.split(/[\\/]/).at(-1) || "Custom model"}</option>}
         {examples.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
       </select>
     </label>
@@ -48,7 +48,7 @@ export function ExperimentControls({ project, editing, busy, active, previewing,
     </label>}
     {editing && <button disabled={busy || !source.trim()} onClick={onValidate}><Icon name="check" />Validate</button>}
     {editing && example && <button disabled={busy} onClick={() => onExample(example.id)}>Reset example</button>}
-    <button disabled={busy || active || !validated} onClick={onPreview}>Preview placement</button>
+    <button disabled={busy || active || !source.trim()} onClick={onPreview}><Icon name="preview" />Preview placement</button>
     {!editing && previewing && <button onClick={onClosePreview}>Close preview</button>}
     {children}
   </div>;

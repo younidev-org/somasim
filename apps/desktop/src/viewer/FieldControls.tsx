@@ -1,5 +1,6 @@
 // Show the selected lattice plane using saved grid indices and physical units.
 import type { vtkImageData as ImageData } from "@kitware/vtk.js/Common/DataModel/ImageData";
+import { ToolbarPopover } from "../studio/ToolbarPopover";
 
 const axes = ["X", "Y", "Z"];
 export const fieldPalettes = {
@@ -72,6 +73,7 @@ export function FieldControls({ fields, field, onField, image, axis, onAxis, ind
   if (fields.length === 0 && regions === 0) return null;
   const [first, last] = fieldExtent(image, axis);
   const coordinate = image ? image.getOrigin()[axis] + index * image.getSpacing()[axis] : undefined;
+  const scale = range?.map(value => value.toLocaleString(undefined, { maximumSignificantDigits: 7 }));
 
   return <div className="field-controls" role="group" aria-label="Scientific overlays">
     {fields.length > 0 && <label className="inline-control">Field
@@ -92,18 +94,18 @@ export function FieldControls({ fields, field, onField, image, axis, onAxis, ind
         {coordinate === undefined ? "Loading field…" : `${axes[axis]} = ${coordinate.toLocaleString()} µm`}
       </output>
       <span className="field-scale" aria-label="Concentration scale" style={{ visibility: range ? "visible" : "hidden" }}>
-        {range?.[0].toLocaleString(undefined, { maximumSignificantDigits: 7 })}
+        <span className="field-tick" title={scale?.[0]}>{scale?.[0]}</span>
         <span className="field-ramp" aria-hidden="true" style={{ background: `linear-gradient(90deg, ${
           fieldPalettes[palette].rgb.map(rgb => `rgb(${rgb.join(", ")})`).join(", ")})` }} />
-        {range?.[1].toLocaleString(undefined, { maximumSignificantDigits: 7 })} µM
+        <span className="field-tick" title={scale ? `${scale[1]} µM` : undefined}>{scale?.[1]} µM</span>
       </span>
-      <label className="inline-control opacity-control">Opacity
-        <input type="range" aria-label="Field opacity" min={0.15} max={1} step={0.01}
-          value={opacity} onChange={event => onOpacity(Number(event.target.value))} />
-      </label>
-      <details className="field-display-options">
-        <summary>Field display</summary>
+      <ToolbarPopover className="field-display-options" label="Field display" icon="settings">
         <div className="field-display-settings">
+          <label className="inline-control opacity-control">Opacity
+            <input type="range" aria-label="Field opacity" min={0.15} max={1} step={0.01}
+              value={opacity} onChange={event => onOpacity(Number(event.target.value))} />
+            <output>{Math.round(opacity * 100)}%</output>
+          </label>
           <label className="inline-control">Palette
             <select aria-label="Field palette" value={palette} onChange={event => onPalette(event.target.value as FieldPalette)}>
               {Object.entries(fieldPalettes).map(([value, { label }]) => <option key={value} value={value}>{label}</option>)}
@@ -126,7 +128,7 @@ export function FieldControls({ fields, field, onField, image, axis, onAxis, ind
             {!manualBounds(manualRange) && <small role="status">Enter increasing bounds to apply a manual range.</small>}
           </>}
         </div>
-      </details>
+      </ToolbarPopover>
     </>}
     {regions > 0 && <label className="inline-control">
       <input type="checkbox" checked={showRegions} onChange={event => onShowRegions(event.target.checked)} />

@@ -6,6 +6,7 @@ import { EditorWorkspace } from "../project/EditorWorkspace";
 import { examples } from "../project/examples";
 import { ProjectActions } from "../project/ProjectActions";
 import { useProject } from "../project/useProject";
+import { studioApi } from "../studioApi";
 import { RunButtons, RunFiles, RunProgress } from "../simulation/RunControls";
 import type { RunStart } from "../simulation/RunControls";
 import { SimulationWorkspace } from "../simulation/SimulationWorkspace";
@@ -32,6 +33,7 @@ export function Studio() {
   const [workers, setWorkers] = useState<number | "all" | undefined>("all");
   const editing = workspace === "editor";
   const selected = run.playback.dataset.sample;
+  const canRun = !busy && !run.active && !!project.source.trim();
   const { pause } = run.playback;
   const { loadExample } = project;
 
@@ -85,6 +87,28 @@ export function Studio() {
     }
   }
 
+  function previewPlacement() {
+    void perform(async () => {
+      const condition = project.validated ? project.condition : await project.validate(project.source, project.condition);
+      if (condition === undefined) {
+        selectWorkspace("editor");
+        return;
+      }
+      await run.preview(project.source, condition);
+      selectWorkspace("simulation");
+    });
+  }
+
+  const simulationActions = {
+    canRun, canPreview: canRun, canOpen: !busy && !run.active,
+    onRun: () => void perform(startRun),
+    onPreview: previewPlacement,
+    onOpen: () => void perform(async () => {
+      const path = await studioApi.choosePath("open_run", run.path);
+      if (path) await run.openRun(path);
+    }),
+  };
+
   return <div className="studio">
     <header>
       <div className="app-toolbar">
@@ -105,9 +129,9 @@ export function Studio() {
           </label>
         </ToolbarPopover>
         <RunButtons phase={phase} active={run.active} modalOpen={modalOpen}
-          canRun={!busy && !run.active && !!project.source.trim()}
+          canRun={canRun}
           canStop={!busy && run.active && run.status === "running"}
-          onRun={() => void perform(startRun)} onStop={() => void perform(async () => {
+          onRun={simulationActions.onRun} onStop={() => void perform(async () => {
             await run.stop();
             setNotice("Stopping run.");
           })} />
@@ -117,10 +141,7 @@ export function Studio() {
         onValidate={() => void perform(async () => {
           if (await project.validate(project.source, project.condition) !== undefined) setNotice("Model validated.");
         })}
-        onPreview={() => void perform(async () => {
-          await run.preview(project.source, project.condition);
-          selectWorkspace("simulation");
-        })}>
+        onPreview={previewPlacement}>
         <RunProgress phase={phase} run={run} />
         <RunFiles run={run} feedback={feedback} hidden={editing} />
       </ExperimentControls>
@@ -130,6 +151,8 @@ export function Studio() {
     <main className="workbench">
       <EditorWorkspace project={project} visible={editing} mounted={editorMounted} theme={theme} readOnly={busy} onEdit={editSource} />
       <SimulationWorkspace run={run} visible={!editing} theme={theme} skybox={skybox} onDialogChange={setModalOpen}
+        actions={simulationActions} preparing={phase !== undefined}
+        exampleDescription={examples.find(example => example.id === project.exampleId)?.description}
         onScreenshotSaved={() => { setError(""); setNotice("Screenshot saved."); }} />
     </main>
     <footer className="status-bar">
