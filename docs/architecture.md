@@ -1,12 +1,12 @@
 # Repository layout
 
-New model inputs enter through standalone Soma texts or portable project archives. Scaffold files document future ownership. Rust crate scaffolds enter the explicit Cargo workspace when they have buildable targets. Studio scaffolds join the application as their views are implemented.
+New model inputs enter through standalone Soma texts or portable project archives. Cargo declares the Rust workspace explicitly. Studio organizes its views by feature.
 
 ```text
 crates/
   language/src/             .soma grammar, tokens, AST, parser, and model lowering
   project/src/              .somaproj archive, single model loading, and templates
-  model/src/                Typed cells, microenvironment regions, units, and experiments
+  project/model/src/        Typed cells, microenvironment regions, and experiments
   validator/src/            Cross-reference, unit, and numerical validation
   core/src/                 Agent storage, step schedule, biology, mechanics, and fields
   runtime/src/              Run supervision, provenance, snapshots, and VTK export
@@ -16,11 +16,8 @@ apps/
   desktop/src-tauri/src/    Native desktop bridge to shared Rust services
 library/
   cells/                    Versioned cell templates for insertion into model documents
-  fields/                   Templates for biological environmental fields
   mechanics/                Versioned defaults for configurable force coefficients
 examples/projects/          Authored .soma project examples
-models/                     Historical model inputs for provenance
-schemas/                    Historical input schemas
 tests/fixtures/             Parser and independent engine fixtures
 docs/
   engine/                   Numerical behavior and measurements
@@ -28,7 +25,7 @@ docs/
   MVP_CHECKLIST.md          Release milestones and acceptance checks
 ```
 
-`language` lowers a `.soma` document into `model`. The `project` crate will open the single model identified by the manifest inside a `.somaproj` ZIP archive and provide bundled templates for editing that document. The validator resolves rules and checks inputs before the runtime constructs the engine. Both entry points use the runtime to execute runs. The runtime writes results from the core's typed snapshots. Studio uses those results for playback and comparison.
+`language` lowers a `.soma` document into `model`. The `project` crate opens the single model identified by the manifest inside a `.somaproj` ZIP archive. The CLI embeds `library/cells/` for `project add-template` and copies the selected definition into the project for offline use. The model crate embeds `library/mechanics/` to resolve reproducible spherical force settings. The validator resolves rules and checks inputs before the runtime constructs the engine. The CLI and Studio use the runtime to execute runs. The runtime writes results from the core's typed snapshots. Studio uses those results for playback and comparison.
 
 ## Biological engine design
 

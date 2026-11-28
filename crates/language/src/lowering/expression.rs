@@ -23,6 +23,9 @@ use std::{collections::HashMap, ops::Range};
 /// Compile-time constants keyed by the authored names available to an expression.
 pub(super) type Parameters = HashMap<String, Constant>;
 
+/// Maximum active expression frames, including those held by referenced parameters.
+const MAX_EXPRESSION_DEPTH: usize = 128;
+
 /// One folded value paired with its physical dimension or primitive type.
 #[derive(Clone, Copy)]
 pub(super) struct Constant {
@@ -578,8 +581,11 @@ where
     /// # Errors
     /// Reports syntax, type, depth, or chained-comparison failures.
     fn expression(&mut self, minimum: u8) -> Result<Typed, Diagnostic> {
-        if self.depth >= 128 {
-            return Err(self.error("INVALID_EXPRESSION", "expression nesting exceeds 128"));
+        if self.depth >= MAX_EXPRESSION_DEPTH {
+            return Err(self.error(
+                "INVALID_EXPRESSION",
+                format!("expression nesting exceeds {MAX_EXPRESSION_DEPTH}"),
+            ));
         }
         self.depth += 1;
         let mut lhs = if self.token(word::NOT) {
@@ -802,43 +808,75 @@ where
     /// Reports invalid syntax, missing runtime scope, unknown names, duplicate selectors, or
     /// incompatible arguments.
     fn primary(&mut self) -> Result<Typed, Diagnostic> {
+        // Parentheses reenter precedence parsing with the same shared depth budget.
         if self.punct(symbol::OPEN_PAREN) {
             let result = self.expression(0)?;
             self.require(symbol::CLOSE_PAREN)?;
             return Ok(result);
         }
+        // Keep temporary operands for other productions out of recursive parenthesis frames.
         if self.punct(symbol::OPEN_BRACKET) {
-            let x = self.expression(0)?;
-            self.require(symbol::COMMA)?;
-            let y = self.expression(0)?;
-            self.require(symbol::COMMA)?;
-            let z = self.expression(0)?;
-            self.require(symbol::CLOSE_BRACKET)?;
-            for coordinate in [&x, &y, &z] {
-                self.require_type(coordinate, ValueType::Scalar(Dimension::SCALAR))?;
-            }
-            return Ok(Typed {
-                expr: Expr::Vector([Box::new(x.expr), Box::new(y.expr), Box::new(z.expr)]),
-                ty: ValueType::Vector,
-            });
+            return self.vector();
         }
         if let Some(value) = self.number()? {
             return Ok(value.literal());
         }
+        // Dispatch after lexing a full name so identifiers cannot match keyword prefixes.
         let id = self.identifier()?;
+        match id {
+            // Recursive calls bypass the frame that resolves nonrecursive observations.
+            word::MIN => self.minimum(),
+            word::NEAREST => self.nearest(),
+            _ => self.named_value(id),
+        }
+    }
+
+    /// Compile the three scalar components of a dimensionless vector after its opening bracket.
+    ///
+    /// # Parameters
+    /// - `self`: Cursor positioned before the first vector component.
+    ///
+    /// # Returns
+    /// A vector in x, y, z source order.
+    ///
+    /// # Errors
+    /// Reports invalid components, dimensions, or delimiters.
+    fn vector(&mut self) -> Result<Typed, Diagnostic> {
+        // Start a fresh precedence level for each coordinate. Its separator ends that expression.
+        let x = self.expression(0)?;
+        self.require(symbol::COMMA)?;
+        let y = self.expression(0)?;
+        self.require(symbol::COMMA)?;
+        let z = self.expression(0)?;
+        self.require(symbol::CLOSE_BRACKET)?;
+        // Preserve syntax-error precedence by checking types after all delimiters are confirmed.
+        for coordinate in [&x, &y, &z] {
+            self.require_type(coordinate, ValueType::Scalar(Dimension::SCALAR))?;
+        }
+        // Keep source axis order for later evaluation against cell coordinates.
+        Ok(Typed {
+            expr: Expr::Vector([Box::new(x.expr), Box::new(y.expr), Box::new(z.expr)]),
+            ty: ValueType::Vector,
+        })
+    }
+
+    /// Resolve a named literal, observation with no expression operands, or local binding.
+    ///
+    /// # Parameters
+    /// - `self`: Cursor positioned after the source name.
+    /// - `id`: Complete identifier or built-in value name.
+    ///
+    /// # Returns
+    /// Typed literal, observation, or local reference.
+    ///
+    /// # Errors
+    /// Reports missing scope, unresolved names, and malformed arguments.
+    fn named_value(&mut self, id: &str) -> Result<Typed, Diagnostic> {
         let (expr, ty) = match id {
             word::TRUE | word::FALSE => (
                 Expr::Literal(Value::Bool(id == word::TRUE)),
                 ValueType::Bool,
             ),
-            word::MIN => {
-                self.require(symbol::OPEN_PAREN)?;
-                let lhs = self.expression(0)?;
-                self.require(symbol::COMMA)?;
-                let rhs = self.expression(0)?;
-                self.require(symbol::CLOSE_PAREN)?;
-                return self.binary(BinaryOp::Min, lhs, rhs);
-            }
             word::AGE | word::TIME_STEP => {
                 self.runtime()?;
                 let expr = if id == word::AGE {
@@ -896,37 +934,6 @@ where
                 };
                 (Expr::Inside(target), ValueType::Bool)
             }
-            word::NEAREST => {
-                let scope = self.runtime()?;
-                self.require(symbol::OPEN_PAREN)?;
-                let list = self.punct(symbol::OPEN_BRACKET);
-                let mut types = Vec::new();
-                loop {
-                    let arg = self.identifier()?;
-                    let slot = self.slot(scope.types.iter().copied(), arg, "agent type")?;
-                    if types.contains(&slot) {
-                        return Err(self.error(
-                            "DUPLICATE_REFERENCE",
-                            format!("duplicate Nearest type {arg}"),
-                        ));
-                    }
-                    types.push(slot);
-                    if !list || !self.punct(symbol::COMMA) {
-                        break;
-                    }
-                }
-                if list {
-                    self.require(symbol::CLOSE_BRACKET)?;
-                }
-                self.require(symbol::COMMA)?;
-                let distance = self.expression(0)?;
-                self.require_type(&distance, ValueType::Scalar(Dimension::LENGTH))?;
-                self.require(symbol::CLOSE_PAREN)?;
-                (
-                    Expr::Nearest(types, Box::new(distance.expr)),
-                    ValueType::Agent,
-                )
-            }
             _ => {
                 if let Some((slot, (_, ty))) = self.scope.and_then(|scope| {
                     scope
@@ -943,6 +950,75 @@ where
             }
         };
         Ok(Typed { expr, ty })
+    }
+
+    /// Parse a minimum call. Keep its recursive operands off the stack of unrelated named values.
+    ///
+    /// # Parameters
+    /// - `self`: Cursor positioned after the minimum keyword.
+    ///
+    /// # Returns
+    /// Typed minimum with the shared dimension of both operands.
+    ///
+    /// # Errors
+    /// Reports malformed delimiters, invalid arguments, or incompatible dimensions.
+    fn minimum(&mut self) -> Result<Typed, Diagnostic> {
+        // A complete call must supply both operands and its closing delimiter.
+        self.require(symbol::OPEN_PAREN)?;
+        let lhs = self.expression(0)?;
+        self.require(symbol::COMMA)?;
+        let rhs = self.expression(0)?;
+        self.require(symbol::CLOSE_PAREN)?;
+        // Apply the same dimension checks as the other binary operators.
+        self.binary(BinaryOp::Min, lhs, rhs)
+    }
+
+    /// Parse an ordered nearest-type selector and a distance in length units. Keep selector
+    /// bookkeeping in this frame so a named constant read does not reserve it.
+    ///
+    /// # Parameters
+    /// - `self`: Cursor positioned after the nearest keyword.
+    ///
+    /// # Returns
+    /// A typed agent observation with a runtime distance expression.
+    ///
+    /// # Errors
+    /// Reports missing runtime scope, invalid or duplicate types, or an invalid distance.
+    fn nearest(&mut self) -> Result<Typed, Diagnostic> {
+        // Resolve type names before recursively parsing the distance operand.
+        let scope = self.runtime()?;
+        self.require(symbol::OPEN_PAREN)?;
+        // A bracketed selector can name several types. The unbracketed form consumes one.
+        let list = self.punct(symbol::OPEN_BRACKET);
+        let mut types = Vec::new();
+        loop {
+            let arg = self.identifier()?;
+            let slot = self.slot(scope.types.iter().copied(), arg, "agent type")?;
+            // Reject repeated names before compiling the selector into stable type slots.
+            if types.contains(&slot) {
+                return Err(self.error(
+                    "DUPLICATE_REFERENCE",
+                    format!("duplicate Nearest type {arg}"),
+                ));
+            }
+            types.push(slot);
+            if !list || !self.punct(symbol::COMMA) {
+                break;
+            }
+        }
+        if list {
+            self.require(symbol::CLOSE_BRACKET)?;
+        }
+        // The distance follows the entire selector, regardless of how many types it names.
+        self.require(symbol::COMMA)?;
+        let distance = self.expression(0)?;
+        self.require_type(&distance, ValueType::Scalar(Dimension::LENGTH))?;
+        self.require(symbol::CLOSE_PAREN)?;
+        // Retain the distance expression for evaluation against the starting world.
+        Ok(Typed {
+            expr: Expr::Nearest(types, Box::new(distance.expr)),
+            ty: ValueType::Agent,
+        })
     }
 
     /// Require an observation scope before loading world-dependent operands. Static initializers use

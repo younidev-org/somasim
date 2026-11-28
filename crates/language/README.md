@@ -15,7 +15,6 @@ typed parameters, agent definitions, and authored rules. See the
 - [General biology](examples/general-biology-design.soma)
 - [HIV agents](examples/hiv-infection-design.soma)
 - [Lung cancer treatment](examples/lung-cancer-treatment.soma)
-- [Andrea example](examples/andrea.soma)
 - [Tumor microenvironment](examples/tumor-microenvironment.soma)
 - [Mechanism semantics and engine work](../../docs/development/soma-language.md)
 

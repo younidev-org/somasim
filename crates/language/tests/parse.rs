@@ -504,3 +504,46 @@ fn reports_deep_forward_declaration_chains() {
     assert_eq!(error.code, "INHERITANCE_DEPTH");
     assert!(source[error.span].starts_with("CELL parent-32 "));
 }
+
+/// Verify both sides of the expression depth limit on a 2 MiB parser thread.
+/// Test grouping and recursive calls because they reserve different operands.
+///
+/// # Returns
+/// Completes when valid expressions fold to the expected concentration and the
+/// next nesting level produces a source diagnostic.
+///
+/// # Panics
+/// Panics if the parser thread fails or any expression violates the depth contract.
+#[test]
+fn preserves_expression_depth_limit_on_a_small_stack() {
+    std::thread::Builder::new()
+        .stack_size(2 * 1024 * 1024)
+        .spawn(|| {
+            let founder = include_str!("../examples/founder.soma");
+            // Both nested forms evaluate to 40 µM by construction.
+            for (open, close) in [("(", ")"), ("Min(", ", 41 uM)")] {
+                for frames in [127, 128] {
+                    let expression =
+                        format!("{}40 uM{}", open.repeat(frames), close.repeat(frames));
+                    let source =
+                        founder.replace("Initial = 40 uM", &format!("Initial = {expression}"));
+                    let result = somasim_language::parse_model(&source);
+                    if frames == 127 {
+                        // The leaf occupies the last of the 128 permitted expression frames.
+                        let model = result.unwrap();
+                        let supply =
+                            &model.experiment.conditions[0].fields.as_ref().unwrap()["oxygen"];
+                        assert_eq!(supply.initial_um, 40.0);
+                    } else {
+                        let error = result.unwrap_err();
+                        assert_eq!(error.code, "INVALID_EXPRESSION");
+                        assert!(error.message.contains("nesting exceeds 128"));
+                        assert_eq!(&source[error.span], expression);
+                    }
+                }
+            }
+        })
+        .unwrap()
+        .join()
+        .unwrap();
+}
