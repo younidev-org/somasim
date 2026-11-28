@@ -115,10 +115,11 @@ recruitment_item = ("Population" | "In"), "=", name, NEWLINE
                  | ("Start" | "End" | "Interval"), "=", expression, NEWLINE
                  | "Count", "=", expression, NEWLINE ;
 
-condition      = "CONDITION", name, ":", NEWLINE, INDENT, { field_supply | apply_schedule | seed_override | disable }, DEDENT ;
+condition      = "CONDITION", name, [ "EXTENDS", name ], ":", NEWLINE, INDENT, { field_supply | apply_schedule | seed_override | disable }, DEDENT ;
 field_supply   = "For", name, ":", NEWLINE, INDENT, { supply_item }, DEDENT ;
 supply_item    = ("Initial" | "Boundary"), "=", expression, NEWLINE | regional_supply ;
-regional_supply = "In", name, ":", NEWLINE, INDENT, { regional_item }, DEDENT ;
+regional_supply = "In", (name | region_list), ":", NEWLINE, INDENT, { regional_item }, DEDENT ;
+region_list    = "[", name, { ",", name }, "]" ;
 regional_item  = "Initial", "=", expression, NEWLINE
                | "Source", "=", expression, NEWLINE ;
 

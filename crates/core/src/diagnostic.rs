@@ -105,6 +105,7 @@ impl DiagnosticCode {
             Self::CellCapacity => "CELL_CAPACITY",
             // Identify exhaustion of the completed-step counter.
             Self::StepIndexOverflow => "STEP_INDEX_OVERFLOW",
+            // Identify an invalid rule.
             Self::InvalidRuleValue => "INVALID_RULE_VALUE",
         }
     }

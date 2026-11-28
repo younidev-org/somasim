@@ -11,7 +11,9 @@
 
 // Lower the cell and population declarations against the known environment and types.
 mod cells;
-// Resolve geometry, fields, and condition overrides before engine validation.
+// Flatten condition inheritance before runtime validation.
+mod condition;
+// Resolve geometry and fields before checking their references.
 mod environment;
 // Compile authored rules and completed-state selectors against shared slots.
 mod expression;
@@ -33,7 +35,7 @@ use crate::{
 // Delegate cell mechanisms and founder placement to their lowerers.
 use cells::{population, population_header};
 // Delegate domain geometry and per-condition field settings to their lowerers.
-use environment::{condition, environment, region_header};
+use environment::{environment, region_header};
 // Keep top-level dispatch and diagnostics consistent with nested declarations.
 use section::{Section, at, keyword, unsupported, value};
 // Emit the shared model so both input formats reach the same validator.
@@ -137,7 +139,7 @@ fn check_declaration_names(nodes: &[Node]) -> Result<(), Diagnostic> {
         // Only definition sites reserve names. Field rules, supplies, and OF are references.
         match keyword(node) {
             word::AGENT | word::CELL => unique(node, &mut seen, rules::header(node)?.0)?,
-            word::CONDITION => unique(node, &mut seen, named(node)?)?,
+            word::CONDITION => unique(node, &mut seen, condition::header(node)?.0)?,
             word::POPULATION => unique(node, &mut seen, population_header(node)?.0)?,
             word::ENVIRONMENT if node.head == word::ENVIRONMENT => {
                 // Fields and regions are model-level names declared inside the environment.
@@ -183,8 +185,6 @@ fn lower(nodes: &[Node], source_end: usize) -> Result<SpannedModel, Diagnostic> 
     let fields = environment.fields.as_deref().unwrap_or_default();
     // Hold population declarations and their source nodes until references are checked.
     let mut populations = Vec::new();
-    // Preserve the first authored condition as the runtime's default selection.
-    let mut conditions = Vec::new();
     // Keep type membership independent of the vector used for authored order.
     let mut seen_types = DeclarationSpans::new();
     // Resolve all type names first so inheritance and authored targets can refer forward.
@@ -219,13 +219,8 @@ fn lower(nodes: &[Node], source_end: usize) -> Result<SpannedModel, Diagnostic> 
                 // Save the use-site node until the separate reference pass.
                 populations.push((node, population));
             }
-            // Conditions reuse the environment's fields and regions for their overrides.
-            word::CONDITION => {
-                // Read the condition ID from its own declaration header.
-                let name = named(node)?;
-                // Keep condition order while converting field supply settings.
-                conditions.push(condition(node, name, fields, &environment.regions, &params)?);
-            }
+            // Conditions are resolved together so a child can precede its parent.
+            word::CONDITION => {}
             // Dedicated singleton lookups handle these declarations and their children.
             word::ENVIRONMENT | word::EXPERIMENT | word::MEASUREMENTS | word::PARAMETERS
                 // Extra header text would otherwise bypass those exact-name lookups.
@@ -234,6 +229,8 @@ fn lower(nodes: &[Node], source_end: usize) -> Result<SpannedModel, Diagnostic> 
             _ => return Err(unsupported(node)),
         }
     }
+    // Keep the authored order after flattening each condition's inherited settings.
+    let conditions = condition::lower(nodes, &environment, &params)?;
     // Validate populations in source order against the complete type namespace.
     for (node, population) in &populations {
         // Resolve each founder type while the population's source span is still available.

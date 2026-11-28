@@ -18,7 +18,7 @@ The CLI renders lexer, parser, and lowering diagnostics with Miette in both `val
 
 For unstable field transport, the shared validator's `UNSTABLE_TRANSPORT` code maps to the authored `TimeStep` value. Miette displays the value and recovery guidance in both `validate` and `run`. Other numerical checks report shared model property paths until they have a source mapping.
 
-Forward parameter references and type inheritance support up to 32 unresolved declarations on the active dependency path. Parameter expressions also share a 128-frame expression nesting budget across references. The compiler reports a diagnostic when either limit is exceeded, including while Studio validates a draft. References to declarations that have already been resolved use the cached definition.
+Forward parameter references, type inheritance, and condition inheritance support up to 32 unresolved declarations on the active dependency path. Parameter expressions also share a 128-frame expression nesting budget across references. The compiler reports a diagnostic when either limit is exceeded, including while Studio validates a draft. References to declarations that have already been resolved use the cached definition.
 
 ## What authors can express
 
@@ -28,11 +28,32 @@ Forward parameter references and type inheritance support up to 32 unresolved de
 | `CELL` | Initial geometry, movement, growth, division threshold and optional ratio and axis, field uptake and secretion, arrest and death thresholds, local attacks, and chemotaxis |
 | `POPULATION` | Reference to a cell type, founder count, seed center and radius, and optional seed region |
 | `EXPERIMENT` | Seed, time step, steps, snapshot cadence, optional worker cap, and a choice of snapshot overlap relaxation or spherical mechanics |
-| `CONDITION` | Initial concentrations, fixed face concentrations where required, named regional initialization and sources, and optional founder placement overrides |
+| `CONDITION` | Initial concentrations, fixed face concentrations, regional initialization and sources, and founder placement overrides. May extend one other condition. |
 
 Omit `Threads` to use all available CPU workers by default. Set `SnapshotContacts = true` to select independent per-cell overlap updates. This setting is optional and cannot be combined with `SphericalMechanics`. Worker count and contact solver choice are recorded separately. [Parallel execution](parallel-execution.md)
 
 Use the [model guide](../model.md) for the accepted parameters and units. Use the [world transition guide](world-transition.md) for behavior and effect semantics, and the [pinned BioDynaMo comparison](../research/biodynamo.md) for the upstream reference. New cell and field names are model data. A named macrophage can combine supported behaviors now. A mechanism such as engulfment requires its own observation, state, effects, and verification before the language exposes it.
+
+### Shared condition settings
+
+Use a bracketed region list when the same field settings apply to several regions. A single region still uses `In region_name:`.
+
+```soma
+CONDITION supplied:
+    For oxygen:
+        Initial = 40 uM
+        In [inlet_north, inlet_south]:
+            Source = 0.06 uM/min
+
+CONDITION reduced EXTENDS supplied:
+    For oxygen:
+        In [inlet_north, inlet_south]:
+            Source = 0.03 uM/min
+```
+
+Each region name must be declared in `ENVIRONMENT` and may appear once per field in a condition, including across lists and individual blocks. List entries expand in written order. Sources still add where regions overlap, and the last applicable regional `Initial` wins.
+
+A child condition may reference a parent declared later in the file. The compiler rejects unknown parents and cycles. A root condition supplies every field. Children keep omitted fields and properties from their parent, including fixed face concentrations and `SeedPopulation` coordinates. For an inherited regional entry, the child replaces only the written properties, and the entry keeps its original position. New regional entries append in source order. Use `Source = 0 uM/min` to turn off an inherited source. The first authored condition remains the default selection. See the [eight-condition worked example](../../examples/projects/assignment-2/model.soma).
 
 ## Source syntax contract
 

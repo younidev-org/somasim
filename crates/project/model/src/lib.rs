@@ -133,7 +133,7 @@ pub struct FieldResponse {
     pub die_below_um: Option<f64>,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Clone, Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct FieldSupply {
     pub initial_um: f64,
@@ -144,7 +144,7 @@ pub struct FieldSupply {
 }
 
 /// A concentration override or source at nodes writable under the field's boundary policy.
-#[derive(Debug, Deserialize)]
+#[derive(Clone, Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct RegionalSupply {
     pub region: String,
@@ -258,7 +258,7 @@ impl SphericalCoefficients {
 }
 
 /// Optional changes to a founder sphere for a single condition.
-#[derive(Debug, Deserialize)]
+#[derive(Clone, Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct SeedOverride {
     /// Replacement center in physical x, y, z order, in µm.

@@ -252,23 +252,11 @@ EXPERIMENT:
 CONDITION baseline_untreated:
     For oxygen:
         Initial = 40 uM
-        In vessel_sw:
-            Source = 0.06 uM/min
-        In vessel_nw:
-            Source = 0.06 uM/min
-        In vessel_se:
-            Source = 0.06 uM/min
-        In vessel_ne:
+        In [vessel_sw, vessel_nw, vessel_se, vessel_ne]:
             Source = 0.06 uM/min
     For glucose:
         Initial = 5000 uM
-        In vessel_sw:
-            Source = 4 uM/min
-        In vessel_nw:
-            Source = 4 uM/min
-        In vessel_se:
-            Source = 4 uM/min
-        In vessel_ne:
+        In [vessel_sw, vessel_nw, vessel_se, vessel_ne]:
             Source = 4 uM/min
     For lactate:
         Initial = 0 uM
@@ -287,245 +275,29 @@ CONDITION baseline_untreated:
     For blockade_control:
         Initial = 0 uM
 
-CONDITION baseline_blockade:
-    For oxygen:
-        Initial = 40 uM
-        In vessel_sw:
-            Source = 0.06 uM/min
-        In vessel_nw:
-            Source = 0.06 uM/min
-        In vessel_se:
-            Source = 0.06 uM/min
-        In vessel_ne:
-            Source = 0.06 uM/min
-    For glucose:
-        Initial = 5000 uM
-        In vessel_sw:
-            Source = 4 uM/min
-        In vessel_nw:
-            Source = 4 uM/min
-        In vessel_se:
-            Source = 4 uM/min
-        In vessel_ne:
-            Source = 4 uM/min
-    For lactate:
-        Initial = 0 uM
-    For protons:
-        Initial = .03981 uM
-    For tgf_beta:
-        Initial = 0 uM
-    For ifn_gamma:
-        Initial = 0 uM
-    For il_10:
-        Initial = 0 uM
-    For chemokine:
-        Initial = 0 uM
-    For ecm:
-        Initial = .20 uM
+CONDITION baseline_blockade EXTENDS baseline_untreated:
     For blockade_control:
         Initial = 0.5 uM
 
-CONDITION cd8_exclusion_untreated:
-    For oxygen:
-        Initial = 40 uM
-        In vessel_sw:
-            Source = 0.06 uM/min
-        In vessel_nw:
-            Source = 0.06 uM/min
-        In vessel_se:
-            Source = 0.06 uM/min
-        In vessel_ne:
-            Source = 0.06 uM/min
-    For glucose:
-        Initial = 5000 uM
-        In vessel_sw:
-            Source = 4 uM/min
-        In vessel_nw:
-            Source = 4 uM/min
-        In vessel_se:
-            Source = 4 uM/min
-        In vessel_ne:
-            Source = 4 uM/min
-    For lactate:
-        Initial = 0 uM
-    For protons:
-        Initial = .03981 uM
-    For tgf_beta:
-        Initial = 0 uM
-    For ifn_gamma:
-        Initial = 0 uM
-    For il_10:
-        Initial = 0 uM
-    For chemokine:
-        Initial = 0 uM
-    For ecm:
-        Initial = .20 uM
-    For blockade_control:
-        Initial = 0 uM
+CONDITION cd8_exclusion_untreated EXTENDS baseline_untreated:
     SeedPopulation cd8_cells:
         Center = [-46, 0, 0] um
         Radius = 44 um
 
-CONDITION cd8_exclusion_blockade:
-    For oxygen:
-        Initial = 40 uM
-        In vessel_sw:
-            Source = 0.06 uM/min
-        In vessel_nw:
-            Source = 0.06 uM/min
-        In vessel_se:
-            Source = 0.06 uM/min
-        In vessel_ne:
-            Source = 0.06 uM/min
-    For glucose:
-        Initial = 5000 uM
-        In vessel_sw:
-            Source = 4 uM/min
-        In vessel_nw:
-            Source = 4 uM/min
-        In vessel_se:
-            Source = 4 uM/min
-        In vessel_ne:
-            Source = 4 uM/min
-    For lactate:
-        Initial = 0 uM
-    For protons:
-        Initial = .03981 uM
-    For tgf_beta:
-        Initial = 0 uM
-    For ifn_gamma:
-        Initial = 0 uM
-    For il_10:
-        Initial = 0 uM
-    For chemokine:
-        Initial = 0 uM
-    For ecm:
-        Initial = .20 uM
+CONDITION cd8_exclusion_blockade EXTENDS cd8_exclusion_untreated:
     For blockade_control:
         Initial = 0.5 uM
-    SeedPopulation cd8_cells:
-        Center = [-46, 0, 0] um
-        Radius = 44 um
 
-CONDITION tam_clustering_untreated:
-    For oxygen:
-        Initial = 40 uM
-        In vessel_sw:
-            Source = 0.06 uM/min
-        In vessel_nw:
-            Source = 0.06 uM/min
-        In vessel_se:
-            Source = 0.06 uM/min
-        In vessel_ne:
-            Source = 0.06 uM/min
-    For glucose:
-        Initial = 5000 uM
-        In vessel_sw:
-            Source = 4 uM/min
-        In vessel_nw:
-            Source = 4 uM/min
-        In vessel_se:
-            Source = 4 uM/min
-        In vessel_ne:
-            Source = 4 uM/min
-    For lactate:
-        Initial = 0 uM
-    For protons:
-        Initial = .03981 uM
-    For tgf_beta:
-        Initial = 0 uM
-    For ifn_gamma:
-        Initial = 0 uM
-    For il_10:
-        Initial = 0 uM
-    For chemokine:
-        Initial = 0 uM
-    For ecm:
-        Initial = .20 uM
-    For blockade_control:
-        Initial = 0 uM
+CONDITION tam_clustering_untreated EXTENDS baseline_untreated:
     SeedPopulation protumor_tams:
         Center = [111, 0, 0] um
         Radius = 8 um
 
-CONDITION tam_clustering_blockade:
-    For oxygen:
-        Initial = 40 uM
-        In vessel_sw:
-            Source = 0.06 uM/min
-        In vessel_nw:
-            Source = 0.06 uM/min
-        In vessel_se:
-            Source = 0.06 uM/min
-        In vessel_ne:
-            Source = 0.06 uM/min
-    For glucose:
-        Initial = 5000 uM
-        In vessel_sw:
-            Source = 4 uM/min
-        In vessel_nw:
-            Source = 4 uM/min
-        In vessel_se:
-            Source = 4 uM/min
-        In vessel_ne:
-            Source = 4 uM/min
-    For lactate:
-        Initial = 0 uM
-    For protons:
-        Initial = .03981 uM
-    For tgf_beta:
-        Initial = 0 uM
-    For ifn_gamma:
-        Initial = 0 uM
-    For il_10:
-        Initial = 0 uM
-    For chemokine:
-        Initial = 0 uM
-    For ecm:
-        Initial = .20 uM
+CONDITION tam_clustering_blockade EXTENDS tam_clustering_untreated:
     For blockade_control:
         Initial = 0.5 uM
-    SeedPopulation protumor_tams:
-        Center = [111, 0, 0] um
-        Radius = 8 um
 
-CONDITION caf_clustering_untreated:
-    For oxygen:
-        Initial = 40 uM
-        In vessel_sw:
-            Source = 0.06 uM/min
-        In vessel_nw:
-            Source = 0.06 uM/min
-        In vessel_se:
-            Source = 0.06 uM/min
-        In vessel_ne:
-            Source = 0.06 uM/min
-    For glucose:
-        Initial = 5000 uM
-        In vessel_sw:
-            Source = 4 uM/min
-        In vessel_nw:
-            Source = 4 uM/min
-        In vessel_se:
-            Source = 4 uM/min
-        In vessel_ne:
-            Source = 4 uM/min
-    For lactate:
-        Initial = 0 uM
-    For protons:
-        Initial = .03981 uM
-    For tgf_beta:
-        Initial = 0 uM
-    For ifn_gamma:
-        Initial = 0 uM
-    For il_10:
-        Initial = 0 uM
-    For chemokine:
-        Initial = 0 uM
-    For ecm:
-        Initial = .20 uM
-    For blockade_control:
-        Initial = 0 uM
+CONDITION caf_clustering_untreated EXTENDS baseline_untreated:
     SeedPopulation cafs_east:
         Center = [111, 0, 0] um
         Radius = 8 um
@@ -539,55 +311,9 @@ CONDITION caf_clustering_untreated:
         Center = [0, -111, 0] um
         Radius = 8 um
 
-CONDITION caf_clustering_blockade:
-    For oxygen:
-        Initial = 40 uM
-        In vessel_sw:
-            Source = 0.06 uM/min
-        In vessel_nw:
-            Source = 0.06 uM/min
-        In vessel_se:
-            Source = 0.06 uM/min
-        In vessel_ne:
-            Source = 0.06 uM/min
-    For glucose:
-        Initial = 5000 uM
-        In vessel_sw:
-            Source = 4 uM/min
-        In vessel_nw:
-            Source = 4 uM/min
-        In vessel_se:
-            Source = 4 uM/min
-        In vessel_ne:
-            Source = 4 uM/min
-    For lactate:
-        Initial = 0 uM
-    For protons:
-        Initial = .03981 uM
-    For tgf_beta:
-        Initial = 0 uM
-    For ifn_gamma:
-        Initial = 0 uM
-    For il_10:
-        Initial = 0 uM
-    For chemokine:
-        Initial = 0 uM
-    For ecm:
-        Initial = .20 uM
+CONDITION caf_clustering_blockade EXTENDS caf_clustering_untreated:
     For blockade_control:
         Initial = 0.5 uM
-    SeedPopulation cafs_east:
-        Center = [111, 0, 0] um
-        Radius = 8 um
-    SeedPopulation cafs_west:
-        Center = [-111, 0, 0] um
-        Radius = 8 um
-    SeedPopulation cafs_north:
-        Center = [0, 111, 0] um
-        Radius = 8 um
-    SeedPopulation cafs_south:
-        Center = [0, -111, 0] um
-        Radius = 8 um
 
 MEASUREMENTS:
     Count cancer In Environment
