@@ -1,5 +1,7 @@
 # Multicore execution
 
+[< Back to SomaSim Studio](../../README.md) • [Documentation Hub](../README.md)
+
 Studio defaults to **CPU workers → All available**. On the CLI, omission of `EXPERIMENT → Threads` uses every logical CPU available to the process. Pass `--threads all` to override a model's explicit cap. Numeric requests from 1 through 64 are limited to the CPU count available to the process. A single effective worker executes the selected solver inline. More workers create a private Rayon pool for the eligible phases.
 
 `run.json` records the requested and effective counts, the automatic selection flag, and the execution mode. The `threads` compatibility field holds the effective count. `resolved.json` and `timing.json` record the settings alongside their existing scientific and performance metadata. Historical records can omit the execution block.

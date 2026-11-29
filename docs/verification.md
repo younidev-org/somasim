@@ -1,17 +1,23 @@
 # Verification and packaging
 
+[< Back to SomaSim Studio](../README.md) • [Documentation Hub](README.md)
+
 Install [cargo-nextest](https://nexte.st/docs/installation/pre-built-binaries/) and the [Tauri prerequisites](https://v2.tauri.app/start/prerequisites/) for your platform.
 
 ```sh
 cargo fmt --all --check
-cargo nextest run --locked --workspace
+cargo nextest run --locked --release --workspace
 cargo clippy --locked --workspace --all-targets -- -D warnings
+RUSTDOCFLAGS="-D warnings" cargo doc --locked --workspace --no-deps --document-private-items
 cargo build --locked --release -p somasim-cli
 pnpm --dir apps/desktop install --frozen-lockfile
 pnpm --dir apps/desktop run build
 tests/baseline.sh target/release/somasim
 tests/cell-division-smoke.sh target/release/somasim
 tests/benchmark.sh target/release/somasim
+python3 tests/engine-acceptance.py target/release/somasim
+python3 tests/engine-sensitivity.py target/release/somasim
+python3 tests/parallel-acceptance.py target/release/somasim
 ```
 
 The [seeded replay guide](development/baseline.md) describes the release fixtures and byte-for-byte output check.
@@ -155,14 +161,20 @@ pnpm --dir apps/desktop tauri build --no-bundle
 
 ### Build an installer
 
-From the repository root, use Tauri's target for the host distribution.
+From the repository root, use Tauri's target for the host distribution. For distribution builds, remap build-machine source paths before compiling. The unit separator in `CARGO_ENCODED_RUSTFLAGS` keeps each path mapping intact even if the checkout path contains spaces.
 
 ```sh
-pnpm --dir apps/desktop tauri build --bundles rpm
-pnpm --dir apps/desktop tauri build --bundles deb
+(
+  release_config="$(pwd -P)/apps/desktop/src-tauri/tauri.release.conf.json"
+  export CARGO_ENCODED_RUSTFLAGS="$(printf '%s\037%s' \
+    "--remap-path-prefix=$(pwd -P)=/somasim-source" \
+    "--remap-path-prefix=$HOME=/build-home")"
+  pnpm --dir apps/desktop tauri build --config "$release_config" \
+    --bundles rpm --no-binary-patching -- --locked
+)
 ```
 
-The packages contain the Rust simulator and the bundled Monaco editor.
+Use `--bundles deb` on a Debian-based target. The release configuration includes upstream frontend license texts from the locked pnpm dependencies. Extract the candidate before publishing and inspect the full payload, including the embedded application assets, for private build paths, credentials, and generated simulation outputs. See the [release candidate guide](release.md).
 
 ### Verify Studio authoring and runs
 
@@ -195,7 +207,7 @@ sed -e 's/TimeStep = 1 min/TimeStep = 0.5 min/' -e 's/Steps = 12/Steps = 24/' \
   examples/projects/bacteria-kidney/model.soma > "$fixture/unsupplied-cadence.soma"
 target/release/somasim run "$fixture/unsupplied-cadence.soma" "$fixture/unsupplied-cadence" --condition unsupplied
 
-dpkg-deb -x 'target/release/bundle/deb/SomaSim Studio_0.1.0_amd64.deb' "$fixture/package"
+dpkg-deb -x 'target/release/bundle/deb/SomaSim Studio_1.0.0_amd64.deb' "$fixture/package"
 python3 tests/studio-smoke.py "$fixture/package/usr/bin/somasim-studio" --acceptance "$fixture"
 python3 tests/studio-smoke.py "$fixture/package/usr/bin/somasim-studio" --compare-saved "$fixture"
 ```

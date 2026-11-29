@@ -1,5 +1,7 @@
 # Portable Soma projects
 
+[< Back to SomaSim Studio](../../README.md) • [Documentation Hub](../README.md)
+
 A `.somaproj` is a ZIP archive with two UTF-8 files at its root. The manifest names one model document. Newly packed projects use `model.soma`.
 
 ```toml

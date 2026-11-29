@@ -1,0 +1,13 @@
+{
+  "bundle": {
+    "resources": {
+      "../node_modules/@kitware/vtk.js/LICENSE": "licenses/vtk-js.txt",
+      "../node_modules/@tauri-apps/api/LICENSE-APACHE-2.0": "licenses/tauri-api-apache-2.0.txt",
+      "../node_modules/@tauri-apps/api/LICENSE-MIT": "licenses/tauri-api-mit.txt",
+      "../node_modules/monaco-editor/LICENSE": "licenses/monaco-editor.txt",
+      "../node_modules/monaco-editor/ThirdPartyNotices.txt": "licenses/monaco-third-party.txt",
+      "../node_modules/react/LICENSE": "licenses/react.txt",
+      "../node_modules/react-dom/LICENSE": "licenses/react-dom.txt"
+    }
+  }
+}

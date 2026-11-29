@@ -42,7 +42,7 @@ def measure(cli, fixture, condition, time_step, scale, repeats, root):
         memory = run.with_suffix(".rss")
         subprocess.run(
             ["/usr/bin/time", "-f", "%M", "-o", memory, cli,
-             "run", model, run, "--condition", condition],
+             "run", model, run, "--condition", condition, "--threads", "1"],
             check=True,
             stdout=subprocess.DEVNULL,
         )

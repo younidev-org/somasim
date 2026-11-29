@@ -13,7 +13,7 @@ check() {
     local trial run
     for trial in first replay; do
         run="$work/$name-$trial"
-        "$cli" run "$repo/$model" "$run" --condition "$condition"
+        "$cli" run "$repo/$model" "$run" --condition "$condition" --threads 1
         (
             cd "$run"
             find inputs results vtk -type f -print0 | sort -z | xargs -0 sha256sum

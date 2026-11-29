@@ -1,5 +1,7 @@
 # Repository layout
 
+[< Back to SomaSim Studio](../README.md) • [Documentation Hub](README.md)
+
 New model inputs enter through standalone Soma texts or portable project archives. Cargo declares the Rust workspace explicitly. Studio organizes its views by feature.
 
 ```text

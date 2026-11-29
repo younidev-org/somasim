@@ -1,5 +1,7 @@
 # The .soma language · v0.5 implementation specification
 
+[< Back to SomaSim Studio](../../README.md) • [Documentation Hub](../README.md)
+
 A `.soma` document describes a biological experiment. It defines the cell types, populations, environment, and conditions that the Rust engine will simulate. The author chooses and configures supported mechanisms. The engine owns their equations, observation timing, and effect order. The first milestone ends when a founder division model and a coupled signaling model run through the shared runtime and produce reproducible scientific results. [MVP checklist](../MVP_CHECKLIST.md#v050--versioned-language-and-model-lowering)
 
 ## Run the standalone slice

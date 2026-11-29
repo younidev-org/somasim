@@ -1,5 +1,7 @@
 # First engine task · Agent identity and step scheduling
 
+[< Back to SomaSim Studio](../../README.md) • [Documentation Hub](../README.md)
+
 The first implementation slice extracts and tests the agent lifecycle and step order before changing the biological equations. It builds on the working Rust CLI and authored Soma examples. The `.soma` parser and Studio editor can then target a defined execution contract.
 
 ## 1. Capture the baseline

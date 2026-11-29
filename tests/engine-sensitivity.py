@@ -52,7 +52,11 @@ def main():
             final = frames[-1]
             a, b = final["cells"]
             xml = ET.parse(run / f"vtk/field-cue-{steps}.vti")
-            payload = base64.b64decode(xml.findtext(".//DataArray"))
+            # TimeValue is ASCII FieldData. Concentrations are the binary point scalars.
+            scalars = xml.find("./ImageData/Piece/PointData/DataArray[@Name='cue_um']")
+            if scalars is None or scalars.get("format") != "binary" or not scalars.text:
+                raise ValueError("Missing binary cue concentrations in ImageData")
+            payload = base64.b64decode(scalars.text, validate=True)
             (byte_count,) = struct.unpack_from("<Q", payload)
             if byte_count != len(payload) - 8 or byte_count != resolution**3 * 8:
                 raise ValueError("Unexpected field payload size")
