@@ -158,8 +158,12 @@ export function createVtkScene(host: HTMLElement) {
   orientation.setEnabled(true);
 
   let cellBounds: Bounds | undefined;
+  // Decoded frames are immutable apart from display colors. Keep full-sphere bounds only while a frame is reachable.
+  const fullCellBounds = new WeakMap<PolyData, Bounds>();
   let filteredCells: PolyData | undefined;
   let sliceVisible = false;
+  let colorScale: { low: number; high: number; palette: FieldPalette } | undefined;
+  let geometryChanged = true;
   let currentSkybox: SkyboxPreset = "off";
   let fittedSpan = 0;
   let autoFit = true;
@@ -174,7 +178,11 @@ export function createVtkScene(host: HTMLElement) {
     // displays while limiting the extra raster cost of a large viewport.
     const scale = Math.max(globalThis.devicePixelRatio || 1,
       Math.min(extraSampleScale, Math.sqrt(softEdgePixelLimit / (width * height))));
-    view.setSize(Math.floor(width * scale), Math.floor(height * scale));
+    const pixelWidth = Math.floor(width * scale);
+    const pixelHeight = Math.floor(height * scale);
+    const [previousWidth, previousHeight] = view.getSize();
+    if (pixelWidth === previousWidth && pixelHeight === previousHeight) return;
+    view.setSize(pixelWidth, pixelHeight);
     orientation.updateViewport();
     // Resizing the drawing buffer clears it even when playback is paused.
     render();
@@ -182,7 +190,8 @@ export function createVtkScene(host: HTMLElement) {
   resize.observe(host);
 
   function draw(fit = false) {
-    if (cellBounds || sliceVisible || regions.length > 0) {
+    // Paint-only changes leave the camera and clipping range intact.
+    if ((fit || geometryChanged) && (cellBounds || sliceVisible || regions.length > 0)) {
       const bounds = renderer.computeVisiblePropBounds();
       // SphereMapper's data bounds describe centers. Account for radii when fitting and clipping.
       if (cellBounds) {
@@ -200,10 +209,12 @@ export function createVtkScene(host: HTMLElement) {
         renderer.resetCameraClippingRange(bounds);
       }
     }
+    geometryChanged = false;
     render();
   }
 
   function replaceRegions(geometry: Region[]) {
+    geometryChanged = true;
     for (const region of regions) {
       renderer.removeActor(region.actor);
       region.delete();
@@ -239,12 +250,10 @@ export function createVtkScene(host: HTMLElement) {
     },
     setSliceOpacity(value: number) {
       slice.getProperty().setOpacity(value);
-      render();
     },
     setSkybox(preset: SkyboxPreset) {
       currentSkybox = preset;
       skybox.setPreset(preset);
-      render();
     },
     async capture(transparent = false) {
       if (!host.clientWidth || !host.clientHeight) throw new Error("The viewport is unavailable.");
@@ -275,6 +284,7 @@ export function createVtkScene(host: HTMLElement) {
     },
     replaceRegions,
     setCells(data: CellDataset | null, visible?: number[]) {
+      geometryChanged = true;
       const previous = filteredCells;
       filteredCells = undefined;
       cellBounds = undefined;
@@ -283,7 +293,12 @@ export function createVtkScene(host: HTMLElement) {
         if (visible) filteredCells = compactCells(data.polyData, visible);
         const input = filteredCells ?? data.polyData;
         spheres.setInputData(input);
-        cellBounds = physicalCellBounds(input);
+        // Filter-specific bounds belong to that compacted copy. Reuse bounds when revisiting an unfiltered frame.
+        cellBounds = filteredCells ? physicalCellBounds(input) : fullCellBounds.get(input);
+        if (!cellBounds) {
+          cellBounds = physicalCellBounds(input);
+          fullCellBounds.set(input, cellBounds);
+        }
       } else {
         spheres.setInputData(null);
       }
@@ -296,16 +311,28 @@ export function createVtkScene(host: HTMLElement) {
       rulerGeometry.getVerts().setData(Uint32Array.from(points.length > 1 ? [1, 0, 1, 1] : points.length ? [1, 0] : []));
       rulerGeometry.getLines().setData(Uint32Array.from(points.length > 1 ? [2, 0, 1] : []));
       rulerGeometry.modified();
-      render();
     },
     setSlice(image: ImageData | null, axis: number, index: number, range: [number, number] | undefined, palette: FieldPalette) {
-      sliceVisible = !!image && !!range;
+      const nextVisible = !!image && !!range;
+      geometryChanged ||= sliceVisible !== nextVisible;
+      sliceVisible = nextVisible;
       slice.setVisibility(sliceVisible);
-      if (!image || !range) return;
-      imageMapper.setInputData(image);
-      imageMapper.setSlicingMode([SlicingMode.I, SlicingMode.J, SlicingMode.K][axis]);
-      imageMapper.setSlice(index);
+      if (!image || !range) {
+        // Let the playback cache own the grid after the user hides this layer.
+        if (imageMapper.getInputData()) imageMapper.setInputData(null);
+        return;
+      }
+      const mode = [SlicingMode.I, SlicingMode.J, SlicingMode.K][axis];
+      if (imageMapper.getInputData() !== image || imageMapper.getSlicingMode() !== mode || imageMapper.getSlice() !== index) {
+        geometryChanged = true;
+        imageMapper.setInputData(image);
+        imageMapper.setSlicingMode(mode);
+        imageMapper.setSlice(index);
+      }
       const [low, high] = range;
+      // A stable color scale needs no new transfer-function points on the next snapshot.
+      if (colorScale?.low === low && colorScale.high === high && colorScale.palette === palette) return;
+      colorScale = { low, high, palette };
       colors.removeAllPoints();
       const stops = fieldPalettes[palette].rgb;
       const span = high - low || 1;

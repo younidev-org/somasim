@@ -347,6 +347,20 @@ def check_scientific_playback(path):
     wait(lambda: text(".timeline output") == "0 / 0.3 min"
          and text(".counts strong") == "1 total"
          and not text(".empty-frame"))
+    # Reattach the same cached field after hiding it. The previous color scale still applies.
+    select('[aria-label="Scalar field"]', "")
+    wait(lambda: not run("return !!document.querySelector('[aria-label=\"Slice axis\"]')"))
+    select('[aria-label="Scalar field"]', "tracer")
+    wait(lambda: text(".slice-position") == "X = 2 µm" and text(".field-scale").endswith("8 µM"))
+    run("document.querySelector('.field-display-options > summary').click()")
+    assert run("return document.querySelector('[aria-label=\"Field opacity\"]').value === '0.5'")
+    # The screenshot locator needs an opaque pixel to distinguish the peak from the background.
+    fill('[aria-label="Field opacity"]', "1")
+    run("document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))")
+    fill('[aria-label="Slice index"]', "1")
+    wait(lambda: text(".slice-position") == "X = 1 µm")
+    click_viewport(wait(tracer_peak_position))
+    wait(lambda: "8 µM" in text(".probe-readout"))
     assert not text(".error")
     assert "WebGL is unavailable" not in text(".viewport")
     print("Packaged Studio skybox, vtk.js probes, overlays, and empty-frame scrubbing passed.")
@@ -355,10 +369,16 @@ def check_scientific_playback(path):
 def open_panel(label):
     if enabled(f"Close {label}"):
         return
-    # Opening a run mounts the analysis menu only after its results arrive.
-    wait(lambda: run("return !!document.querySelector('.panel-menu > summary')"))
-    run("document.querySelector('.panel-menu > summary').click()")
-    wait(lambda: click(label))
+    # Wait for the option itself because a placement menu can be replaced while a run opens.
+    wait(lambda: run("""
+        const menu = document.querySelector('.panel-menu');
+        const option = Array.from(menu?.querySelectorAll('button') ?? [])
+            .find(button => !button.disabled && button.textContent === arguments[0]);
+        if (!option) return false;
+        menu.open = true;
+        option.click();
+        return true;
+    """, label))
 
 
 def check_simulation_panels():

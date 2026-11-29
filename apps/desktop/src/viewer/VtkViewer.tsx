@@ -84,13 +84,14 @@ export default forwardRef<VtkViewerHandle, VtkViewerProps>(function VtkViewer({ 
   useEffect(() => { scene.current?.setSlice(displayedField, axis, index, range, palette); }, [displayedField, axis, index, range, palette]);
   useEffect(() => { scene.current?.setSliceOpacity(opacity); }, [opacity]);
   useEffect(() => { scene.current?.setSkybox(skybox); }, [skybox]);
+  useEffect(() => { scene.current?.setRuler(ruler); }, [ruler]);
+  // Apply all layer and appearance updates before drawing this committed viewer state once.
   useEffect(() => {
     scene.current?.draw();
     if (host.current && step !== undefined) host.current.dataset.renderedStep = String(step);
-  }, [cells, visible, regions, displayedField, axis, index, range, palette, step]);
+  }, [cells, visible, regions, displayedField, axis, index, range, palette, opacity, skybox, ruler, step]);
   useEffect(() => { setTarget(previous => previous?.kind === "field" ? undefined : previous); }, [fieldName, axis, index]);
   useEffect(() => { setTarget(previous => previous?.kind === "cell" && previous.id === null ? undefined : previous); }, [cells]);
-  useEffect(() => { scene.current?.setRuler(ruler); }, [ruler]);
 
   function inspect(x: number, y: number) {
     const ray = scene.current?.ray(x, y);

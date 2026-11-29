@@ -80,6 +80,8 @@ Run the last command with `tauri-driver` on a supported Linux display. It opens 
 
 The playback test also checks the rendered skybox presets, a cell's stable ID before and after scrubbing, its absence after extinction, and the tracer probe's saved value of 8 µM at grid node (1, 2, 3). To compare viewport latency, open the same dense release run in each build and time a jump to the final sample followed by repeated scrubs between the last two samples. Wait for the requested frame to render and use the same display and rendering backend in both builds.
 
+Studio draws once after applying the layers and display settings from a viewer update. Palette, opacity, skybox, and ruler edits leave the camera bounds alone. A revisited unfiltered frame reuses its full-sphere bounds, and field snapshots reuse the current color transfer function while the palette and range match. The playback smoke test hides and reopens a cached field slice and checks its concentration scale and probe value again.
+
 Check startup in development as well as in the packaged executable when changing viewer dependencies. With the debug executable built and its development server stopped, start Vite with a fresh dependency cache and run the same playback smoke test against the debug binary.
 
 ```sh
