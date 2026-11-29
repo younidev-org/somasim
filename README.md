@@ -1,4 +1,4 @@
-# Soma Simulation Studio
+# SomaSim
 
 <div align="center">
 
