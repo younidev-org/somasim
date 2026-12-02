@@ -26,3 +26,5 @@ rustc-ice-*.txt
 .vscode/
 .local
 /runs/
+/.pnpm-store/
+/generated_images/

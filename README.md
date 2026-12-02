@@ -1,6 +1,8 @@
-# SomaSim
+<h1 align="center">SomaSim</h1>
 
 <div align="center">
+
+<img src="docs/assets/brand/somasim-studio-banner.jpg" alt="SomaSim Studio — agent-based biological simulation" width="100%">
 
 <p align="center">
   <img src="https://img.shields.io/badge/Verified-Fedora_x86--64-294172?style=for-the-badge&amp;logo=fedora&amp;logoColor=white" alt="Verified on Fedora x86-64">
@@ -9,12 +11,13 @@
   <a href="docs/README.md"><img src="https://img.shields.io/badge/Documentation%20Hub-0969DA?style=for-the-badge&amp;logo=mdbook&amp;logoColor=white" alt="Open the SomaSim documentation hub"></a>
 </p>
 
-<p>SomaSim is a desktop and command-line simulator for agent-based biological models.</p>
+<p>Write biological models in Soma, run them with the Rust engine, and inspect the results in Studio or ParaView.</p>
 
 <p align="center">
   <a href="#features">Features</a> •
   <a href="#showcase">Showcase</a> •
-  <a href="#quick-start">Quick Start</a> •
+  <a href="docs/release.md">Install</a> •
+  <a href="#quick-start">Build from source</a> •
   <a href="#development">Development</a> •
   <a href="#guides">Guides</a>
 </p>
@@ -25,24 +28,38 @@
 
 ## Features
 
-- 📝 Edit one `.soma` model per `.somaproj` with offline completion and diagnostics.
-- 🧫 Simulate growth, division, movement, cell interactions, and responses to soluble fields with the shared Rust engine.
-- 📊 Inspect runs in 3D, compare conditions, and export CSV counts and VTK datasets.
+- Edit one `.soma` model per `.somaproj` with offline completion and diagnostics.
+- Simulate growth, division, movement, cell interactions, and responses to soluble fields with the shared Rust engine.
+- Inspect saved runs in 3D, compare conditions, and export CSV counts and VTK datasets.
 
 ## Showcase
 
-Try founder division, nutrient-limited bacteria in a kidney region, or the Assignment 2 tumor experiment from the bundled examples. Each uses illustrative parameters.
+The images below visualize cell positions and recorded counts from bundled SomaSim runs. The examples use illustrative parameters.
+
+### Founder cell division
+
+![Saved cell positions at minute 120 and a count plot showing growth from 1 to 128 cells](docs/assets/showcase/division.png)
+
+[Open the cell division example](examples/projects/cell-division)
+
+### Bacteria in a kidney region
+
+![Supplied bacteria at minute 12 and a count plot comparing 192 supplied cells with 24 unsupplied cells](docs/assets/showcase/kidney.png)
+
+[Open the kidney example](examples/projects/bacteria-kidney)
 
 ## Quick start
 
-Install Node.js, pnpm, and the [Tauri platform prerequisites](https://v2.tauri.app/start/prerequisites/). Then run these commands from the checkout.
+Fedora x86-64 is the verified installer target. See the [release guide](docs/release.md) for downloads, installation, and CLI usage.
+
+To build Studio from source, install Rust, Node.js 24, pnpm 12.7.0, and the [Tauri platform prerequisites](https://v2.tauri.app/start/prerequisites/). Run these commands from the checkout.
 
 ```sh
 pnpm --dir apps/desktop install --frozen-lockfile
 pnpm --dir apps/desktop tauri dev
 ```
 
-Select **Cell division** and click **Run model**. See the [release guide](docs/release.md) for the Fedora installer and CLI.
+Select **Cell division** and click **Run model**.
 
 ## Development
 
@@ -56,7 +73,7 @@ See the [verification guide](docs/verification.md) for linting, Rustdoc, scienti
 
 ## Guides
 
-Choose a guide by task, or browse the complete [documentation hub](docs/README.md):
+Choose a guide by task or browse the [documentation hub](docs/README.md).
 
 | Task | Guide |
 | --- | --- |
@@ -78,3 +95,5 @@ Choose a guide by task, or browse the complete [documentation hub](docs/README.m
 ## License
 
 Distributed under the [GNU General Public License v3.0 only](LICENSE).
+
+[Studio logo](docs/assets/brand/somasim-studio-logo.png) · [Repository banner](docs/assets/brand/somasim-studio-banner.jpg)
