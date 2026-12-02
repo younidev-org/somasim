@@ -1,8 +1,8 @@
-<h1 align="center">SomaSim</h1>
+<h1 align="center">
+  <img src=".github/workflows/assets/somasim-banner.png" alt="SomaSim, agent-based biological simulation" width="100%">
+</h1>
 
 <div align="center">
-
-<img src="docs/assets/brand/somasim-studio-banner.jpg" alt="SomaSim Studio — agent-based biological simulation" width="100%">
 
 <p align="center">
   <img src="https://img.shields.io/badge/Verified-Fedora_x86--64-294172?style=for-the-badge&amp;logo=fedora&amp;logoColor=white" alt="Verified on Fedora x86-64">
@@ -34,19 +34,47 @@
 
 ## Showcase
 
-The images below visualize cell positions and recorded counts from bundled SomaSim runs. The examples use illustrative parameters.
+The figures use source and saved results from the bundled SomaSim projects. The models use illustrative parameters.
 
-### Founder cell division
+### Write a model in the Soma editor
 
-![Saved cell positions at minute 120 and a count plot showing growth from 1 to 128 cells](docs/assets/showcase/division.png)
+Open a `.soma` file or a portable `.somaproj` archive. The editor provides syntax highlighting, context-aware completion, built-in help, a searchable model outline, and validation diagnostics. Use **Ctrl+Space** for suggestions and **Ctrl+Enter** to validate and run the draft.
 
-[Open the cell division example](examples/projects/cell-division)
+![Soma source defining bacterial growth, nutrient uptake, founder placement, and two supply conditions](docs/assets/showcase/soma-source.png)
 
-### Bacteria in a kidney region
+Soma declarations describe cells, spatial regions, fields, populations, and experiment conditions in one file. Authored rules can read local observations, update agent state, act on neighbors, and move along a field gradient. [Soma model guide](docs/guides/soma-language.md) · [Kidney model source](examples/projects/bacteria-kidney/model.soma)
 
-![Supplied bacteria at minute 12 and a count plot comparing 192 supplied cells with 24 unsupplied cells](docs/assets/showcase/kidney.png)
+### Run and inspect a 3D simulation
 
-[Open the kidney example](examples/projects/bacteria-kidney)
+Preview founder positions, select a condition, and run the model. In playback, scrub the timeline, orbit or switch views, filter cells, inspect an agent by its stable ID, or measure a distance with the ruler. The founder run goes from **1 to 128 cells in 120 minutes**. [Founder division project](examples/projects/cell-division)
+
+![Final founder colony and sampled cell counts over 120 minutes](docs/assets/showcase/division.png)
+
+### Slice a concentration field
+
+Select a field, choose an **X**, **Y**, or **Z** plane, and move the slice through the grid. Adjust the palette, opacity, and concentration range, or probe a saved grid value and gradient. These planes compare nutrient at **Z = 0 µm** and **12 minutes**, on the same concentration scale. The outline marks the authored kidney region. [Kidney project](examples/projects/bacteria-kidney)
+
+![Nutrient concentration at the same Z plane for supplied and unsupplied runs with a shared 0–40 micromolar scale](docs/assets/showcase/nutrient-plane.png)
+
+### Compare conditions and chart measurements
+
+**Compare saved runs** aligns samples by elapsed time. The kidney colony reaches **192 cells with nutrient supply** and **24 without it** at minute 12.
+
+![Supplied bacteria in the kidney region and sampled cell counts for both conditions](docs/assets/showcase/kidney.png)
+
+Use `MEASUREMENTS` to define population counts, filtered counts, and regional field means. Studio can display the saved values as time series, tables, or paired scatter plots. These two declarations come from the [Assignment 2 model](examples/projects/assignment-2/model.soma).
+
+```soma
+MEASUREMENTS:
+    Count cancer In Environment
+    Mean oxygen In tumor_mask
+```
+
+![Two authored measurements from the untreated tumor run showing live cancer cells and mean oxygen over seven days](docs/assets/showcase/measurements.png)
+
+### Export results and automate runs
+
+Save the viewport or analysis panels as a PNG. Open `vtk/cells.pvd` and `vtk/field-*.pvd` in ParaView for time-series analysis, or use `results/counts.csv` for sampled counts. The CLI can validate and run the same projects, select CPU workers, and batch conditions and seeds. [Studio guide](docs/guides/studio.md) · [CLI and batch examples](docs/engine/parallel-execution.md)
 
 ## Quick start
 
@@ -77,10 +105,10 @@ Choose a guide by task or browse the [documentation hub](docs/README.md).
 
 | Task | Guide |
 | --- | --- |
-| Edit, simulate, inspect, and export | [Using Studio](docs/studio.md) |
-| Write a model or move a project | [Soma language](docs/development/soma-language.md) · [Project format](docs/development/soma-project.md) |
-| Control CPU workers or run batches | [Multicore execution](docs/development/parallel-execution.md) |
-| Explore the engine and roadmap | [Architecture](docs/architecture.md) · [MVP checklist](docs/MVP_CHECKLIST.md) |
+| Edit, simulate, inspect, and export | [Using Studio](docs/guides/studio.md) |
+| Write a model or move a project | [Soma language](docs/guides/soma-language.md) · [Project format](docs/guides/soma-project.md) |
+| Control CPU workers or run batches | [Multicore execution](docs/engine/parallel-execution.md) |
+| Explore the engine | [Architecture](docs/architecture.md) · [World transition](docs/engine/world-transition.md) |
 
 ## Tech stack
 
@@ -95,5 +123,3 @@ Choose a guide by task or browse the [documentation hub](docs/README.md).
 ## License
 
 Distributed under the [GNU General Public License v3.0 only](LICENSE).
-
-[Studio logo](docs/assets/brand/somasim-studio-logo.png) · [Repository banner](docs/assets/brand/somasim-studio-banner.jpg)

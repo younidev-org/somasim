@@ -15,4 +15,4 @@ target/release/somasim run examples/projects/cell-division/cell-division.somapro
 
 The tissue boxes are idealized regions. Their shape and sources are illustrative, and the examples have no anatomical structures or blood flow.
 
-Use `project update` to refresh an archive after editing its adjacent model. See the [portable project guide](../../docs/development/soma-project.md) for archive editing and template units and provenance.
+Use `project update` to refresh an archive after editing its adjacent model. See the [portable project guide](../../docs/guides/soma-project.md) for archive editing and template units and provenance.

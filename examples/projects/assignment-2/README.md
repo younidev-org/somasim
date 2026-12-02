@@ -11,7 +11,7 @@ Open [the project](assignment-2.somaproj) or select **Assignment 2 · NSCLC spat
 
 Each arm starts with 500 cancer cells, 100 CD8⁺ cells, 80 TAMs (40 responsive, 20 initially antitumor-like, 20 initially protumor-like), and 80 CAFs. All arms share the four static nutrient sources, initial biological fields, and seed. For each layout, its two treatment variants have identical founder positions. `SeedPopulation` changes only the specified founder geometry, preserving counts, IDs, and seeded placement draws for unaffected groups.
 
-The source lists the four vessel regions once per nutrient in `baseline_untreated`. Untreated spatial variants extend that baseline and override their founder geometry. Each blockade variant extends its untreated counterpart and changes the checkpoint setting. [Shared condition settings](../../../docs/development/soma-language.md#shared-condition-settings)
+The source lists the four vessel regions once per nutrient in `baseline_untreated`. Untreated spatial variants extend that baseline and override their founder geometry. Each blockade variant extends its untreated counterpart and changes the checkpoint setting. [Shared condition settings](../../../docs/guides/soma-language.md#shared-condition-settings)
 
 The horizon is 168 simulated hours with a five-minute step and a snapshot every six hours. Checkpoint settings are zero or 50% blockade from step zero. A uniform auxiliary field carries this control value alongside the nine biological fields. The control enters only the modeled CD8⁺ killing rate.
 

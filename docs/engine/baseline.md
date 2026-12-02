@@ -23,7 +23,7 @@ The script generates hashes in a temporary directory and compares the two runs. 
 ## Repeatability criteria
 
 - **Behavior-preserving changes:** Require an exact file set and byte-for-byte content across repeated runs on the same build. The tolerance is zero. This covers every sampled time, cell count, position, field value, and export representation. Run metadata and logs are excluded because they describe the execution rather than the scientific results.
-- **Numerical changes:** Define an independent expected result and tolerance before changing the algorithm. Use the [division and contact tests](../engine/cell-division.md) and [oxygen tests](../engine/oxygen.md) as starting points. Document any intended differences from the prior measurements. Cross-platform byte equality has no verification coverage.
+- **Numerical changes:** Define an independent expected result and tolerance before changing the algorithm. Use the [division and contact tests](cell-division.md) and [oxygen tests](oxygen.md) as starting points. Document any intended differences from the prior measurements. Cross-platform byte equality has no verification coverage.
 - **Performance:** Treat wall time and peak RSS as descriptive measurements. Compare runs using the same revision, inputs, release profile, and host configuration.
 
 ## Recorded benchmark configuration

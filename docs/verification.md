@@ -20,7 +20,7 @@ python3 tests/engine-sensitivity.py target/release/somasim
 python3 tests/parallel-acceptance.py target/release/somasim
 ```
 
-The [seeded replay guide](development/baseline.md) describes the release fixtures and byte-for-byte output check.
+The [seeded replay guide](engine/baseline.md) describes the release fixtures and byte-for-byte output check.
 
 The Rust tests cover cell division and mechanics, oxygen diffusion and response, spatial candidates, run supervision, and archived viewer data. The benchmark runs the full tumor and immune example under both conditions and reports wall time, peak RSS, and endpoint counts on Linux. The timer includes simulation and export.
 
@@ -86,8 +86,6 @@ Run the last command with `tauri-driver` on a supported Linux display. It opens 
 
 The playback test also checks the rendered skybox presets, a cell's stable ID before and after scrubbing, its absence after extinction, and the tracer probe's saved value of 8 µM at grid node (1, 2, 3). To compare viewport latency, open the same dense release run in each build and time a jump to the final sample followed by repeated scrubs between the last two samples. Wait for the requested frame to render and use the same display and rendering backend in both builds.
 
-Studio draws once after applying the layers and display settings from a viewer update. Palette, opacity, skybox, and ruler edits leave the camera bounds alone. A revisited unfiltered frame reuses its full-sphere bounds, and field snapshots reuse the current color transfer function while the palette and range match. The playback smoke test hides and reopens a cached field slice and checks its concentration scale and probe value again.
-
 Check startup in development as well as in the packaged executable when changing viewer dependencies. With the debug executable built and its development server stopped, start Vite with a fresh dependency cache and run the same playback smoke test against the debug binary.
 
 ```sh
@@ -113,19 +111,7 @@ SOMASIM_PROFILE_MODEL=tests/fixtures/engine/tumor-spheroid/model.soma SOMASIM_PR
 
 The default is the bundled founder division `model.soma`. Set `SOMASIM_PROFILE_MODEL` to a model or project path relative to the repository root or an absolute path. Omit `SOMASIM_PROFILE_CONDITION` to use the model's first condition. The existing `cargo profile-division` alias still works.
 
-The command probes user-space perf recording before benchmarking. Hyperfine then runs one warmup and ten measurements with fresh temporary outputs. Its timings include creating a temporary directory and exporting results. Flamegraph profiles one separate simulation. The command prints its report directory under `runs/`, containing `hyperfine.json`, `perf.data`, `flamegraph.svg`, and the profiled `run/`. Open the 10,000-pixel-wide SVG in a browser.
-
-#### Profiling build settings
-
-The profiling alias always builds with release optimizations and debug information under `target/profiling/`. On x86-64 GNU/Linux, it passes `--no-rosegment` to the linker to improve stack unwinding with `lld`.
-
-```sh
-SOMASIM_PROFILE_MODEL=tests/fixtures/engine/tumor-spheroid/model.soma \
-SOMASIM_PROFILE_CONDITION=normal \
-cargo profile-model
-```
-
-Debug information helps resolve function names and source locations. The linker flag addresses a stack unwinding issue that can leave large `[unknown]` blocks in the graph. Open the saved `perf.data` with `perf report -i PATH_TO_PERF_DATA` or Hotspot to inspect the call tree. [Flamegraph Linux notes](https://github.com/flamegraph-rs/flamegraph#linux)
+The command probes user-space perf recording before benchmarking. Hyperfine then runs one warmup and ten measurements with fresh temporary outputs. Its timings include creating a temporary directory and exporting results. Flamegraph profiles one separate simulation. The command prints its report directory under `runs/`, containing `hyperfine.json`, `perf.data`, `flamegraph.svg`, and the profiled `run/`. Open the SVG in a browser. The profiling build writes optimized binaries with debug information under `target/profiling/`. On x86-64 GNU/Linux it passes `--no-rosegment` to improve stack unwinding with lld.
 
 #### Troubleshoot perf permissions
 
@@ -138,13 +124,6 @@ perf record -e task-clock:u -F 997 --call-graph dwarf --user-callchains \
 ```
 
 Linux normally allows per-process user-space events at `perf_event_paranoid=2`. The `:u` event modifier restricts samples to user space. The `--user-callchains` flag also excludes kernel callchains. If the recording still fails on the host, check the host's performance-monitoring policy before repeating the benchmark. [Linux perf access controls](https://www.kernel.org/doc/html/latest/admin-guide/perf-security.html#unprivileged-users)
-
-A release run of the bundled 30-minute tumor and immune model produced these endpoints with seed 42.
-
-| Supply | Initial cells | Final cells | Arrested at minute 30 |
-| --- | ---: | ---: | ---: |
-| Normal | 1,100 | 31,960 | 0 |
-| Reduced | 1,100 | 1,098 | 998 |
 
 ## Desktop package
 

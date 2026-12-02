@@ -1,31 +1,26 @@
 # SomaSim documentation
 
-[< Back to SomaSim Studio](../README.md)
+[Repository home](../README.md)
 
-## Start development
-
-Read the [first engine task](development/first-engine-task.md) for the baseline, scope, and acceptance checks. Follow the [verification guide](verification.md) to build the CLI, run Nextest and pnpm, and check desktop packages and VTK exports.
-
-See the [release guide](release.md) for installer instructions, sample projects, tested limits, and issue reporting.
-
-Use the [extensive Rust documentation standard](development/source-documentation.md) for important modules and when documenting a file extensively.
-
-## Use Studio
-
-Follow the [Studio guide](studio.md) to author experiments, play back runs, and export scientific results.
-
-## Product and code
-
-- [MVP checklist](MVP_CHECKLIST.md) defines the release sequence and the final `.soma` Studio workflow.
-- [Repository layout](architecture.md) shows which layers own the language, project format, Rust engine, and Studio. It also identifies scaffold files awaiting implementation.
-- [.soma language implementation](development/soma-language.md) specifies the grammar, parser, lowering, diagnostics, and acceptance checks for v0.5.
-- [Portable project format](development/soma-project.md) describes archive contents and versioning.
-- [Multicore execution](development/parallel-execution.md) covers worker selection and batch runs.
-- [Historical model guide](model.md) documents the original fixture settings and biological rules.
-- [Future ideas](future-ideas.md) describes how a tissue simulation could exchange chemicals and cells with its surroundings.
+| Task | Start here |
+| --- | --- |
+| Install SomaSim or check supported platforms | [Release guide](release.md) |
+| Edit, run, inspect, and export a simulation | [Studio guide](guides/studio.md) |
+| Define cells, fields, conditions, and measurements | [Soma model guide](guides/soma-language.md) |
+| Pack, edit, or move a `.somaproj` archive | [Portable projects](guides/soma-project.md) |
+| Choose worker counts or run batches | [Multicore execution](engine/parallel-execution.md) |
+| Build, test, profile, or package SomaSim | [Verification and packaging](verification.md) |
 
 ## Engine reference
 
-- [BioDynaMo porting guide](research/biodynamo.md) maps each upstream mechanism to its Rust module and acceptance tests.
-- [Cell division and contact](engine/cell-division.md) describes the numerical contract and reference measurements.
-- [Oxygen-limited growth](engine/oxygen.md) describes field discretization, cell response, and reference measurements.
+- [Architecture](architecture.md) maps the language, engine, runtime, CLI, and Studio.
+- [World transition](engine/world-transition.md) specifies phase order, rule transactions, and numerical updates.
+- [Cell division](engine/cell-division.md) and [oxygen-limited growth](engine/oxygen.md) describe their numerical contracts.
+- [Engine acceptance](engine/engine-acceptance.md) and [seeded replay](engine/baseline.md) document scientific checks and recorded baselines.
+- [BioDynaMo porting guide](research/biodynamo.md) maps upstream mechanisms to SomaSim and explains how to compare them.
+- [Rust source documentation](development/source-documentation.md) describes the project's Rustdoc conventions.
+
+## Planning
+
+- [MVP milestone checklist](planning/mvp-checklist.md) and [core implementation plan](planning/soma-core-implementation-plan.md) record the original milestones and design decisions.
+- [Future ideas](planning/future-ideas.md) collects proposals for cell behavior, tissue exchange, and treatment models.

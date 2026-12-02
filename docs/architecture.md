@@ -1,4 +1,4 @@
-# Repository layout
+# Architecture
 
 [< Back to SomaSim Studio](../README.md) • [Documentation Hub](README.md)
 
@@ -21,10 +21,7 @@ library/
   mechanics/                Versioned defaults for configurable force coefficients
 examples/projects/          Authored .soma project examples
 tests/fixtures/             Parser and independent engine fixtures
-docs/
-  engine/                   Numerical behavior and measurements
-  research/                 Source-level engine port notes
-  MVP_CHECKLIST.md          Release milestones and acceptance checks
+docs/                       User guides, engine contracts, and planning notes
 ```
 
 `language` lowers a `.soma` document into `model`. The `project` crate opens the single model identified by the manifest inside a `.somaproj` ZIP archive. The CLI embeds `library/cells/` for `project add-template` and copies the selected definition into the project for offline use. The model crate embeds `library/mechanics/` to resolve reproducible spherical force settings. The validator resolves rules and checks inputs before the runtime constructs the engine. The CLI and Studio use the runtime to execute runs. The runtime writes results from the core's typed snapshots. Studio uses those results for playback and comparison.
@@ -42,19 +39,19 @@ aᵢ = behaviorᵢ(cell state, oᵢ, configured parameters, random draw)
 Sₖ₊₁ = T(Sₖ; validated experiment, Δt)
 ```
 
-`Cₖ` is the ordered collection of live cells with stable IDs, positions, volumes, and biological state. `Fₖ` is the set of named spatial fields. `k` is the completed step index, `Rₖ` is the RNG state, and `next_idₖ` is the next available agent ID. Cell traversal order is part of the state because it affects random draws and competing uptake. The validated experiment supplies domain geometry, regions, boundary conditions, and behavior parameters. `T` is the ordered composition of observation, action application, lifecycle commits, mechanics, and field updates. A run is the resulting sequence of world states. A snapshot is a read-only view of a selected state for Studio and export. [Implemented transition contract](development/world-transition.md)
+`Cₖ` is the ordered collection of live cells with stable IDs, positions, volumes, and biological state. `Fₖ` is the set of named spatial fields. `k` is the completed step index, `Rₖ` is the RNG state, and `next_idₖ` is the next available agent ID. Cell traversal order is part of the state because it affects random draws and competing uptake. The validated experiment supplies domain geometry, regions, boundary conditions, and behavior parameters. `T` is the ordered composition of observation, action application, lifecycle commits, mechanics, and field updates. A run is the resulting sequence of world states. A snapshot is a read-only view of a selected state for Studio and export. [Implemented transition contract](engine/world-transition.md)
 
-For example, an oxygen-response rule samples a named field at the cell's position. If the sampled value falls below its configured arrest threshold, that cell skips movement and growth for the step. For each mechanism, define the observations, action equations, units, and visibility of committed effects. Preserve the existing phase order during structural extraction. For any later change, document how the transition changes and test the result in an isolated fixture. [Implemented equations, draw order, and tests](development/world-transition.md#mathematical-specification)
+For example, an oxygen-response rule samples a named field at the cell's position. If the sampled value falls below its configured arrest threshold, that cell skips movement and growth for the step. For each mechanism, define the observations, action equations, units, and visibility of committed effects. Preserve the existing phase order during structural extraction. For any later change, document how the transition changes and test the result in an isolated fixture. [Implemented equations, draw order, and tests](engine/world-transition.md#mathematical-specification)
 
 ### Rust modules
 
-Trace the upstream operation and its tests before porting a mechanism. Keep BioDynaMo's division of responsibilities and document deliberate numerical or scheduling differences. The table describes the target structure. [BioDynaMo porting guide](research/biodynamo.md)
+Trace the upstream operation and its tests before porting a mechanism. Keep BioDynaMo's division of responsibilities and document deliberate numerical or scheduling differences. The table maps the current structure. [BioDynaMo porting guide](research/biodynamo.md)
 
 | BioDynaMo pattern | SomaSim Rust responsibility |
 | --- | --- |
 | Simulation and resource manager | `state/world.rs` owns the colony, field slots, and completed index. `state/colony.rs` seeds the run and supplies storage, bounds, rules, and RNG to the scheduler. `state/agent.rs` holds the ordered live cells and next ID. Storage slots can shift without changing the identity seen by rules or outputs. |
 | Scheduler and execution contexts | `scheduler.rs` runs ordered phases with explicit read and write rules. Stage births and removals and document when each becomes visible. Keep one deterministic CPU schedule for the MVP. |
-| Agent behaviors | `behavior.rs` resolves population rule settings at initialization and evaluates interaction marks and field fates. The scheduler reads those rules when applying lifecycle effects. [Phase and mutation contract](development/world-transition.md#phase-and-mutation-contract) |
+| Agent behaviors | `behavior.rs` resolves population rule settings at initialization and evaluates interaction marks and field fates. The scheduler reads those rules when applying lifecycle effects. [Phase and mutation contract](engine/world-transition.md#phase-and-mutation-contract) |
 | Environment and interaction forces | `model/src/microenvironment.rs` defines shared region geometry for validation and runtime initialization. The core field solver applies the resolved interior-node values. `environment/spatial.rs` supplies neighbor candidates. `environment/mechanics.rs` applies the selected contact law and displacement. Test candidate queries and contact equations independently. |
 | Named continua and scalar fields | `environment/field.rs` manages named scalar fields and their grid updates. Resolve field names to IDs before stepping. Oxygen is a model-defined scalar field and cell rules reference it through its ID. Other supported fields use the same machinery. |
 | Sampling and visualization adaptors | The core exposes snapshots at defined step boundaries. The runtime writes VTK and run metadata. Studio consumes the outputs through its viewer. |
@@ -67,10 +64,10 @@ Use owned Rust state, stable identifiers, and scoped borrows to make mutation bo
 - **Give every consequential value a home.** Keep biological rates, thresholds, and coefficients in the model or library. Give library defaults units, provenance, and documented overrides. Make scientific solver settings explicit in the resolved experiment. Keep mathematical constants and implementation safeguards as named constants or derived limits with a rationale and tests. Record the effective values that affect results in the run metadata.
 - **Fields and agents are model data.** Glucose and a diffusible cytokine can use named fields with distinct units, initial conditions, transport coefficients, and source and sink rules. A macrophage can use the existing cell representation with additional typed state and behaviors for sensing, movement, secretion, or contact. New mechanisms that require receptor kinetics, coupled reactions, or engulfment get their own equations and tests. A name alone supplies no biological behavior. [BioFVM multi-substrate transport](https://pmc.ncbi.nlm.nih.gov/articles/PMC4824128/) · [PhysiCell agent–field coupling](https://pmc.ncbi.nlm.nih.gov/articles/PMC5841829/)
 - **Communication has an explicit channel and timing.** A rule may sample a field, read a permitted neighbor observation, or emit an effect. The scheduler defines when the effect is applied and when other cells can observe it. Specify aggregation for multiple effects, conflict resolution, and the lifetime of each effect. Any state that changes future decisions, such as activation state or a delayed signal, belongs in the simulation state.
-- **Coupling rules have a numerical contract.** State whether a rule supplies an amount per time or a concentration change per time. For amount-based exchange, convert the deposited amount to a concentration change using the receiving volume. Define spatial deposition, uptake limits, and boundary fluxes. Verify the balance of amount for conservative mechanisms after accounting for external sources, sinks, and boundary fluxes. The current oxygen concentration decrement remains a baseline rule during extraction. [BioFVM source and sink formulation](https://pmc.ncbi.nlm.nih.gov/articles/PMC4824128/)
+- **Coupling rules have a numerical contract.** State whether a rule supplies an amount per time or a concentration change per time. For amount-based exchange, convert the deposited amount to a concentration change using the receiving volume. Define spatial deposition, uptake limits, and boundary fluxes. Verify the balance of amount for conservative mechanisms after accounting for external sources, sinks, and boundary fluxes. [BioFVM source and sink formulation](https://pmc.ncbi.nlm.nih.gov/articles/PMC4824128/)
 - **Verification applies to each mechanism.** Check stability, nonnegative concentrations, and sensitivity to time step and grid spacing where applicable. Test each rule independently, then test interacting rules with a small model. Biological calibration requires separate evidence for the selected cell type, environment, and parameters.
 
-The MVP exercises these boundaries with two fields and two cell types. One cell type releases a signal and the other senses it and changes state at the documented step. A separate field has its own transport and exchange rules. The fixture uses model-defined names and parameters and checks observed field values and cell state against independently derived expectations.
+The coupled acceptance fixtures exercise these boundaries with multiple fields and cell types. One cell type releases a signal and the other senses it and changes state at the documented step. A separate field has its own transport and exchange rules. The fixture uses model-defined names and parameters and checks observed field values and cell state against independently derived expectations.
 
 ### Where changes belong
 
@@ -92,7 +89,7 @@ The MVP should prove that the same biological mechanisms can be composed into di
 
 Implement typed Rust rules against the documented sequential schedule first. Introduce a shared interface when two concrete mechanisms need it and their tests establish the common contract. External plugins, arbitrary user code, and user-defined phase scheduling remain outside the MVP.
 
-Design the force and transport phases with explicit input snapshots and output buffers. The MVP’s [multicore CPU milestone](MVP_CHECKLIST.md#multicore-cpu) distributes work within a simulation while preserving observation timing and ordered lifecycle commits. The sequential scheduler remains the reference and fallback.
+Design the force and transport phases with explicit input snapshots and output buffers. The MVP’s [multicore CPU milestone](planning/mvp-checklist.md#multicore-cpu) distributes work within a simulation while preserving observation timing and ordered lifecycle commits. The sequential scheduler remains the reference and fallback.
 
 ## Studio and scientific output
 
@@ -107,8 +104,6 @@ Studio's frontend is organized around feature ownership under `apps/desktop/src`
 
 Monaco edits the project source and displays diagnostics supplied by the Rust language layer. The project defines populations, named tissue regions, environmental fields, and experiments. A user can reuse a population definition across environments by inserting a template into a different project or selecting a different configured environment. The engine resolves the same typed geometry and field inputs for CLI and Studio runs.
 
-The run index is the common timeline for Studio and scientific exports. vtk.js renders cells, region outlines, and field slices for the selected snapshot. Rust writes full-resolution VTK datasets and time-series indexes for ParaView. The CLI can run and export the project independently of the editor and viewer. Use the [MVP checklist](MVP_CHECKLIST.md) for implementation and acceptance gates.
+The run index is the common timeline for Studio and scientific exports. vtk.js renders cells, region outlines, and field slices for the selected snapshot. Rust writes full-resolution VTK datasets and time-series indexes for ParaView. The CLI can run and export the project independently of the editor and viewer. Use the [MVP checklist](planning/mvp-checklist.md) for implementation and acceptance gates.
 
 Studio fits the camera to physical cell radii and uses vtk.js's sphere shader for smooth cells. It retains the displayed frame and matching counts until the requested cells and field are ready. A bounded cache reuses nearby decoded exports and preloads the next sample. The viewport uses an orientation marker and camera presets. The field probe samples the nearest exported grid node, and the cell probe follows the exact saved ID. [SphereMapper](https://kitware.github.io/vtk-js/api/Rendering_Core_SphereMapper.html) · [OrientationMarkerWidget](https://kitware.github.io/vtk-js/api/Interaction_Widgets_OrientationMarkerWidget.html)
-
-vtk.js can support more field analysis from the same ImageData. ImageResliceMapper provides oblique slices, ImageMarchingCubes extracts concentration isosurfaces, and VolumeMapper renders the whole scalar volume. Oblique slices need an explicit interpolation convention. Isosurfaces and volume rendering need performance checks on representative grids before becoming playback defaults. [ImageResliceMapper](https://kitware.github.io/vtk-js/api/Rendering_Core_ImageResliceMapper.html) · [ImageMarchingCubes](https://kitware.github.io/vtk-js/api/Filters_General_ImageMarchingCubes.html) · [VolumeMapper](https://kitware.github.io/vtk-js/api/Rendering_Core_VolumeMapper.html)

@@ -33,7 +33,7 @@ target/release/somasim validate founder.somaproj
 
 Saving a project can preserve incomplete edits. Validation and execution both use the existing Soma parser and runtime. A successful run archives the authored model in `inputs/model.soma`. Move the entire `.somaproj` to move the project.
 
-In Studio, expand **Model editor**, enter the path to a `.soma` or `.somaproj` file, and choose **Open**. Edit the document and choose **Validate** before running it. **Save as new copy** uses the extension of the destination path and protects an existing file from being overwritten.
+In Studio, use **Open** in the toolbar for a `.soma` or `.somaproj` file. Use **Validate** to check edits and **Save as** to save a copy. [Studio guide](studio.md)
 
 ## Insert a biological template
 

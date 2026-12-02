@@ -1,262 +1,143 @@
-# Soma syntax contract
+# Soma syntax reference
 
-The [EBNF](src/grammar.ebnf) defines the agreed source syntax for implementation.
-Each project keeps its model declarations in one `.soma` document.
-The CLI runs the standalone subset beginning with declarations, as shown
-by [founder division](examples/founder.soma) and the
-[coupled execution fixture](../../tests/fixtures/language/coupled.soma).
-Run metadata records the language version. The standalone path also accepts
-typed parameters, agent definitions, and authored rules. See the
-[execution guide](../../docs/development/soma-language.md#run-the-standalone-slice).
-
-- [Tissue repair feature case](examples/tissue-repair.soma)
-- [Founder division](examples/founder.soma)
-- [Coupled signaling](examples/coupled.soma)
-- [General biology](examples/general-biology-design.soma)
-- [HIV agents](examples/hiv-infection-design.soma)
-- [Lung cancer treatment](examples/lung-cancer-treatment.soma)
-- [Tumor microenvironment](examples/tumor-microenvironment.soma)
-- [Mechanism semantics and engine work](../../docs/development/soma-language.md)
+This reference lists the syntax accepted by the standalone `.soma` model loader. Start with the [worked model guide](../../docs/guides/soma-language.md) to see how the blocks fit together. The [EBNF](src/grammar.ebnf) also includes proposed forms, listed under [implementation boundaries](#implementation-boundaries).
 
 ## Layout and names
 
-Source is UTF-8. Blocks use a colon, newline, and indented body. Use spaces
-consistently. Blank lines and `#` comments do not affect indentation. Bracketed
-lists may span lines with commas between elements and no trailing comma.
-A final newline may be implicit at EOF.
+| Topic | Syntax and constraints |
+| --- | --- |
+| Source | UTF-8. A block header ends in `:` and its body is indented with spaces. Blank lines and `#` comments do not affect indentation. The final newline is optional. |
+| Lists and vectors | Use commas inside brackets, such as `[0, 0, 0] um`. Lists may span lines. Omit the trailing comma. |
+| Keywords | Top-level keywords are uppercase. Property and construct names are case-sensitive, for example `TimeStep` and `SeedPopulation`. |
+| Identifiers | Start with an ASCII lowercase letter. Use up to 64 lowercase letters, digits, underscores, or hyphens. `true`, `false`, and `exists` are reserved words. Use spaces around binary minus, as in `growth - rate`. |
+| Names and references | Model declarations share a namespace. A name already used for a field, region, type, population, or condition cannot be reused for another declaration. Forward references are allowed. Rule and state names belong to their type. |
 
-Top-level keywords are uppercase. Properties, rule constructs, and native
-queries use PascalCase. User-defined names start with a lowercase ASCII letter
-and contain up to 64 lowercase letters, digits, underscores, or hyphens.
-Names are case-sensitive. Reserved words such as `true`, `false`, and `exists`
-match whole tokens. `growth-rate` is one name. Use spaces on both sides of
-binary minus, as in `growth - rate`. Forward references are allowed.
-Model-level declaration names are unique across kinds. A field, region, cell
-type, population, or condition reserves its lowercase name for the entire model.
-For example, `POPULATION tumor_cells OF tumor` declares `tumor_cells` and refers
-to the existing `CELL tumor`. Reusing a declared name is an error that points to
-both declarations. References can appear wherever their declaration kind is
-accepted.
+## Model declarations
 
-`AGENT` is the common agent declaration. `CELL` adds native cell mechanisms.
-Use cell declarations for growth, division, chemotaxis, field response, and
-interaction settings. Both declarations accept state and rules.
-Each declaration can use one `EXTENDS parent`. An `AGENT` can extend an
-`AGENT`. A `CELL` can extend either kind. Inheritance cycles are invalid.
-Children inherit native properties, state, and rules. An assignment in the
-child replaces the inherited property or supplies a new default for the same
-state type. Use `Override Rule name:` to replace an inherited rule in its
-existing position. New state slots and rules follow inherited ones in
-declaration order. `Abstract` applies only to its own declaration and
-defaults to `false`. Populations, creation actions, and division transitions
-instantiate concrete types.
+| Form | Where it goes | What it defines |
+| --- | --- | --- |
+| `PARAMETERS:` | Top level | Optional compile-time bindings such as `grid_size = 17`. Names can refer to other parameters, including forward references. Cycles are errors. |
+| `ENVIRONMENT:` | Top level, once | Cubic domain with required `Bounds = [low, high] um`, plus fields and regions. |
+| `Field nutrient:` | In `ENVIRONMENT` | Scalar grid. Set `Resolution` in nodes per axis, `Diffusion`, `Decay`, and `Boundary = @ZeroFlux` or `@FixedConcentration`. |
+| `Region tissue = Box:` | In `ENVIRONMENT` | Closed, axis-aligned box with vector properties `Min` and `Max`. |
+| `Region tissue = Sphere:` | In `ENVIRONMENT` | Closed sphere with `Center` and `Radius`. |
+| `AGENT name:` | Top level | A spherical agent type with `Diameter`, optional `MovementPerStep`, and optional authored state and rules. |
+| `CELL name:` | Top level | An agent type with the additional native [cell mechanisms](#growth-and-division). |
+| `POPULATION colony OF bacterium:` | Top level | Instantiate a concrete type with `Count`, `Center`, and `Radius`. Optional `Region` requires the full founder spheres to fit inside the region at seeding. Several populations can share a type. |
+| `EXPERIMENT:` | Top level, once | Shared time, sampling, seed, and execution settings. |
+| `CONDITION supplied:` | Top level, one or more | Named scenario with field supply and optional seed placement overrides. The first declared condition is the default. |
+| `MEASUREMENTS:` | Top level | Optional named counts and field means evaluated at each saved snapshot, in source order. |
 
-`POPULATION particles OF virus:` identifies the type instantiated by a named
-population. The same type can have several populations. `Region` on a
-population constrains initial placement. Full founder spheres must fit in that
-region. Regions do not constrain later movement.
+### Type inheritance
+
+| Form | Behavior |
+| --- | --- |
+| `AGENT child EXTENDS parent:` | Inherits from one `AGENT`. |
+| `CELL child EXTENDS parent:` | Inherits from one `AGENT` or `CELL`. A child can replace inherited native properties. |
+| `Abstract = true` | Makes the declaration a reusable base. Only concrete types can be instantiated. This flag applies to its own declaration and defaults to `false` on each child. |
+| `State:` | Defines per-agent slots and their initializers. A child can replace an inherited initial value with one of the same type. New slots follow inherited slots. |
+| `Rule name:` / `Override Rule name:` | Adds a rule or replaces an inherited one. Overrides keep the original position. New rules follow inherited ones. |
 
 ## Values and observations
 
-Numbers may use decimals and scientific exponents. Types and units are inferred
-from parameter and state initializers, then checked at every use. Parameters
-are fixed for a run. Each agent has its own declared `State`.
-
-Configuration expressions and initializers can use literals, other
-compile-time parameters, and pure operations. Parameter references may point
-forward. Reject cycles. Resolve and check these values before seeding,
-including condition overrides. `Age`, `TimeStep`, `State(...)`,
-`Field(...)`, and agent queries require a simulation context. They are
-available where applicable in rules and agent measurement filters.
-
-`Field(oxygen)` samples the local concentration. `State(infected)` reads the
-acting agent's state. `Observe` optionally binds rule-local observations.
-`Nearest(type, distance)` returns an optional target among agents in the
-environment, with stable-ID tie breaking. A list of types may replace one
-type. Both `Nearest` and `Contained` include descendants of named types.
-`Contained(type)` selects the direct contained agent with the lowest stable
-ID. Before using a target in an action, guard its observation with
-`When target exists:` or a Boolean condition that implies its existence.
-`Inside()` is true when the acting agent has a container.
-`Inside(type)` checks whether its immediate container matches the named
-type or a descendant. `Gradient(field)` returns the local concentration
-gradient as a vector in world coordinates. It uses the same environmental
-sample location as `Field(field)`.
-
-Built-in values carry `@`, including `@FixedConcentration` and `@ZeroFlux`.
-Shape constructors include `Region tissue = Box:`, `Region site = Sphere:`,
-and `Region vessel = Cylinder:`. A cylinder requires distinct `Start` and
-`End` points on its axis and a positive `Radius`. Its ends are flat, and its
-surface and end caps are included in region membership. The cylinder must
-fit inside the domain.
-`FieldRule oxygen:` configures a cell's exchange and thresholds.
-`For oxygen:` configures a declared field in a condition, and `In tissue:`
-references an existing region for a local initial value or source.
-
-Logical words are `Not`, `And`, and `Or`. Parentheses group expressions.
-Arithmetic binds before comparisons, followed by `Not`, `And`, and `Or`.
-Logical evaluation short-circuits left to right. `Min(a, b)` requires
-compatible numeric dimensions.
+| Form | Meaning |
+| --- | --- |
+| `1.5`, `.25`, `1e-3`, `-10 um`, `true` | Scalars, quantities, and Booleans. Parameter and state initializers infer their types and dimensions from their expressions. |
+| `+`, `-`, `*`, `/`, comparisons, `Not`, `And`, `Or` | Arithmetic binds before comparisons, then `Not`, `And`, and `Or`. Parentheses group expressions. Boolean operations short-circuit left to right. |
+| `Min(a, b)` | Takes the smaller of two numbers with compatible dimensions. |
+| `Observe:` with `name = expression` | Defines a local binding for the current rule. Initializers and configuration use compile-time values. Observations can also read the current simulation context. |
+| `Age`, `TimeStep`, `State(active)` | Agent age, step duration, and the acting agent's state value. |
+| `Field(nutrient)`, `Gradient(nutrient)` | Local concentration and its world-coordinate gradient at the same sample location. Contained agents sample at the outermost host's position. |
+| `Nearest(tumor, 10 um)` or `Nearest([tumor, stroma], 10 um)` | Optional nearest agent in the environment. Matches descendants of the selected types and breaks distance ties by lowest stable ID. A contained actor gets an absent handle. |
+| `Contained(marker)` | Optional direct occupant of the actor, including descendants of the requested type. Picks the lowest matching stable ID. |
+| `Inside()`, `Inside(host)` | Tests whether the actor is in a container, or whether the immediate container matches the requested type or a descendant. |
+| `target exists` | Checks an optional agent handle. Guard a target action with `When target exists:` or a condition that establishes the handle is present. |
 
 ## Rules and actions
 
-Rules observe the start-of-step snapshot and stage actions. Resolve proposals
-in stable agent and rule declaration order. Each `Chance probability:` or
-`Rate r:` block is an independent atomic action group with one seeded draw.
-`Rate` uses probability `1 - exp(-r × TimeStep)`, with `r` in inverse time.
-Stochastic blocks may appear inside `When` and cannot nest inside one another.
-Actions outside them form one atomic group per rule. Within each rule, order
-groups by source position, using the first enabled ordinary action as the
-position of the ordinary group. Preserve source order within each group.
-Evaluate guards and probability expressions against the same starting snapshot.
-A proposal fails as a whole if any required action cannot be accepted.
+| Rule construct | When it acts |
+| --- | --- |
+| `Rule name:` | Reads the start-of-step snapshot. Ordinary actions form one atomic group per rule. |
+| `When expression:` | Enables its body when the Boolean guard is true. |
+| `Chance p:` | Proposes an independent atomic group with dimensionless probability `p` and one seeded draw. |
+| `Rate r:` | Proposes an independent atomic group with probability `1 - exp(-r × TimeStep)`, where `r` is an inverse-time rate. |
+| `On Creation:` | Runs once per creation event. Founders receive this event on the first step. A daughter receives it on the step following division. |
+| `On Division:` | Runs on the retained parent on the step after division. |
+| `On Release:` | Runs on the released agent on the step after it leaves its container. |
 
-A rule can use one lifecycle block in place of its regular body.
-`On Division:` runs for the retained parent, `On Creation:` for the
-new agent, and `On Release:` for an agent released by `Release` or
-`Rupture`. These rules run once per committed event on the next step and
-observe that step's starting snapshot. Founders receive a creation event
-for the first step. Events for removed recipients are discarded. A division
-can therefore trigger a division rule on the parent and a creation rule on
-the daughter.
+A lifecycle block replaces a rule's regular body. `Chance` and `Rate` can appear under `When` and cannot nest in each other. The engine resolves proposals by stable agent order, rule order, and group source position. The first enabled ordinary action determines the ordinary group's position. A rejected group discards all of its effects, including withdrawals and conflicting state writes. Removed agents' queued events are discarded. See the [engine phase order](../../docs/engine/world-transition.md#authored-rule-transactions).
 
-Reject conflicting writes to the same state field unless the model declares
-precedence or aggregation. The spelling for such policies remains to be defined.
+| Action | Effect |
+| --- | --- |
+| `Set State(name) = value` | Updates the actor's slot with a compatible type and dimension. |
+| `Take amount From field` | Withdraws up to the available amount at the local grid node. Add `Into State(store)` to credit exactly what was withdrawn. |
+| `Release amount Of field` | Deposits a local amount into a field. |
+| `Move distance Along direction` | Stages a nonnegative displacement along a normalized three-component vector. A zero direction produces no movement. Valid for free agents. |
+| `Capture target` | Moves an existing agent into the actor's contents. |
+| `Create type In Contents` | Creates a new agent of a concrete type inside the actor. |
+| `Release target` | Moves a directly contained target into the actor's surroundings. |
+| `Remove`, `Remove target` | Removes the actor or target and recursively removes its contents. |
+| `Rupture` | Removes the actor and releases its direct contents in one atomic operation. |
 
-`Set State(name) = value` changes the acting agent's state.
-`Take amount From field` consumes a local amount. An optional
-`Into State(store)` tracks the amount actually consumed.
-`Release amount Of field` adds a local field amount.
-`Capture target` transfers an agent into the actor's contents.
-`Release target` returns a contained agent to its surroundings.
-`Create type In Contents` creates a new contained agent.
-`Remove` deletes the actor and its nested contents, and
-`Remove target` applies the same action to a selected agent.
-`Rupture` releases direct contents and removes the actor atomically.
-`Move distance Along direction` proposes one displacement for the current
-step. The distance is nonnegative, and the direction is a three-component
-vector normalized before use. A zero vector produces no movement. Accepted
-displacements add to other active movement before mechanical forces and
-confinement. Contained agents require internal geometry to use this action.
-
-Built-in behaviors and authored rules read the same starting snapshot.
-Resolve withdrawals in stable agent order, with each agent's built-in field
-exchange before its authored action groups. Withdrawals receive at most the
-remaining local amount. An accepted `Remove` or `Rupture` cancels pending
-movement, growth, and division for the removed agent. See the
-[proposed phase order](../../docs/development/soma-language.md#authored-agent-rule-execution).
-
-A contained agent keeps its identity and can evaluate rules, grow, and divide.
-Its daughters enter the same container. It observes the outermost container's
-environmental field location. Internal spatial movement requires a future
-internal geometry model. On release, use seeded placement near the former
-container and enforce the surrounding space's boundary rules. The placement
-algorithm and handling of insufficient space need a precise engine contract.
+The engine resolves each agent's native field exchange before its authored groups. Release into the world uses seeded placement and rejects the group if placement fails. Contained agents retain their IDs and can run rules, grow, and divide in their container.
 
 ## Growth and division
 
-`Growth` is a volume rate. `DivideAt` is the diameter threshold that enables
-automatic division after growth. Each cell can divide at most once per step.
-`Division` optionally specifies `DaughterToParentRatio` and `Axis`.
-Omission selects equal splitting and a seeded direction. A specified ratio is
-new daughter volume divided by retained parent volume. An axis is a nonzero
-dimensionless vector normalized during lowering.
+| Native cell syntax | Behavior |
+| --- | --- |
+| `Growth = 0.2 um3/min`, `DivideAt = 1.3 um` | Grows cell volume and enables at most one division per step at the configured diameter. |
+| `Division:` | Optional `DaughterToParentRatio` and nonzero dimensionless `Axis`. The ratio is daughter volume divided by retained parent volume. Defaults are equal volume and a seeded axis. |
+| `DivisionTransition:` | Requires `DivideAt` on the cell. `DaughterType` selects a concrete `CELL` with exactly one population and `Probability` controls the type-change trial at division. |
+| `FieldRule nutrient:` | Sets optional `Consume`, `Secrete`, `ArrestBelow`, and `DieBelow`. Thresholds read the starting concentration. Death takes precedence over arrest. |
+| `FieldHazard nutrient:` | Uses `Sensitivity` times the local concentration as a death rate. |
+| `Chemotaxis:` | Uses `Field` and `MovementPerStep` to move up the named field's gradient. |
+| `Interaction:` | Uses `TargetType` or `TargetTypes`, `Radius`, and `KillProbability` for local removal trials. An optional `ModulatedBy field:` block scales the base probability by `min(MaxMultiplier, 1 + Gain × concentration)` and clamps to one. |
 
-`DivisionTransition` requires `DivideAt`, `DaughterType`, and
-`Probability`. At a successful division it makes one trial for changing the
-new daughter's type. The retained parent keeps its type and ID. Population
-assignment must be resolved unambiguously before execution. The lung example
-supplies one population of the resistant target type.
-
-Division conserves the predivision volume. The parent retains its identity and
-age. The daughter receives a fresh ID, starts at age zero, and first executes
-biological rules on the following step. User-defined state whose type is an amount of substance is split equally:
-the parent and daughter each receive half of its predivision value, independently
-of the cell volume ratio. Boolean, dimensionless, and other state values are
-copied. Amounts must be nonnegative. This default treats amount-valued state as
-an intracellular store; reference amounts belong in parameters. The engine
-must validate and record these semantics before execution.
+Division conserves volume. The parent keeps its ID and age. The daughter gets a fresh ID, starts at age zero, and runs its first rules on the following step. Amount-valued state splits equally between parent and daughter independently of the volume ratio. Other inherited state is copied.
 
 ## Units and experiments
 
-Units are case-sensitive. Apply a single SI prefix to meters (`m`),
-liters (`L`), molar (`M`), moles (`mol`), newtons (`N`), or seconds (`s`).
-Both `u` and `µ` denote micro. Minutes (`min`), hours (`h`), and days
-(`d`) are also available.
+| Quantity | Example syntax |
+| --- | --- |
+| Length, positions, and bounds | `1000 nm`, `1 um`, `[0, 0, 0] um` |
+| Time and inverse time | `500 ms`, `1 min`, `2 h`, `0.01 1/min` |
+| Diffusivity and growth | `0.25 um2/min`, `0.2 um3/min`, `0.2 fL/min` |
+| Concentration and gradient | `1 uM`, `1 nmol/L`, `1 uM/um` |
+| Supply and exchange rates | `3 uM/min`, `0.06 fmol/min` for cell exchange |
+| Amounts for `Take`, `Release`, and stores | `0.004 fmol`, `1 pmol` |
+| Field hazard `Sensitivity` and modulation `Gain` | `1/(uM*min)`, `1/uM` |
+| Counts, seeds, grid nodes, and step intervals | Integers such as `17` |
+| Probabilities, ratios, and division-axis components | Dimensionless numbers such as `0.5` |
 
-| Where the value is used | Required dimension | Example units |
-| --- | --- | --- |
-| `Bounds`, region corners, centers, endpoints and radii, population centers and radii, `Diameter`, `DivideAt`, `MovementPerStep`, interaction radius, `Nearest` range, `Move` distance, `InteractionMargin`, `MaxDisplacement` | Length | `pm`, `nm`, `um`, `mm`, `m`, `km` |
-| `TimeStep`, `Age`, schedule `Start`, `Duration`, and `RepeatEvery`, recruitment `Start`, `End`, and `Interval` | Time | `ms`, `s`, `min`, `h`, `d` |
-| `Diffusion` | Area per time | `nm2/s`, `um2/min` |
-| `Growth` | Volume per time | `um3/min`, `fL/min` |
-| `Decay`, `Rate` | Inverse time | `1/s`, `1/min`, `1/h` |
-| Field `Initial`, prescribed `Boundary`, `ArrestBelow`, `DieBelow`, `Field(...)`, and field `Mean` | Concentration | `nM`, `uM`, `mM`, `nmol/L` |
-| Each component of `Gradient(...)` | Concentration per length | `nM/nm`, `uM/um` |
-| Regional `Source`, schedule `TotalRate` | Concentration per time | `nM/s`, `uM/min`, `umol/(L*min)` |
-| `Consume`, `Secrete` | Concentration per time or amount per time | `nM/min`, `fmol/min`, `pmol/h` |
-| `Take amount From field`, `Release amount Of field`, and an amount store receiving uptake | Amount of substance | `fmol`, `pmol`, `nmol` |
-| `Sensitivity` | Inverse concentration and inverse time | `1/(nM*s)`, `1/(uM*min)` |
-| Modulation `Gain` | Inverse concentration | `1/nM`, `1/uM` |
-| `Adherence` | Force | `pN`, `nN`, `uN`, `N` |
-| `Repulsion`, `Attraction` | Force per length | `pN/nm`, `nN/um`, `N/m` |
-| `Resolution`, `Count`, `Seed`, `Threads`, `Steps`, `SnapshotInterval`, `Repetitions` | Dimensionless integer | `4` without a unit |
-| `Axis` components, `DaughterToParentRatio`, `Probability`, `KillProbability`, `MaxMultiplier`, `Weight`, `Chance` | Dimensionless number | `0.2` without a unit |
+Units are case-sensitive. Both `u` and `µ` denote micro. An exponent applies to the scaled unit, so `nm2` means square nanometers. Use `*` for products and parentheses for a compound denominator. Compound units contain no spaces. `-10um` and `-10 um` are equivalent. A unit beginning with `1/` requires a space after the numeric value. A unit following a vector or bounds pair applies to each component. The loader converts compatible dimensions, such as `1000 nm` and `1 um`, before checking numerical ranges.
 
-A positive integer suffix raises the scaled unit to that power. For example,
-`nm2` means square nanometers. Use `*` for a product and `/` for a
-denominator. Group a denominator with multiple factors, as in `1/(nM*s)`.
-Other examples include `1/min`, `1/uM`, and `pmol/h`.
-The slash also denotes arithmetic division between expressions, such as
-`total / count`. Both `-10 um` and `-10um` mean negative ten micrometers.
-In `-10 um - -10um`, the middle minus is subtraction. Leading signs are unary
-operators, while exponent signs belong to the number, as in `1e-3`.
-Match the longest complete unit after a number. Compound unit symbols have
-no internal spaces. Units starting with `1`
-require a space after the number, as in `0.01 1/min`. Semantic validation
-checks the expected dimension at each use. Lowering converts compatible values
-to the engine's units before applying range and precision checks. For example,
-`Diameter = 1000 nm` and `Diameter = 1 um` resolve to the same length, and
-`Diameter = 1 nN` is a dimension error.
+| Scope and syntax | Behavior |
+| --- | --- |
+| Experiment `Seed`, `TimeStep`, `Steps`, `SnapshotInterval` | Required. Set the random seed, physical duration of each step, transition count, and sampling interval in whole steps. |
+| Experiment `Threads` | Optional CPU worker request. Omit it for automatic selection. |
+| Experiment `SnapshotContacts = true` | Selects snapshot-based contact relaxation. Omission selects ordered relaxation when there is no spherical mechanics block. |
+| Experiment `SphericalMechanics:` | Selects the bundled model-unit force law. Requires `MaxDisplacement` and accepts `InteractionMargin`. Incompatible with `SnapshotContacts = true`. |
+| Condition `For nutrient:` | Sets `Initial` and, for `@FixedConcentration`, a prescribed `Boundary` concentration. |
+| Field supply `In tissue:` or `In [left, right]:` | Sets local `Initial` and/or `Source`. Regional sources add in overlaps and the last applicable initialization wins. |
+| Condition `SeedPopulation colony:` | Overrides `Center`, `Radius`, or both. |
+| `CONDITION reduced EXTENDS supplied:` | Inherits one condition. Listed properties replace inherited values and omitted settings carry through. Conditions can refer forward. A root condition supplies every field. |
 
-`1 L` is `0.001 m3` and `1 M` is `1 mol/L`. Unit conversion treats
-`1 fL` as `1 um3` and `1 nmol/L` as `1 nM`. A length unit written after
-a bounds pair or position vector applies to every component. Parameters and
-state infer their dimensions from initializers. Assignments and comparisons
-require compatible dimensions, and `When` and `Where` require Boolean values.
+### Measurement selectors
 
-Mechanics in newtons requires a physical mobility or drag law. The current core's
-model-force coefficients need physical calibration. The implementation must
-resolve physical scaling and record its settings before these inputs can run.
-
-Experiments define seed, timestep, step count, snapshot cadence, and execution
-settings. Required engine capabilities and the mechanics preset are resolved
-internally. Conditions provide field supplies, treatment schedule applications,
-seed overrides, and disabled recruitment. A seed override changes only its
-listed properties. Schedules, delivery, and recruitment
-follow the semantics in the language development guide.
-
-Models can declare measurements. Runs record every declaration in source order,
-and Studio can select which series to combine in charts. Measurements use `Count type In Environment`,
-`Count type In Contents(container_type)`, `Count type In region`, or
-`Mean field In region`. A regional count includes environmental agents
-whose centers lie in the named region at measurement time.
-`Mean` requires a field and a named region. `Where expression` filters
-only counted agents using their own state. Type counts
-include descendants. A population name can select its members, including their
-offspring. A measurement must resolve its subject unambiguously and distinguish
-contained from environmental agents. `Contents(type)` counts direct contents.
-Recursive contents require a separate explicit form.
+| Form | What it samples |
+| --- | --- |
+| `Count colony In Environment` | Free agents in the named population, including offspring. A type name selects that type and its descendants. |
+| `Count bacterium In tissue` | Free agents whose centers lie in the closed region. |
+| `Count marker In Contents(host)` | Direct occupants of live containers of the requested type or its descendants. |
+| `Count bacterium In Environment Where State(active)` | Applies a Boolean filter to each selected agent's completed state. |
+| `Mean nutrient In tissue` | Equal-weight mean of the lattice nodes in the closed region. A region with no samples yields a missing value. |
 
 ## Implementation boundaries
 
-The [source guide](src/README.md) describes how the crate's modules fit together.
+| Design syntax in the grammar | Current runtime |
+| --- | --- |
+| `Cylinder` regions | Accepts `Box` and `Sphere`. |
+| `Delivery`, `Schedule`, `Recruitment`, `Apply`, `Disable` | Uses authored founder placement and static field supplies. |
+| `Repulsion`, `Attraction`, `Adherence` as physical coefficients | Uses the bundled model-unit preset with geometric overrides. |
 
-`lexer.rs`, `parser.rs`, `ast.rs`, and `lowering.rs` implement the standalone
-source-to-model path. `quantity.rs` normalizes supported literal dimensions.
-`syntax.rs` owns the token spellings used by these modules. Keep its constants
-in sync with the EBNF when changing Soma syntax.
-`diagnostics.rs` keeps byte spans for callers to render. The separate legacy
-header reader still accepts the earlier `language 1;` form. Follow the repository's
-[source documentation standard](../../docs/development/source-documentation.md)
-and keep parsing, filesystem access, and export formats outside the core.
+See the [design proposals](../../docs/planning/future-ideas.md#proposed-lung-cancer-treatment-mechanisms) for planned capabilities. Validate executable source through the [CLI or Studio](../../docs/guides/soma-language.md#validate-and-run). The standalone path starts with declarations. The separate legacy header reader recognizes `language 1;`. For compiler internals, see the [source guide](src/README.md) and [Rustdoc conventions](../../docs/development/source-documentation.md).

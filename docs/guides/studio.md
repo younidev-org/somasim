@@ -1,6 +1,6 @@
 # Using SomaSim Studio
 
-[< Back to SomaSim Studio](../README.md) • [Documentation Hub](README.md)
+[< Back to SomaSim Studio](../../README.md) • [Documentation Hub](../README.md)
 
 ## Author a project
 
@@ -20,8 +20,8 @@ The empty Simulation workspace offers direct actions to run the current model, p
 
 The viewport has isometric, perspective, and axis-aligned views. Filter cells by population, arrest state, diameter, or region. Inspect a cell by its stable ID, use the ruler between two sampled points, or inspect a field node's concentration and gradient. Change the field palette, opacity, slice, and display range independently of the underlying values.
 
-For runs with a `MEASUREMENTS` block, use **+ Panel → Measurements** to open the saved charts. The chart builder supports time-series lines, points, bars, tables, and paired scatter plots. Use **Save PNG** to export the current view with an optional transparent background, or include the open analysis panels. [Measurement syntax](development/soma-language.md#measurements)
+For runs with a `MEASUREMENTS` block, use **+ Panel → Measurements** to open the saved charts. The chart builder supports time-series lines, points, bars, tables, and paired scatter plots. Use **Save PNG** to export the current view with an optional transparent background, or include the open analysis panels. [Measurement syntax](soma-language.md#measurements)
 
 Use **Browse…** in the project, screenshot, and saved-run dialogs to select files and folders in the system picker. The path fields also accept pasted paths. In **Run files**, **Open VTK exports** reveals the run’s original exports in the file manager. **Copy VTK exports…** lets you choose a destination and creates a new folder with the datasets and their time-series indexes.
 
-For ParaView, open `vtk/cells.pvd` and the `vtk/field-*.pvd` collection for each exported field. Studio reads the same full-resolution snapshots. See [verification and packaging](verification.md) for tests and build commands.
+For ParaView, open `vtk/cells.pvd` and the `vtk/field-*.pvd` collection for each exported field. Studio reads the same full-resolution snapshots. See [verification and packaging](../verification.md) for tests and build commands.
