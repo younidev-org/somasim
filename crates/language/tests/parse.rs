@@ -457,6 +457,25 @@ fn rejects_invalid_parameter_dependencies_and_compiles_compound_units() {
     assert_eq!(model.rules.types[0].field_hazards[0].sensitivity, 0.2);
 }
 
+/// Preserve numeric spellings and diagnostics across fixed properties and expressions.
+#[test]
+fn distinguishes_decimal_exponents_from_metric_prefixes() {
+    let founder = include_str!("../examples/founder.soma");
+    let literal = founder.replace("8 um", "+8.E+0 um");
+    let model = somasim_language::parse_model(&literal).unwrap();
+    assert_eq!(model.cells.types[0].diameter_um, 8.0);
+
+    let body = founder.replace("8 um", "diameter");
+    let expression = format!("PARAMETERS:\n    diameter = 0Em + .8e+1um\n{body}");
+    let model = somasim_language::parse_model(&expression).unwrap();
+    assert_eq!(model.cells.types[0].diameter_um, 8.0);
+
+    let malformed = format!("PARAMETERS:\n    diameter = 8.E+0 um\n{body}");
+    let error = somasim_language::parse_model(&malformed).unwrap_err();
+    assert_eq!(error.code, "INVALID_EXPRESSION");
+    assert_eq!(error.message, "a decimal point requires following digits");
+}
+
 /// Drafts with deep forward chains yield source diagnostics before exhausting the parser stack.
 #[test]
 fn reports_deep_forward_declaration_chains() {

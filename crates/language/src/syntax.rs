@@ -15,30 +15,62 @@
 /// delimiters and strings for words, units, and compound delimiters.
 ///
 /// # Parameters
+/// - `catalog`: Function that exposes this group to language tooling.
 /// - `type`: Rust type shared by the group of constants.
-/// - `doc`: Optional attributes placed on each constant, including its grammar role.
+/// - `help`: Documentation string describing the token’s grammar role.
 /// - `name`: Rust constant name for one token.
 /// - `value`: Exact case-sensitive source spelling as a Rust literal.
 ///
 /// # Returns
-/// One public constant for each entry, with its spelling recorded in Rustdoc.
+/// One public constant per entry and a catalog iterator for the group.
 macro_rules! tokens {
     // Share the declaration shape across character and string groups.
-    ($type:ty; $($(#[$doc:meta])* $name:ident = $value:literal;)+) => {
+    ($catalog:ident, $type:ty; $(#[doc = $help:literal] $name:ident = $value:literal;)+) => {
         // Emit one item per entry so callers can match the constants directly.
         $(
             // Carry the role-specific docs onto the generated item.
-            $(#[$doc])*
+            #[doc = $help]
             // Derive the Rustdoc spelling from the same literal the parser sees.
             #[doc = concat!("Written as `", stringify!($value), "`.")]
             pub const $name: $type = $value;
         )+
+
+        /// Return the group's spellings and documentation in declaration order.
+        pub(super) fn $catalog() -> impl Iterator<Item = super::EditorToken> {
+            [$(
+                (stringify!($name), $name, $help.trim()),
+            )+]
+            .into_iter()
+            .map(|(key, value, detail)| super::EditorToken {
+                key,
+                label: value.to_string(),
+                detail,
+            })
+        }
     };
+}
+
+/// A source spelling and its help text for offline language tools.
+pub struct EditorToken {
+    /// Stable token name used by completion rules.
+    pub key: &'static str,
+    /// Exact spelling accepted in Soma source.
+    pub label: String,
+    /// Description of the token's grammar role.
+    pub detail: &'static str,
+}
+
+/// Return the token groups in source order for the editor catalog generator.
+pub fn editor_tokens() -> impl Iterator<Item = EditorToken> {
+    symbol::characters()
+        .chain(symbol::operators())
+        .chain(word::keywords())
+        .chain(unit::symbols())
 }
 
 /// Punctuation, layout characters, and numeric literal markers.
 pub mod symbol {
-    tokens!(char;
+    tokens!(characters, char;
         // Physical layout and trivia shared by source readers.
         /// Line feed marking a physical line boundary.
         NEWLINE = '\n';
@@ -105,7 +137,7 @@ pub mod symbol {
     );
 
     // Keep compound comparisons intact as complete tokens.
-    tokens!(&str;
+    tokens!(operators, &str;
         /// Equality comparison operator.
         EQUAL = "==";
         /// Inequality comparison operator.
@@ -119,7 +151,7 @@ pub mod symbol {
 
 /// Declaration names, property keys, and built-in source values.
 pub mod word {
-    tokens!(&str;
+    tokens!(keywords, &str;
         // Parameter and base-agent declarations.
         /// Introduces the top-level block of run-wide parameter bindings.
         PARAMETERS = "PARAMETERS";
@@ -390,7 +422,7 @@ pub mod unit {
     pub const MICRO_SYMBOL: char = 'µ';
     /// ASCII spelling of the SI micro prefix.
     pub const MICRO_PREFIX: &str = "u";
-    tokens!(&str;
+    tokens!(symbols, &str;
         // Metric base symbols and unprefixed time units.
         /// Base symbol of an SI-prefixed length.
         METER = "m";

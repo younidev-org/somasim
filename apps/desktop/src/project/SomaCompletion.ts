@@ -1,5 +1,5 @@
 // Suggest source forms from the executable Soma subset, even before a draft validates.
-import sourceTokens from "../../../../crates/language/src/syntax.rs?raw";
+import sourceTokens from "../../../../crates/language/src/editor-tokens.json";
 
 interface Token {
   label: string;
@@ -7,9 +7,9 @@ interface Token {
 }
 
 // The Rust token table is the source of spellings and descriptions for the offline editor.
-const tokens = new Map<string, Token>(Array.from(sourceTokens.matchAll(
-  /\/\/\/ ([^\n]+)\n\s+([A-Z_]+) = (?:"([^"\n]+)"|'([^'\n]+)');/g,
-), ([, detail, key, word, symbol]) => [key, { label: word ?? symbol, detail }]));
+const tokens = new Map<string, Token>(
+  sourceTokens.map(([key, label, detail]) => [key, { label, detail }]),
+);
 
 function token(key: string): Token {
   const value = tokens.get(key);

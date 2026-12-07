@@ -7,6 +7,7 @@ mod execution;
 mod input;
 mod measurements;
 mod playback;
+mod provenance;
 mod results;
 mod simulation;
 mod vtk;

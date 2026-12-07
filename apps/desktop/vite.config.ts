@@ -3,8 +3,8 @@ import { defineConfig, searchForWorkspaceRoot } from "vite";
 
 export default defineConfig({
   server: {
-    // Dev mode reads the same checked-in token table embedded by the production build.
-    fs: { allow: [searchForWorkspaceRoot(process.cwd()), fileURLToPath(new URL("../../crates/language/src/syntax.rs", import.meta.url))] },
+    // Dev mode reads the same generated catalog embedded by the production build.
+    fs: { allow: [searchForWorkspaceRoot(process.cwd()), fileURLToPath(new URL("../../crates/language/src/editor-tokens.json", import.meta.url))] },
   },
   resolve: {
     alias: {

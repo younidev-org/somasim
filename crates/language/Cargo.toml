@@ -6,3 +6,10 @@ license.workspace = true
 
 [dependencies]
 somasim-model.workspace = true
+
+[dev-dependencies]
+serde_json.workspace = true
+
+[[example]]
+name = "editor-tokens"
+test = true

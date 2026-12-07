@@ -38,6 +38,37 @@ pub(crate) enum Unit {
     AmountRate,
 }
 
+/// Scan the decimal prefix of an unsigned literal. Leave a leading sign to the
+/// caller because expression parsing handles signs as operators.
+///
+/// # Parameters
+/// - `text`: Source beginning at the possible unsigned number.
+///
+/// # Returns
+/// Byte offsets at the end of the mantissa and at the end of any complete exponent.
+/// A trailing dot is included in the mantissa so callers can apply their grammar.
+/// An incomplete exponent stays in the suffix so `E` can still introduce a unit.
+pub(crate) fn decimal_prefix(text: &str) -> (usize, usize) {
+    let mut mantissa_end = text.bytes().take_while(u8::is_ascii_digit).count();
+    if let Some(fraction) = text[mantissa_end..].strip_prefix(symbol::DECIMAL_POINT) {
+        mantissa_end += 1 + fraction.bytes().take_while(u8::is_ascii_digit).count();
+    }
+    let mut end = mantissa_end;
+    if mantissa_end != 0
+        && let Some(exponent) =
+            text[mantissa_end..].strip_prefix([symbol::EXPONENT_LOWER, symbol::EXPONENT_UPPER])
+    {
+        let digits = exponent
+            .strip_prefix([symbol::PLUS, symbol::MINUS])
+            .unwrap_or(exponent);
+        let count = digits.bytes().take_while(u8::is_ascii_digit).count();
+        if count > 0 {
+            end = text.len() - digits.len() + count;
+        }
+    }
+    (mantissa_end, end)
+}
+
 /// Resolve a single literal to model units before checking the property's
 /// allowed range. Accept an optional sign and decimal exponent on the number.
 ///
@@ -51,39 +82,11 @@ pub(crate) enum Unit {
 /// A finite `f64` in model units. Returns `None` for a malformed number, an
 /// unrecognized or incompatible unit, or a nonfinite converted value.
 pub(crate) fn quantity(text: &str, unit: Unit) -> Option<f64> {
-    // Locate the end of the candidate mantissa before deciding if an `E` belongs to a unit.
-    let end = text
-        // Leave the structure of decimal points and signs to the floating-point parser.
-        .find(|ch: char| {
-            // Treat only ASCII decimal digits as part of the mantissa.
-            !ch.is_ascii_digit()
-                // Keep leading signs and decimal points in the candidate number.
-                && !matches!(ch, symbol::PLUS | symbol::MINUS | symbol::DECIMAL_POINT)
-        })
-        // A bare number consumes the whole string.
-        .unwrap_or(text.len());
-    // Start the unit at the first character beyond the candidate mantissa.
-    let mut suffix = &text[end..];
-    // Keep the mantissa as the default number unless a complete exponent follows.
-    let mut number = &text[..end];
-    // Scientific notation attaches either exponent marker directly to the mantissa.
-    if let Some(exponent) = suffix.strip_prefix([symbol::EXPONENT_LOWER, symbol::EXPONENT_UPPER]) {
-        // Skip at most one exponent sign while looking for digits.
-        let digits = exponent
-            // Both positive and negative exponents are part of the numeric literal.
-            .strip_prefix([symbol::PLUS, symbol::MINUS])
-            // Unsigned exponents start with their first digit.
-            .unwrap_or(exponent);
-        // Count only consecutive ASCII digits, leaving the next byte for the unit.
-        let count = digits.bytes().take_while(u8::is_ascii_digit).count();
-        // An exponent needs at least one digit. This also leaves `E` available as a metric prefix.
-        if count > 0 {
-            // Include the marker and optional sign in the byte offset of the exponent's end.
-            let split = text.len() - digits.len() + count;
-            // Split at the first byte after the complete exponent, including a suffix if present.
-            (number, suffix) = text.split_at(split);
-        }
-    }
+    let unsigned = text
+        .strip_prefix([symbol::PLUS, symbol::MINUS])
+        .unwrap_or(text);
+    let (_, end) = decimal_prefix(unsigned);
+    let (number, suffix) = text.split_at(text.len() - unsigned.len() + end);
     // Ignore whitespace between the number and unit and require a compatible scale.
     let scale = unit.scale(suffix.trim())?;
     // Parse the entire number, then multiply by the number of model units per authored unit.

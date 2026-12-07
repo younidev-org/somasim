@@ -1079,34 +1079,18 @@ where
     /// Reports a malformed fractional part or a nonfinite result.
     fn number(&mut self) -> Result<Option<Constant>, Diagnostic> {
         let rest = self.rest.trim_start();
-        let mut end = rest.bytes().take_while(u8::is_ascii_digit).count();
-        if rest[end..].starts_with(symbol::DECIMAL_POINT) {
-            end += 1;
-            let digits = rest[end..].bytes().take_while(u8::is_ascii_digit).count();
-            if digits == 0 {
-                return Err(self.error(
-                    "INVALID_EXPRESSION",
-                    "a decimal point requires following digits",
-                ));
-            }
-            end += digits;
+        let (mantissa_end, end) = quantity::decimal_prefix(rest);
+        if rest[..mantissa_end].ends_with(symbol::DECIMAL_POINT) {
+            return Err(self.error(
+                "INVALID_EXPRESSION",
+                "a decimal point requires following digits",
+            ));
         }
         if end == 0 {
             return Ok(None);
         }
-        if let Some(exponent) =
-            rest[end..].strip_prefix([symbol::EXPONENT_LOWER, symbol::EXPONENT_UPPER])
-        {
-            let digits = exponent
-                .strip_prefix([symbol::PLUS, symbol::MINUS])
-                .unwrap_or(exponent);
-            let count = digits.bytes().take_while(u8::is_ascii_digit).count();
-            if count > 0 {
-                end = rest.len() - digits.len() + count;
-            }
-        }
         // Keep whitespace outside the mantissa so a later parser can distinguish units and operators.
-        let (mantissa, after) = rest.split_at(end);
+        let (number, after) = rest.split_at(end);
         let suffix = after.trim_start();
         let mut dimension = Dimension::SCALAR;
         let mut scale = 1.0;
@@ -1149,7 +1133,7 @@ where
                 }
             }
         }
-        let value = mantissa.parse::<f64>().unwrap_or(f64::NAN) * scale;
+        let value = number.parse::<f64>().unwrap_or(f64::NAN) * scale;
         if !value.is_finite() {
             return Err(self.error(
                 "INVALID_EXPRESSION",
