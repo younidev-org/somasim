@@ -21,7 +21,69 @@ use somasim_model::{
 use std::{collections::HashMap, ops::Range};
 
 /// Compile-time constants keyed by the authored names available to an expression.
-pub(super) type Parameters = HashMap<String, Constant>;
+pub(super) struct Parameters {
+    values: HashMap<String, Constant>,
+    functions: Functions,
+}
+
+type Functions = HashMap<String, Function>;
+struct Function {
+    args: Vec<String>,
+    body: String,
+    span: Range<usize>,
+}
+
+fn functions(nodes: &[Node]) -> Result<Functions, Diagnostic> {
+    let mut result = HashMap::new();
+    let mut seen = HashMap::new();
+    for node in nodes.iter().filter(|n| super::keyword(n) == word::FUNCTION) {
+        let invalid = || {
+            at(
+                node,
+                "INVALID_FUNCTION",
+                "expected FUNCTION name(x, y): and one return expression",
+            )
+        };
+        let (id, args) = node.head[word::FUNCTION.len()..]
+            .trim()
+            .strip_suffix(')')
+            .and_then(|s| s.split_once('('))
+            .ok_or_else(invalid)?;
+        let id = name(node, id.trim())?;
+        super::unique(node, &mut seen, id)?;
+        if id == word::GRADIENT_CALL {
+            return Err(invalid());
+        }
+        let mut arguments = Vec::new();
+        let mut used = HashMap::new();
+        if !args.trim().is_empty() {
+            for arg in args.split(',') {
+                let arg = name(node, arg.trim())?;
+                super::unique(node, &mut used, arg)?;
+                arguments.push(arg.to_owned());
+            }
+        }
+        let [ret] = Section::body(node)? else {
+            return Err(invalid());
+        };
+        if !matches!(ret.body, crate::ast::Body::Statement) || super::keyword(ret) != word::RETURN {
+            return Err(invalid());
+        }
+        let body = ret.head[word::RETURN.len()..].trim();
+        if body.is_empty() {
+            return Err(invalid());
+        }
+        result.insert(
+            id.to_owned(),
+            Function {
+                args: arguments,
+                body: body.into(),
+                span: ret.span.clone(),
+            },
+        );
+    }
+    Ok(result)
+}
 
 /// Maximum active expression frames, including those held by referenced parameters.
 const MAX_EXPRESSION_DEPTH: usize = 128;
@@ -36,6 +98,7 @@ pub(super) struct Constant {
 }
 
 /// The inferred type remains next to the expression until its caller checks it.
+#[derive(Clone)]
 struct Typed {
     /// Operations with resolved names and canonical scale conversions.
     expr: Expr,
@@ -72,9 +135,10 @@ impl Constant {
 /// # Errors
 /// Reports malformed bindings, duplicate or missing names, cyclic or over-deep resolution, and
 /// invalid constant expressions.
-pub(super) fn parameters(node: &Node) -> Result<Parameters, Diagnostic> {
+pub(super) fn parameters(node: Option<&Node>, nodes: &[Node]) -> Result<Parameters, Diagnostic> {
     // Collect every name first so references may point at later declarations.
-    let bindings = Section::body(node)?;
+    let functions = functions(nodes)?;
+    let bindings = node.map(Section::body).transpose()?.unwrap_or_default();
     let mut declarations = HashMap::new();
     let mut spans = super::DeclarationSpans::new();
     for binding in bindings {
@@ -84,19 +148,20 @@ pub(super) fn parameters(node: &Node) -> Result<Parameters, Diagnostic> {
         declarations.insert(id, binding);
     }
     // Cache successful results and track only the active dependency path.
-    let mut values = Parameters::new();
+    let mut values = HashMap::new();
     let mut resolving = Vec::new();
     for binding in bindings {
         resolve_parameter(
             &binding.head,
             &declarations,
+            &functions,
             &mut values,
             &mut resolving,
             &binding.span,
             0,
         )?;
     }
-    Ok(values)
+    Ok(Parameters { values, functions })
 }
 
 /// Resolve and cache one parameter on demand. Pending names track the current forward dependency
@@ -118,7 +183,8 @@ pub(super) fn parameters(node: &Node) -> Result<Parameters, Diagnostic> {
 fn resolve_parameter(
     id: &str,
     declarations: &HashMap<&str, &Node>,
-    values: &mut Parameters,
+    functions: &Functions,
+    values: &mut HashMap<String, Constant>,
     resolving: &mut Vec<String>,
     span: &Range<usize>,
     depth: usize,
@@ -160,9 +226,24 @@ fn resolve_parameter(
     resolving.push(id.to_owned());
     let (text, value_span) = value(binding)?;
     // Keep active syntax frames in the depth budget across parameter boundaries.
-    let result = Parser::new(text, value_span.clone(), None, depth, &mut |id, depth| {
-        resolve_parameter(id, declarations, values, resolving, &value_span, depth)
-    })
+    let result = Parser::new(
+        text,
+        value_span.clone(),
+        None,
+        depth,
+        functions,
+        &mut |id, depth| {
+            resolve_parameter(
+                id,
+                declarations,
+                functions,
+                values,
+                resolving,
+                &value_span,
+                depth,
+            )
+        },
+    )
     .finish()?;
     let result = constant(result, value_span)?;
     // Commit only after the complete expression has folded to a finite value.
@@ -207,7 +288,7 @@ fn static_value(
     params: &Parameters,
 ) -> Result<Constant, Diagnostic> {
     let mut get = |id: &str, _depth| {
-        params.get(id).copied().ok_or_else(|| {
+        params.values.get(id).copied().ok_or_else(|| {
             Diagnostic::new(
                 "UNKNOWN_REFERENCE",
                 span.clone(),
@@ -216,7 +297,7 @@ fn static_value(
         })
     };
     constant(
-        Parser::new(text, span.clone(), None, 0, &mut get).finish()?,
+        Parser::new(text, span.clone(), None, 0, &params.functions, &mut get).finish()?,
         span,
     )
 }
@@ -373,7 +454,7 @@ pub(super) fn compile(
     expected: Option<ValueType>,
 ) -> Result<(Expr, ValueType), Diagnostic> {
     let mut get = |id: &str, _depth| {
-        params.get(id).copied().ok_or_else(|| {
+        params.values.get(id).copied().ok_or_else(|| {
             Diagnostic::new(
                 "UNKNOWN_REFERENCE",
                 span.clone(),
@@ -381,7 +462,15 @@ pub(super) fn compile(
             )
         })
     };
-    let typed = Parser::new(text, span.clone(), Some(scope), 0, &mut get).finish()?;
+    let typed = Parser::new(
+        text,
+        span.clone(),
+        Some(scope),
+        0,
+        &params.functions,
+        &mut get,
+    )
+    .finish()?;
     // Compare against a caller-supplied type only when it requests one.
     if let Some(expected) = expected
         && typed.ty != expected
@@ -406,6 +495,10 @@ struct Parser<'a, 's, 'p, F> {
     scope: Option<&'s Scope<'s>>,
     /// Resolves constants on demand during a forward-reference pass.
     parameter: &'p mut F,
+    functions: &'s Functions,
+    bindings: HashMap<&'s str, Typed>,
+    calls: Vec<&'s str>,
+    remaining: usize,
     /// Active syntax frames shared across any nested parameter parses.
     depth: usize,
 }
@@ -431,6 +524,7 @@ where
         span: Range<usize>,
         scope: Option<&'s Scope<'s>>,
         depth: usize,
+        functions: &'s Functions,
         parameter: &'p mut F,
     ) -> Self {
         Self {
@@ -438,6 +532,10 @@ where
             span,
             scope,
             parameter,
+            functions,
+            bindings: HashMap::new(),
+            calls: Vec::new(),
+            remaining: 16384,
             depth,
         }
     }
@@ -467,7 +565,7 @@ where
     ///
     /// # Errors
     /// Reports expression failures or unexpected trailing input.
-    fn finish(mut self) -> Result<Typed, Diagnostic> {
+    fn finish(&mut self) -> Result<Typed, Diagnostic> {
         let expr = self.expression(0)?;
         if !self.rest.trim().is_empty() {
             return Err(self.error(
@@ -823,10 +921,25 @@ where
         }
         // Dispatch after lexing a full name so identifiers cannot match keyword prefixes.
         let id = self.identifier()?;
+        if matches!(id, word::SELF | word::FIELD_ACCESS) && self.punct('.') {
+            let slot = self.identifier()?;
+            return self.observation(
+                if id == word::SELF {
+                    word::STATE
+                } else {
+                    word::FIELD
+                },
+                slot,
+            );
+        }
         match id {
+            word::GRADIENT_CALL if self.rest.trim_start().starts_with('(') => {
+                self.named_value(word::GRADIENT)
+            }
             // Recursive calls bypass the frame that resolves nonrecursive observations.
             word::MIN => self.minimum(),
             word::NEAREST => self.nearest(),
+            _ if id.as_bytes()[0].is_ascii_lowercase() && self.punct('(') => self.call(id),
             _ => self.named_value(id),
         }
     }
@@ -887,40 +1000,10 @@ where
                 (expr, ValueType::Scalar(Dimension::TIME))
             }
             word::STATE | word::FIELD | word::GRADIENT | word::CONTAINED => {
-                let scope = self.runtime()?;
                 self.require(symbol::OPEN_PAREN)?;
                 let arg = self.identifier()?;
                 self.require(symbol::CLOSE_PAREN)?;
-                match id {
-                    word::STATE => {
-                        let i = self.slot(
-                            scope.states.iter().map(|slot| slot.name.as_str()),
-                            arg,
-                            "state slot",
-                        )?;
-                        (Expr::State(i), scope.states[i].value_type)
-                    }
-                    word::FIELD | word::GRADIENT => {
-                        let i = self.slot(
-                            scope.fields.iter().map(|field| field.name.as_str()),
-                            arg,
-                            "field",
-                        )?;
-                        if id == word::FIELD {
-                            (Expr::Field(i), ValueType::Scalar(Dimension::CONCENTRATION))
-                        } else {
-                            (Expr::Gradient(i), ValueType::Vector)
-                        }
-                    }
-                    _ => (
-                        Expr::Contained(self.slot(
-                            scope.types.iter().copied(),
-                            arg,
-                            "agent type",
-                        )?),
-                        ValueType::Agent,
-                    ),
-                }
+                return self.observation(id, arg);
             }
             word::INSIDE => {
                 let scope = self.runtime()?;
@@ -935,6 +1018,14 @@ where
                 (Expr::Inside(target), ValueType::Bool)
             }
             _ => {
+                if let Some(bound) = self.bindings.get(id) {
+                    if !charge_argument(&bound.expr, &mut self.remaining, 0) {
+                        return Err(
+                            self.error("EXPANSION_LIMIT", "function expansion is too large")
+                        );
+                    }
+                    return Ok(bound.clone());
+                }
                 if let Some((slot, (_, ty))) = self.scope.and_then(|scope| {
                     scope
                         .locals
@@ -950,6 +1041,89 @@ where
             }
         };
         Ok(Typed { expr, ty })
+    }
+
+    fn observation(&self, id: &str, arg: &str) -> Result<Typed, Diagnostic> {
+        let scope = self.runtime()?;
+        let (expr, ty) = match id {
+            word::STATE => {
+                let i = self.slot(
+                    scope.states.iter().map(|slot| slot.name.as_str()),
+                    arg,
+                    "state slot",
+                )?;
+                (Expr::State(i), scope.states[i].value_type)
+            }
+            word::FIELD | word::GRADIENT => {
+                let i = self.slot(
+                    scope.fields.iter().map(|field| field.name.as_str()),
+                    arg,
+                    "field",
+                )?;
+                if id == word::FIELD {
+                    (Expr::Field(i), ValueType::Scalar(Dimension::CONCENTRATION))
+                } else {
+                    (Expr::Gradient(i), ValueType::Vector)
+                }
+            }
+            _ => (
+                Expr::Contained(self.slot(scope.types.iter().copied(), arg, "agent type")?),
+                ValueType::Agent,
+            ),
+        };
+        Ok(Typed { expr, ty })
+    }
+
+    // Bind typed arguments by value. The body sees only its parameters and model
+    // constants, never the calling rule's locals or implicit actor/field scope.
+    fn call(&mut self, id: &str) -> Result<Typed, Diagnostic> {
+        let (key, function) = self
+            .functions
+            .get_key_value(id)
+            .ok_or_else(|| self.error("UNKNOWN_REFERENCE", format!("unknown function {id}")))?;
+        if self.calls.contains(&id) || self.calls.len() >= 16 {
+            return Err(self.error(
+                "FUNCTION_DEPTH",
+                format!("recursive or excessively nested function {id}"),
+            ));
+        }
+        let span = self.span.clone();
+        let arity = || {
+            Diagnostic::new(
+                "FUNCTION_ARITY",
+                span.clone(),
+                format!("{id} expects {} arguments", function.args.len()),
+            )
+        };
+        let mut bindings = HashMap::new();
+        for (i, arg) in function.args.iter().enumerate() {
+            if (i > 0 && !self.punct(',')) || self.rest.trim_start().starts_with(')') {
+                return Err(arity());
+            }
+            bindings.insert(arg.as_str(), self.expression(0)?);
+        }
+        if !self.punct(')') {
+            return Err(arity());
+        }
+        let remaining = self
+            .remaining
+            .checked_sub(1)
+            .ok_or_else(|| self.error("EXPANSION_LIMIT", "too many function calls"))?;
+        let mut body = Parser::new(
+            &function.body,
+            function.span.clone(),
+            None,
+            self.depth,
+            self.functions,
+            self.parameter,
+        );
+        body.bindings = bindings;
+        body.calls = self.calls.clone();
+        body.calls.push(key);
+        body.remaining = remaining;
+        let result = body.finish()?;
+        self.remaining = body.remaining;
+        Ok(result)
     }
 
     /// Parse a minimum call. Keep its recursive operands off the stack of unrelated named values.
@@ -1350,5 +1524,20 @@ fn evaluate(expr: &Expr) -> Option<Value> {
             }
         }
         _ => None,
+    }
+}
+
+// Repeated arguments can otherwise multiply the size of the lowered tree exponentially.
+fn charge_argument(expr: &Expr, remaining: &mut usize, depth: usize) -> bool {
+    if *remaining == 0 || depth >= MAX_EXPRESSION_DEPTH {
+        return false;
+    }
+    *remaining -= 1;
+    let mut visit = |child: &Expr| charge_argument(child, remaining, depth + 1);
+    match expr {
+        Expr::Nearest(_, a) | Expr::Exists(a) | Expr::Unary(_, a) => visit(a),
+        Expr::Binary(_, a, b) => visit(a) && visit(b),
+        Expr::Vector(v) => v.iter().all(|e| visit(e)),
+        _ => true,
     }
 }

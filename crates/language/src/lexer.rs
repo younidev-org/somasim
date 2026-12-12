@@ -39,6 +39,7 @@ pub(crate) fn lex(source: &str) -> Result<Vec<Line>, Diagnostic> {
     let mut offset = 0;
     // A positive count keeps subsequent lines in the current list.
     let mut brackets = 0_usize;
+    let mut parentheses = 0_usize;
     // Retain each newline in the physical slice so byte accounting includes it.
     for raw in source.split_inclusive(symbol::NEWLINE) {
         // Anchor the current line before advancing to the next one.
@@ -78,8 +79,14 @@ pub(crate) fn lex(source: &str) -> Result<Vec<Line>, Diagnostic> {
         }
         // Retain the original content range separately from the text stored in the tree.
         let span = start + indent..start + content.len();
-        // Outside an open list, indentation establishes a fresh logical line.
-        if brackets == 0 {
+        // An indented operator continues the previous expression, never a block header.
+        let continued = lines.last().is_some_and(|line| {
+            let operators = ['+', '-', '*', '/'];
+            indent > line.indent
+                && !line.text.ends_with(':')
+                && (head.starts_with(operators) || line.text.ends_with(operators))
+        });
+        if brackets == 0 && parentheses == 0 && !continued {
             // Publish the line before scanning brackets so later lines can extend it.
             lines.push(Line {
                 // Let the parser compare the line with its enclosing block.
@@ -104,6 +111,8 @@ pub(crate) fn lex(source: &str) -> Result<Vec<Line>, Diagnostic> {
             match ch {
                 // Each opener requires its own closer before indentation resumes.
                 symbol::OPEN_BRACKET => brackets += 1,
+                symbol::OPEN_PAREN => parentheses += 1,
+                symbol::CLOSE_PAREN => parentheses = parentheses.saturating_sub(1),
                 // A closer without an opener would underflow the bracket depth.
                 symbol::CLOSE_BRACKET if brackets == 0 => {
                     // Translate the relative byte index to the original source.
@@ -124,6 +133,13 @@ pub(crate) fn lex(source: &str) -> Result<Vec<Line>, Diagnostic> {
                 _ => {}
             }
         }
+    }
+    if parentheses != 0 {
+        return Err(Diagnostic::new(
+            "INVALID_EXPRESSION",
+            source.len()..source.len(),
+            "expected a closing parenthesis",
+        ));
     }
     // An unfinished list cannot produce a complete model value.
     if brackets != 0 {

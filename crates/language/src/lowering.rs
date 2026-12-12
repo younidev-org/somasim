@@ -11,6 +11,7 @@
 
 // Lower the cell and population declarations against the known environment and types.
 mod cells;
+mod compact;
 // Flatten condition inheritance before runtime validation.
 mod condition;
 // Resolve geometry and fields before checking their references.
@@ -119,7 +120,9 @@ pub fn parse_model_with_diagnostics(source: &str) -> Result<SpannedModel, Vec<Di
     // Structural recovery must finish before model checks can rely on complete declarations.
     let nodes = parse(source)?;
     // Lower only valid trees and retain the first semantic diagnostic on failure.
-    lower(&nodes, source.len()).map_err(|diagnostic| vec![diagnostic])
+    compact::expand(nodes)
+        .and_then(|(nodes, combined)| lower(&nodes, source.len(), combined))
+        .map_err(|diagnostic| vec![diagnostic])
 }
 
 /// Check the model-wide namespace before resolving any references. Scan in authored order
@@ -169,16 +172,17 @@ fn check_declaration_names(nodes: &[Node]) -> Result<(), Diagnostic> {
 /// # Errors
 /// Returns the first invalid declaration, unsupported construct, or invalid
 /// model value encountered during lowering.
-fn lower(nodes: &[Node], source_end: usize) -> Result<SpannedModel, Diagnostic> {
+fn lower(nodes: &[Node], source_end: usize, combined: bool) -> Result<SpannedModel, Diagnostic> {
     // Use the same end-of-source offset for every missing top-level declaration.
     let singleton = |name| singleton(nodes, name, source_end);
     // Register declarations in source order before resolving typed references.
     check_declaration_names(nodes)?;
-    let params = if nodes.iter().any(|node| node.head == word::PARAMETERS) {
-        expression::parameters(singleton(word::PARAMETERS)?)?
-    } else {
-        expression::Parameters::new()
-    };
+    let bindings = nodes
+        .iter()
+        .any(|node| node.head == word::PARAMETERS)
+        .then(|| singleton(word::PARAMETERS))
+        .transpose()?;
+    let params = expression::parameters(bindings, nodes)?;
     // Resolve fields and regions first so their users can precede them in the document.
     let environment = environment(singleton(word::ENVIRONMENT)?, &params)?;
     // Treat omitted field storage as an empty namespace during reference checks.
@@ -211,7 +215,7 @@ fn lower(nodes: &[Node], source_end: usize) -> Result<SpannedModel, Diagnostic> 
         // Dispatch on the first word and leave the complete header to each lowerer.
         match keyword(node) {
             // The complete type table is already resolved.
-            word::AGENT | word::CELL => {}
+            word::AGENT | word::CELL | word::FUNCTION => {}
             // Founder settings depend on known regions and retain their cell type by name.
             word::POPULATION => {
                 // Lower placement against the resolved geometry before checking type references.
@@ -230,7 +234,11 @@ fn lower(nodes: &[Node], source_end: usize) -> Result<SpannedModel, Diagnostic> 
         }
     }
     // Keep the authored order after flattening each condition's inherited settings.
-    let conditions = condition::lower(nodes, &environment, &params)?;
+    let mut conditions = condition::lower(nodes, &environment, &params)?;
+    if combined {
+        // The single authored condition is a template, not an additional experiment.
+        conditions.remove(0);
+    }
     // Validate populations in source order against the complete type namespace.
     for (node, population) in &populations {
         // Resolve each founder type while the population's source span is still available.

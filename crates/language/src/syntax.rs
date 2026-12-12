@@ -152,6 +152,24 @@ pub mod symbol {
 /// Declaration names, property keys, and built-in source values.
 pub mod word {
     tokens!(keywords, &str;
+        /// Shared settings and named field blocks in the environment.
+        FIELDS = "Fields";
+        /// Pure expression helper with named arguments.
+        FUNCTION = "FUNCTION";
+        /// Single result expression of a mathematical function.
+        RETURN = "return";
+        /// Named choices of condition overrides.
+        FACTOR = "FACTOR";
+        /// Generate conditions from the ordered product of factors.
+        COMBINE = "Combine";
+        /// Keep the base condition unchanged for this choice.
+        DEFAULT_CHOICE = "Default";
+        /// Read or assign an actor state slot using self.name.
+        SELF = "self";
+        /// Read the local concentration using field.name.
+        FIELD_ACCESS = "field";
+        /// Local gradient of a named field.
+        GRADIENT_CALL = "gradient";
         // Parameter and base-agent declarations.
         /// Introduces the top-level block of run-wide parameter bindings.
         PARAMETERS = "PARAMETERS";

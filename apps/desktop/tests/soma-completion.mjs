@@ -41,6 +41,17 @@ try {
     assert.deepEqual(labels("CONDITION reduced:\n    For oxygen:\n        In [tissue,\n            i|]:" + declarations), ["inlet"]);
   });
 
+  await test("completes grouped declarations, members, functions and factors", () => {
+    const source = "ENVIRONMENT:\n    Fields:\n        [a, b]:\n            Resolution = 5\nPOPULATION [east, west] OF c:\n    Count = 2\nFUNCTION half(x):\n    return x / 2\nFACTOR layout:\n    center:\n        Default\n";
+    assert.deepEqual(labels(source + "CONDITION base:\n    Initial:\n        |"), ["a", "b"]);
+    assert.deepEqual(labels(source + "CONDITION base:\n    SeedPopulation |"), ["east", "west"]);
+    assert.deepEqual(labels(source + "EXPERIMENT:\n    Combine = |"), ["layout"]);
+    const actor = source + "CELL c:\n    State:\n        signal = 0 uM\n    Rule sense:\n        ";
+    assert.deepEqual(labels(actor + "self.|"), ["signal"]);
+    assert.deepEqual(labels(actor + "self.signal = field.|"), ["a", "b"]);
+    assert.ok(labels(actor + "self.signal = |").includes("half"));
+  });
+
   await test("uses shared Rust documentation for built-ins and skips commented words", () => {
     const help = describeSomaToken("Boundary = @ZeroFlux", 15);
     assert.equal(help.detail, "Selects a boundary with no transport across the domain wall.");

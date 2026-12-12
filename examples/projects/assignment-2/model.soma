@@ -10,6 +10,10 @@ PARAMETERS:
     suppression_scale = 0.2 uM
     matrix_scale = 0.2 uM
 
+FUNCTION nutrient_support(o, g):
+    return o / (10 uM + o)
+           * g / (1000 uM + g)
+
 ENVIRONMENT:
     Bounds = [-200, 200] um
 
@@ -42,65 +46,32 @@ ENVIRONMENT:
         Min = [87, 87, -13] um
         Max = [113, 113, 13] um
 
-    Field oxygen:
+    Fields:
         Resolution = resolution
-        Diffusion = 4 um2/min
+        Boundary = @ZeroFlux
         Decay = 0 1/min
-        Boundary = @ZeroFlux
 
-    Field glucose:
-        Resolution = resolution
-        Diffusion = 3 um2/min
-        Decay = 0 1/min
-        Boundary = @ZeroFlux
-
-    Field lactate:
-        Resolution = resolution
-        Diffusion = 2 um2/min
-        Decay = .0002 1/min
-        Boundary = @ZeroFlux
-
-    Field protons:
-        Resolution = resolution
-        Diffusion = 2 um2/min
-        Decay = 0 1/min
-        Boundary = @ZeroFlux
-
-    Field tgf_beta:
-        Resolution = resolution
-        Diffusion = 1 um2/min
-        Decay = .0005 1/min
-        Boundary = @ZeroFlux
-
-    Field ifn_gamma:
-        Resolution = resolution
-        Diffusion = 1 um2/min
-        Decay = .0005 1/min
-        Boundary = @ZeroFlux
-
-    Field il_10:
-        Resolution = resolution
-        Diffusion = 1 um2/min
-        Decay = .0005 1/min
-        Boundary = @ZeroFlux
-
-    Field chemokine:
-        Resolution = resolution
-        Diffusion = 2 um2/min
-        Decay = .0004 1/min
-        Boundary = @ZeroFlux
-
-    Field ecm:
-        Resolution = resolution
-        Diffusion = 0 um2/min
-        Decay = .00010 1/min
-        Boundary = @ZeroFlux
-
-    Field blockade_control:
-        Resolution = 5
-        Diffusion = 0 um2/min
-        Decay = 0 1/min
-        Boundary = @ZeroFlux
+        oxygen:
+            Diffusion = 4 um2/min
+        glucose:
+            Diffusion = 3 um2/min
+        lactate:
+            Diffusion = 2 um2/min
+            Decay = .0002 1/min
+        protons:
+            Diffusion = 2 um2/min
+        [tgf_beta, ifn_gamma, il_10]:
+            Diffusion = 1 um2/min
+            Decay = .0005 1/min
+        chemokine:
+            Diffusion = 2 um2/min
+            Decay = .0004 1/min
+        ecm:
+            Diffusion = 0 um2/min
+            Decay = .00010 1/min
+        blockade_control:
+            Resolution = 5
+            Diffusion = 0 um2/min
 
 CELL cancer:
     Diameter = 8 um
@@ -125,19 +96,20 @@ CELL cytotoxic_t:
     State:
         exhaustion = 0
     Rule seek:
-        Move 1.1 um / (1 + Field(ecm) / matrix_scale) Along Gradient(chemokine)
+        Move 1.1 um / (1 + field.ecm / matrix_scale) Along Gradient(chemokine)
     Rule contact:
         Observe:
             target = Nearest(cancer, 9 um)
-            blockade = Field(blockade_control) / 1 uM
-            resources = Field(oxygen) / (10 uM + Field(oxygen)) * Field(glucose) / (1000 uM + Field(glucose))
-            suppression = 1 / (1 + (Field(tgf_beta) + Field(il_10)) / suppression_scale)
-            activity = 0.8 * (1 - State(exhaustion)) * resources * suppression * (1 - pd_l1 * pd_1 * (1 - blockade))
+            blockade = field.blockade_control / 1 uM
+            resources = nutrient_support(field.oxygen, field.glucose)
+            suppression = 1 / (1 + (field.tgf_beta + field.il_10) / suppression_scale)
+            activity = 0.8 * (1 - self.exhaustion) * resources * suppression
+                     * (1 - pd_l1 * pd_1 * (1 - blockade))
         When target exists:
             Rate hit_rate * recognition * activity:
                 Remove target
                 Release 0.001 fmol Of ifn_gamma
-            Set State(exhaustion) = Min(0.8, State(exhaustion) + 0.001)
+            self.exhaustion = Min(0.8, self.exhaustion + 0.001)
     FieldRule oxygen:
         Consume = 0.001 uM/min
     FieldRule glucose:
@@ -149,17 +121,17 @@ CELL macrophage:
         mode = 0
     Rule polarize:
         Observe:
-            stimulus = Field(tgf_beta) + Field(il_10) - Field(ifn_gamma)
-        When State(mode) != 2 And stimulus > 0.12 uM:
+            stimulus = field.tgf_beta + field.il_10 - field.ifn_gamma
+        When self.mode != 2 And stimulus > 0.12 uM:
             Rate 0.08 1/h:
-                Set State(mode) = 2
-        When State(mode) != 1 And Field(ifn_gamma) > 0.05 uM And stimulus <= 0.12 uM:
+                self.mode = 2
+        When self.mode != 1 And field.ifn_gamma > 0.05 uM And stimulus <= 0.12 uM:
             Rate 0.08 1/h:
-                Set State(mode) = 1
+                self.mode = 1
     Rule secretion:
-        When State(mode) == 1:
+        When self.mode == 1:
             Release 0.0004 fmol Of chemokine
-        When State(mode) == 2:
+        When self.mode == 2:
             Release 0.00025 fmol Of tgf_beta
             Release 0.00025 fmol Of il_10
     FieldRule oxygen:
@@ -180,10 +152,12 @@ CELL fibroblast:
     State:
         activation = 0
     Rule respond:
-        Set State(activation) = State(activation) + 0.008 * Field(tgf_beta) / (0.1 uM + Field(tgf_beta)) * (1 - State(activation)) - 0.002 * State(activation)
+        self.activation = self.activation
+                + 0.008 * field.tgf_beta / (0.1 uM + field.tgf_beta) * (1 - self.activation)
+                - 0.002 * self.activation
     Rule remodel:
-        When State(activation) >= 0.3 And Field(ecm) < 1 uM:
-            Release 0.0008 fmol * (1 - Field(ecm) / 1 uM) Of ecm
+        When self.activation >= 0.3 And field.ecm < 1 uM:
+            Release 0.0008 fmol * (1 - field.ecm / 1 uM) Of ecm
     FieldRule oxygen:
         Consume = 0.001 uM/min
     FieldRule glucose:
@@ -222,22 +196,7 @@ POPULATION protumor_tams OF protumor_macrophage:
     Center = [0, 0, 0] um
     Radius = 108 um
 
-POPULATION cafs_east OF fibroblast:
-    Count = 20
-    Center = [0, 0, 0] um
-    Radius = 108 um
-
-POPULATION cafs_west OF fibroblast:
-    Count = 20
-    Center = [0, 0, 0] um
-    Radius = 108 um
-
-POPULATION cafs_north OF fibroblast:
-    Count = 20
-    Center = [0, 0, 0] um
-    Radius = 108 um
-
-POPULATION cafs_south OF fibroblast:
+POPULATION [cafs_east, cafs_west, cafs_north, cafs_south] OF fibroblast:
     Count = 20
     Center = [0, 0, 0] um
     Radius = 108 um
@@ -248,72 +207,52 @@ EXPERIMENT:
     TimeStep = dt
     Steps = 2016
     SnapshotInterval = 72
+    Combine = layout * treatment
 
-CONDITION baseline_untreated:
+CONDITION base:
+    Initial:
+        oxygen = 40 uM
+        glucose = 5000 uM
+        protons = .03981 uM
+        ecm = .20 uM
+        [lactate, tgf_beta, ifn_gamma, il_10, chemokine, blockade_control] = 0 uM
     For oxygen:
-        Initial = 40 uM
         In [vessel_sw, vessel_nw, vessel_se, vessel_ne]:
             Source = 0.06 uM/min
     For glucose:
-        Initial = 5000 uM
         In [vessel_sw, vessel_nw, vessel_se, vessel_ne]:
             Source = 4 uM/min
-    For lactate:
-        Initial = 0 uM
-    For protons:
-        Initial = .03981 uM
-    For tgf_beta:
-        Initial = 0 uM
-    For ifn_gamma:
-        Initial = 0 uM
-    For il_10:
-        Initial = 0 uM
-    For chemokine:
-        Initial = 0 uM
-    For ecm:
-        Initial = .20 uM
-    For blockade_control:
-        Initial = 0 uM
 
-CONDITION baseline_blockade EXTENDS baseline_untreated:
-    For blockade_control:
-        Initial = 0.5 uM
+FACTOR layout:
+    baseline:
+        Default
+    cd8_exclusion:
+        SeedPopulation cd8_cells:
+            Center = [-46, 0, 0] um
+            Radius = 44 um
+    tam_clustering:
+        SeedPopulation protumor_tams:
+            Center = [111, 0, 0] um
+            Radius = 8 um
+    caf_clustering:
+        SeedPopulation cafs_east:
+            Center = [111, 0, 0] um
+            Radius = 8 um
+        SeedPopulation cafs_west:
+            Center = [-111, 0, 0] um
+            Radius = 8 um
+        SeedPopulation cafs_north:
+            Center = [0, 111, 0] um
+            Radius = 8 um
+        SeedPopulation cafs_south:
+            Center = [0, -111, 0] um
+            Radius = 8 um
 
-CONDITION cd8_exclusion_untreated EXTENDS baseline_untreated:
-    SeedPopulation cd8_cells:
-        Center = [-46, 0, 0] um
-        Radius = 44 um
-
-CONDITION cd8_exclusion_blockade EXTENDS cd8_exclusion_untreated:
-    For blockade_control:
-        Initial = 0.5 uM
-
-CONDITION tam_clustering_untreated EXTENDS baseline_untreated:
-    SeedPopulation protumor_tams:
-        Center = [111, 0, 0] um
-        Radius = 8 um
-
-CONDITION tam_clustering_blockade EXTENDS tam_clustering_untreated:
-    For blockade_control:
-        Initial = 0.5 uM
-
-CONDITION caf_clustering_untreated EXTENDS baseline_untreated:
-    SeedPopulation cafs_east:
-        Center = [111, 0, 0] um
-        Radius = 8 um
-    SeedPopulation cafs_west:
-        Center = [-111, 0, 0] um
-        Radius = 8 um
-    SeedPopulation cafs_north:
-        Center = [0, 111, 0] um
-        Radius = 8 um
-    SeedPopulation cafs_south:
-        Center = [0, -111, 0] um
-        Radius = 8 um
-
-CONDITION caf_clustering_blockade EXTENDS caf_clustering_untreated:
-    For blockade_control:
-        Initial = 0.5 uM
+FACTOR treatment:
+    untreated:
+        Default
+    blockade:
+        blockade_control = 0.5 uM
 
 MEASUREMENTS:
     Count cancer In Environment

@@ -28,7 +28,7 @@ const comment = word("COMMENT");
 const endArgument = word("CLOSE_PAREN");
 const helpBySpelling = new Map([...tokens.values()].map(item => [item.label, item.detail]));
 
-export const somaCompletionTriggers = [word("BUILTIN_PREFIX"), argument, open, comma, word("SPACE")];
+export const somaCompletionTriggers = [word("DECIMAL_POINT"), word("BUILTIN_PREFIX"), argument, open, comma, word("SPACE")];
 
 type Kind = "block" | "property" | "keyword" | "reference" | "function" | "value";
 
@@ -46,17 +46,19 @@ const keywords = (...keys: string[]): Entry[] => keys.map(key => [key, "keyword"
 const values = (...keys: string[]): Entry[] => keys.map(key => [key, "value"]);
 const functions = (...keys: string[]): Entry[] => keys.map(key => [key, "function", argument]);
 
-const root = [...blocks("PARAMETERS", "ENVIRONMENT", "EXPERIMENT", "MEASUREMENTS"), ...named("CELL", "AGENT", "POPULATION", "CONDITION")];
+const root = [...blocks("PARAMETERS", "ENVIRONMENT", "EXPERIMENT", "MEASUREMENTS"), ...named("CELL", "AGENT", "POPULATION", "CONDITION", "FUNCTION", "FACTOR")];
 const agent = [...property("DIAMETER", "MOVEMENT_PER_STEP", "ABSTRACT"), ...blocks("STATE"), ...named("RULE", "OVERRIDE")];
-const actions = [...keywords("SET", "TAKE", "RELEASE", "CAPTURE", "CREATE", "MOVE", "REMOVE"), ["RUPTURE", "keyword"] as Entry];
+const actions: Entry[] = [["SELF", "reference", "."], ...keywords("SET", "TAKE", "RELEASE", "CAPTURE", "CREATE", "MOVE", "REMOVE"), ["RUPTURE", "keyword"] as Entry];
 const guarded = [...keywords("WHEN"), ...actions];
 const rule = [...guarded, ...keywords("CHANCE", "RATE")];
 const expression = [...values("TRUE", "FALSE"), ...functions("MIN")];
-const observation = [...expression, ...keywords("NOT"), ...values("AGE", "TIME_STEP"), ...functions("STATE", "FIELD", "GRADIENT", "NEAREST", "CONTAINED", "INSIDE")];
+const observation: Entry[] = [["SELF", "reference", "."], ["FIELD_ACCESS", "reference", "."], ...expression, ...keywords("NOT"), ...values("AGE", "TIME_STEP"), ...functions("STATE", "FIELD", "GRADIENT", "NEAREST", "CONTAINED", "INSIDE")];
 
 // Keep the offered forms aligned with the lowerer. Reserved grammar features such as Delivery stay out.
 const body = new Map<string, Entry[]>(Object.entries({
-  ENVIRONMENT: [...property("BOUNDS"), ...named("FIELD", "REGION")],
+  ENVIRONMENT: [...property("BOUNDS"), ...blocks("FIELDS"), ...named("FIELD", "REGION")],
+  FUNCTION: keywords("RETURN"),
+  FIELDS: property("RESOLUTION", "DIFFUSION", "DECAY", "BOUNDARY"),
   FIELD: property("RESOLUTION", "DIFFUSION", "DECAY", "BOUNDARY"),
   BOX: property("MIN", "MAX"),
   SPHERE: property("CENTER", "RADIUS"),
@@ -64,9 +66,9 @@ const body = new Map<string, Entry[]>(Object.entries({
   CELL: [...agent, ...property("GROWTH", "DIVIDE_AT"), ...blocks("DIVISION", "CHEMOTAXIS", "INTERACTION", "DIVISION_TRANSITION"), ...named("FIELD_RULE", "FIELD_HAZARD")],
   AGENT: agent,
   POPULATION: property("COUNT", "CENTER", "RADIUS", "REGION"),
-  EXPERIMENT: [...property("SEED", "THREADS", "STEPS", "TIME_STEP", "SNAPSHOT_INTERVAL", "SNAPSHOT_CONTACTS"), ...blocks("SPHERICAL_MECHANICS")],
+  EXPERIMENT: [...property("COMBINE", "SEED", "THREADS", "STEPS", "TIME_STEP", "SNAPSHOT_INTERVAL", "SNAPSHOT_CONTACTS"), ...blocks("SPHERICAL_MECHANICS")],
   SPHERICAL_MECHANICS: property("INTERACTION_MARGIN", "MAX_DISPLACEMENT"),
-  CONDITION: named("FOR", "SEED_POPULATION"),
+  CONDITION: [...blocks("INITIAL"), ...named("FOR", "SEED_POPULATION")],
   FOR: [...property("INITIAL", "BOUNDARY"), ...named("IN")],
   IN: property("INITIAL", "SOURCE"),
   SEED_POPULATION: property("CENTER", "RADIUS"),
@@ -128,6 +130,19 @@ function collectSource(lines: string[], row: number, before: string) {
     if (text.endsWith(colon)) {
       const scope = scopeFor(text, indent, index);
       const [key, name, clause, parent] = text.slice(0, -colon.length).trimEnd().split(/\s+/);
+      const header = text.slice(0, -colon.length).trimEnd();
+      if (scopes.at(-1)?.key === word("FIELDS")) {
+        scope.key = word("FIELD");
+        if (key !== word("FIELD")) {
+          for (const id of header.match(/[a-z][a-z0-9_-]*/g) ?? []) record(declarations, scope.key, id);
+        }
+      }
+      if ([word("FIELD"), word("POPULATION")].includes(key) && name.startsWith(open)) {
+        const group = header.split(open)[1]?.split(close)[0];
+        for (const id of group.split(comma)) record(declarations, key, id.trim());
+      }
+      if (key === word("FUNCTION") && name) record(declarations, key, name.split(argument)[0]);
+      if (key === word("FACTOR") && name) record(declarations, key, name);
       if (name && identifierAtStart.exec(name)?.[0] === name
         && (typeWords.has(key) || [word("CONDITION"), word("POPULATION"), word("FIELD"), word("REGION")].includes(key))) {
         record(declarations, typeWords.has(key) ? word("CELL") : key, name);
@@ -215,6 +230,13 @@ function candidates(context: ReturnType<typeof collectSource>): SomaSuggestion[]
   const conditions = () => names("CONDITION", "Declared condition").filter(item => item.label !== second);
   const populations = () => names("POPULATION", "Founder population");
 
+  if (text.endsWith("field.")) return fields();
+  if (text.endsWith("self.")) return references(stateNames, "Agent state");
+  if (first === word("COMBINE") && text.includes(equals)) return names("FACTOR", "Experimental factor");
+  if (parent === word("INITIAL") && !text.includes(equals)) return fields();
+  if (!text && cursor.at(-2)?.key === word("FACTOR")) {
+    return [...staticSuggestions([...values("DEFAULT_CHOICE"), ...blocks("INITIAL"), ...named("FOR", "SEED_POPULATION")]), ...fields()];
+  }
   if (first === word("CONDITION") && second) {
     if (third === word("EXTENDS")) return conditions();
     if (!third) return staticSuggestions(keywords("EXTENDS"));
@@ -247,7 +269,7 @@ function candidates(context: ReturnType<typeof collectSource>): SomaSuggestion[]
   if (args > text.lastIndexOf(endArgument)) {
     const query = text.slice(0, args).match(/[A-Za-z]+$/)?.[0];
     if (query === word("STATE")) return references(stateNames, "Agent state");
-    if (query === word("FIELD") || query === word("GRADIENT")) return fields();
+    if (query === word("FIELD") || query === word("GRADIENT") || query === word("GRADIENT_CALL")) return fields();
     if (query === word("CONTENTS") || query === word("CONTAINED") || query === word("INSIDE")) return types();
     if (query === word("NEAREST")) {
       const selector = text.slice(args + argument.length).trimStart();
@@ -257,7 +279,7 @@ function candidates(context: ReturnType<typeof collectSource>): SomaSuggestion[]
   }
 
   if (text.includes(equals)) {
-    if (parent === word("FIELD") && first === word("BOUNDARY")) return staticSuggestions(values("FIXED_CONCENTRATION", "ZERO_FLUX"));
+    if ((parent === word("FIELD") || parent === word("FIELDS")) && first === word("BOUNDARY")) return staticSuggestions(values("FIXED_CONCENTRATION", "ZERO_FLUX"));
     if (first === word("REGION") && parent === word("POPULATION")) return regions();
     if (first === word("FIELD") && parent === word("CHEMOTAXIS")) return fields();
     if (["TARGET_TYPE", "TARGET_TYPES", "DAUGHTER_TYPE"].map(word).includes(first)) return types();
@@ -273,8 +295,9 @@ function candidates(context: ReturnType<typeof collectSource>): SomaSuggestion[]
     if (parent === word("WHEN") && cursor.some(scope => scope.key === word("CHANCE") || scope.key === word("RATE"))) return staticSuggestions(guarded);
     return staticSuggestions(body.get(parent) ?? []);
   }
-  if (text.includes(equals) || isRule || parts.includes(word("WHERE"))) {
+  if (text.includes(equals) || isRule || first === word("RETURN") || parts.includes(word("WHERE"))) {
     return [...staticSuggestions(isRule || parent === word("MEASUREMENTS") ? observation : expression),
+      ...names("FUNCTION", "Model function").map(item => ({ ...item, insert: item.label + argument })),
       ...names("PARAMETERS", "Model parameter"), ...references(localNames, "Rule observation")];
   }
   return [];

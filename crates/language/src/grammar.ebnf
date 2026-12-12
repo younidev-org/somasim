@@ -1,23 +1,31 @@
 (* Soma syntax contract for implementation. See ../README.md for semantic constraints.
    Newlines and indentation inside bracketed values are ignored, including before the closing
    bracket. Commas separate list entries, and a final comma is not permitted.
-   NEWLINE, INDENT and DEDENT are structural tokens produced by the future lexer.
+   An open parenthesis also continues a line. An indented arithmetic operator
+   can continue an expression, as can an indented operand after an operator.
+   NEWLINE, INDENT and DEDENT are structural tokens.
    Each block begins on a new logical line and contains one or more indented items.
    EBNF describes spelling and nesting. Semantic validation requires one ENVIRONMENT
    and EXPERIMENT, resolves declarations, checks units, and enforces required properties.
    Model-level names share one namespace across declaration kinds.
    This contract includes mechanisms awaiting engine implementation. *)
 document       = { declaration } ;
-declaration    = parameters | environment | agent | cell | population | experiment | condition | measurements ;
+declaration    = function | factor | parameters | environment | agent | cell | population | experiment | condition | measurements ;
+names          = name | "[", name, { ",", name }, "]" ;
+function       = "FUNCTION", name, "(", [ name, { ",", name } ], ")", ":", NEWLINE,
+                 INDENT, "return", expression, NEWLINE, DEDENT ;
+call           = name, "(", [ expression, { ",", expression } ], ")" ;
 parameters     = "PARAMETERS", ":", NEWLINE, INDENT, { binding }, DEDENT ;
 binding        = name, "=", expression, NEWLINE ;
 agent          = "AGENT", name, [ "EXTENDS", name ], ":", NEWLINE, INDENT, { agent_item }, DEDENT ;
 agent_item     = ("Diameter" | "MovementPerStep"), "=", expression, NEWLINE
                | state | rule | "Abstract", "=", boolean, NEWLINE ;
 
-environment    = "ENVIRONMENT", ":", NEWLINE, INDENT, { bounds | field | region }, DEDENT ;
+environment    = "ENVIRONMENT", ":", NEWLINE, INDENT, { bounds | field | fields | region }, DEDENT ;
 bounds         = "Bounds", "=", pair, length, NEWLINE ;
-field          = "Field", name, ":", NEWLINE, INDENT, { field_item }, DEDENT ;
+fields         = "Fields", ":", NEWLINE, INDENT, { field_item | field_group }, DEDENT ;
+field_group    = [ "Field" ], names, ":", NEWLINE, INDENT, { field_item }, DEDENT ;
+field          = "Field", names, ":", NEWLINE, INDENT, { field_item }, DEDENT ;
 field_item     = "Resolution", "=", expression, NEWLINE
                | "Diffusion", "=", expression, NEWLINE
                | "Decay", "=", expression, NEWLINE
@@ -51,7 +59,7 @@ statement      = action, NEWLINE
 guarded_body   = guarded_item, { guarded_item } ;
 guarded_item   = action, NEWLINE
                | "When", expression, ":", NEWLINE, INDENT, guarded_body, DEDENT ;
-action         = "Set", state_access, "=", expression
+action         = ("Set", state_access | "self", ".", name), "=", expression
                | "Take", expression, "From", name, [ "Into", state_access ]
                | "Release", expression, [ "Of", name ]
                | "Capture", name
@@ -84,12 +92,13 @@ division_transition = "DivisionTransition", ":", NEWLINE, INDENT,
                  "DaughterType", "=", name, NEWLINE,
                  "Probability", "=", expression, NEWLINE, DEDENT ;
 
-population     = "POPULATION", name, "OF", name, ":", NEWLINE, INDENT, { population_item }, DEDENT ;
+population     = "POPULATION", names, "OF", name, ":", NEWLINE, INDENT, { population_item }, DEDENT ;
 population_item = "Region", "=", name, NEWLINE
                 | "Count", "=", expression, NEWLINE | sphere_item ;
 
 experiment     = "EXPERIMENT", ":", NEWLINE, INDENT, { experiment_item }, DEDENT ;
 experiment_item = ("Seed" | "Threads" | "Steps" | "SnapshotInterval"), "=", expression, NEWLINE
+                | "Combine", "=", name, { "*", name }, NEWLINE
                 | "TimeStep", "=", expression, NEWLINE
                 | "SnapshotContacts", "=", expression, NEWLINE
                 | mechanics | delivery | schedule | recruitment ;
@@ -115,7 +124,12 @@ recruitment_item = ("Population" | "In"), "=", name, NEWLINE
                  | ("Start" | "End" | "Interval"), "=", expression, NEWLINE
                  | "Count", "=", expression, NEWLINE ;
 
-condition      = "CONDITION", name, [ "EXTENDS", name ], ":", NEWLINE, INDENT, { field_supply | apply_schedule | seed_override | disable }, DEDENT ;
+factor         = "FACTOR", name, ":", NEWLINE, INDENT, choice, { choice }, DEDENT ;
+choice         = name, ":", NEWLINE, INDENT, ("Default", NEWLINE |
+                 { initial_entry | initial | field_supply | seed_override }), DEDENT ;
+initial        = "Initial", ":", NEWLINE, INDENT, initial_entry, { initial_entry }, DEDENT ;
+initial_entry  = names, "=", expression, NEWLINE ;
+condition      = "CONDITION", name, [ "EXTENDS", name ], ":", NEWLINE, INDENT, { initial | field_supply | apply_schedule | seed_override | disable }, DEDENT ;
 field_supply   = "For", name, ":", NEWLINE, INDENT, { supply_item }, DEDENT ;
 supply_item    = ("Initial" | "Boundary"), "=", expression, NEWLINE | regional_supply ;
 regional_supply = "In", (name | region_list), ":", NEWLINE, INDENT, { regional_item }, DEDENT ;
@@ -156,14 +170,14 @@ comparison     = sum, [ ("==" | "!=" | "<" | "<=" | ">" | ">="), sum | "exists" 
 sum            = product, { ("+" | "-"), product } ;
 product        = unary, { ("*" | "/"), unary } ;
 unary          = ("+" | "-"), unary | primary ;
-primary        = quantity | boolean | name | state_access | field_access
+primary        = quantity | boolean | call | name | state_access | field_access
                | query | list | "Age" | "TimeStep" | "(", expression, ")" ;
-state_access   = "State", "(", name, ")" ;
-field_access   = "Field", "(", name, ")" ;
+state_access   = "State", "(", name, ")" | "self", ".", name ;
+field_access   = "Field", "(", name, ")" | "field", ".", name ;
 query          = "Nearest", "(", (name | list), ",", expression, ")"
                | "Contained", "(", name, ")"
                | "Inside", "(", [ name ], ")"
-               | "Gradient", "(", name, ")"
+               | ("Gradient" | "gradient"), "(", name, ")"
                | "Min", "(", expression, ",", expression, ")" ;
 list           = "[", [ expression, { ",", expression } ], "]" ;
 boolean        = "true" | "false" ;

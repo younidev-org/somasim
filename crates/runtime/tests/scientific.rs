@@ -843,11 +843,12 @@ fn assignment_2_conditions_preserve_matching_founders() {
         &source.replace("SeedPopulation cd8_cells:", "SeedPopulation missing:"),
         "unknown seed population missing",
     );
+    // Target the override independently of how deeply its factor is indented.
+    let (before, placement) = source.split_once("SeedPopulation cd8_cells:").unwrap();
+    let invalid = placement.replacen("[-46, 0, 0]", "[150, 0, 0]", 1);
+    assert_ne!(placement, invalid);
     rejects_soma(
-        &source.replace(
-            "Center = [-46, 0, 0] um\n        Radius",
-            "Center = [150, 0, 0] um\n        Radius",
-        ),
+        &format!("{before}SeedPopulation cd8_cells:{invalid}"),
         "the seeded sphere plus cell radius must fit",
     );
 }

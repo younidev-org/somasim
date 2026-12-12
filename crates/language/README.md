@@ -28,6 +28,21 @@ This reference lists the syntax accepted by the standalone `.soma` model loader.
 | `CONDITION supplied:` | Top level, one or more | Named scenario with field supply and optional seed placement overrides. The first declared condition is the default. |
 | `MEASUREMENTS:` | Top level | Optional named counts and field means evaluated at each saved snapshot, in source order. |
 
+### Compact forms
+
+See [Writing shorter models](../../docs/guides/soma-language.md#writing-shorter-models) for worked fragments. The existing long forms remain valid.
+
+| Form | Meaning |
+| --- | --- |
+| `Fields:` in `ENVIRONMENT` | Share grid properties among nested field blocks. A field's explicit values take precedence. Defaults stay inside this block. |
+| `Field [a, b]:` or `POPULATION [east, west] OF cell_type:` | Declare independent fields or populations in list order. All properties, including each population's count, apply to each name. |
+| `Initial:` in a condition | Assign concentrations by field name or list. A separate `For` block may add regional settings or boundary values for the same field. Assign each initial value once. |
+| Line continuation | Use parentheses across lines, or indent a continuation starting with or following `+`, `-`, `*` or `/`. Use spaces around subtraction. |
+| `field.x`, `self.y`, `self.y = value` | Equivalent to `Field(x)`, `State(y)`, and `Set State(y) = value`. The usual observation and state update rules apply. `gradient(x)` aliases `Gradient(x)`. |
+| `FUNCTION f(x, y):` | One indented `return` expression. Arguments shadow model parameters. Helper bodies are type-checked and expanded at each call. Pass runtime values explicitly. Calls may nest up to 16 levels. Recursion is rejected. |
+| `FACTOR name:` | Each named choice contains condition overrides, direct initial assignments, or just `Default` to inherit all settings. |
+| `Combine = layout * treatment` in `EXPERIMENT` | Use exactly one base `CONDITION` and every factor once. Generate up to 1,024 conditions in product order, with the rightmost choice varying fastest. The first generated condition is the default. Names join with underscores and must be unique valid identifiers. Conflicting field or seed overrides are errors. |
+
 ### Type inheritance
 
 | Form | Behavior |

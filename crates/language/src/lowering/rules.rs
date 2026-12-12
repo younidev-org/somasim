@@ -876,11 +876,14 @@ impl RuleBody<'_> {
         };
         let state = |text: &str| {
             let id = text
-                .strip_prefix(word::STATE)
-                .map(str::trim_start)
-                .and_then(|text| text.strip_prefix(symbol::OPEN_PAREN))
-                .and_then(|text| text.strip_suffix(symbol::CLOSE_PAREN))
-                .ok_or_else(|| at(node, "INVALID_ACTION", "expected State(name)"))?
+                .strip_prefix("self.")
+                .or_else(|| {
+                    text.strip_prefix(word::STATE)
+                        .map(str::trim_start)
+                        .and_then(|text| text.strip_prefix(symbol::OPEN_PAREN))
+                        .and_then(|text| text.strip_suffix(symbol::CLOSE_PAREN))
+                })
+                .ok_or_else(|| at(node, "INVALID_ACTION", "expected self.name or State(name)"))?
                 .trim();
             lookup(
                 node,
@@ -889,9 +892,10 @@ impl RuleBody<'_> {
                 "state slot",
             )
         };
-        if head == word::SET {
+        let member = node.head.starts_with("self.");
+        if head == word::SET || member {
             let (text, span) = value(node)?;
-            let slot = state(arguments)?;
+            let slot = state(if member { &node.head } else { arguments })?;
             let (value, _) = expression::compile(
                 text,
                 span,

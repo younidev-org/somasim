@@ -120,6 +120,71 @@ Use `EXTENDS` to vary one part of a scenario. In the example, `unsupplied` inher
 
 When several regions use the same settings, use `In [inlet_north, inlet_south]:` under the field's `For` block. Declare each region before or elsewhere in the model and list it at most once per field in each condition. Inherited regional entries keep their position and only the listed properties change. New entries append in source order. [Eight-condition example](../../examples/projects/assignment-2/model.soma)
 
+## Writing shorter models
+
+[Assignment 2](../../examples/projects/assignment-2/model.soma) uses shared field settings and two experimental factors. The following excerpts illustrate the same syntax. Inside `ENVIRONMENT`, write common grid settings once and override them inside a field.
+
+```soma
+    Fields:
+        Resolution = 17
+        Boundary = @ZeroFlux
+        Decay = 0 1/min
+
+        oxygen:
+            Diffusion = 4 um2/min
+        [tgf_beta, ifn_gamma, il_10]:
+            Diffusion = 1 um2/min
+            Decay = .0005 1/min
+```
+
+The three grouped fields have separate grids. The same list notation on `POPULATION [east, west] OF fibroblast:` gives each population its own identity and placement settings. A count of 20 creates 40 founders across the two populations.
+
+Define a helper at the top level and pass observations into it. Soma checks the units of the arguments each time you call it. Adding a time to a concentration inside this helper would fail validation.
+
+```soma
+FUNCTION saturation(x, k):
+    return x / (k + x)
+```
+
+Inside a cell with a dimensionless state slot named `response`, a rule can use the helper across lines.
+
+```soma
+    Rule sense:
+        self.response = 0.9 * self.response
+                      + 0.1 * saturation(field.oxygen, 10 uM)
+```
+
+For a comparison, put common initial values in one condition. Each factor choice changes only the settings it names. Here the experiment combines two starting layouts with two oxygen levels.
+
+```soma
+CONDITION base:
+    Initial:
+        oxygen = 40 uM
+        [tgf_beta, ifn_gamma, il_10] = 0 uM
+
+FACTOR layout:
+    original:
+        Default
+    shifted:
+        SeedPopulation east:
+            Center = [12, 0, 0] um
+
+FACTOR supply:
+    normal:
+        Default
+    low:
+        oxygen = 5 uM
+
+EXPERIMENT:
+    Seed = 42
+    TimeStep = 1 min
+    Steps = 120
+    SnapshotInterval = 2
+    Combine = layout * supply
+```
+
+Studio lists `original_normal`, `original_low`, `shifted_normal`, and `shifted_low` in that order. The base supplies their common settings and stays out of the list. Use the generated names with the CLI's `--condition` option.
+
 ## Measurements
 
 | Measurement in the example | What you get |
