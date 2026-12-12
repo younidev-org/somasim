@@ -7,7 +7,7 @@ mod title_bar;
 use anyhow::{Context, Result, ensure};
 use serde::Serialize;
 use somasim_project::{EXTENSION, Project};
-use somasim_runtime::{Frame, ModelInput, Record, Results, Run, RunOptions, WorkerRequest};
+use somasim_runtime::{ModelInput, Record, Run, RunOptions, WorkerRequest};
 use std::{
     fs,
     io::Write,
@@ -26,7 +26,7 @@ mod files;
 mod playback;
 mod screenshot;
 use files::{choose_path, copy_exports};
-use playback::{playback_assets, playback_dataset};
+use playback::{playback_assets, playback_dataset, results, snapshot};
 use screenshot::save_screenshot;
 
 use authoring::{preview_model, validate_model};
@@ -279,20 +279,6 @@ fn inspect(path: PathBuf) -> Ipc<Inspection> {
 #[tauri::command]
 fn stop(path: PathBuf) -> Ipc<()> {
     ipc(Run::open(&path).and_then(|run| run.stop()))
-}
-
-/// Load the completed run index for playback. The runtime gates this call on success so the
-/// timeline receives the finalized set of snapshots.
-#[tauri::command]
-fn results(path: PathBuf) -> Ipc<Results> {
-    ipc(Run::open(&path).and_then(|run| run.results()))
-}
-
-/// Load the frame for an exact saved step from the run index. Pass a listed step rather than
-/// the timeline slider position because the sampling interval can skip steps.
-#[tauri::command]
-fn snapshot(path: PathBuf, step: u32) -> Ipc<Frame> {
-    ipc(Run::open(&path).and_then(|run| run.frame(step)))
 }
 
 /// Open the completed run’s export folder with the platform file manager. The runtime selects

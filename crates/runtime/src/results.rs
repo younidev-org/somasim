@@ -71,6 +71,30 @@ pub struct Frame {
     pub agents: Vec<crate::authored::AgentDetails>,
 }
 
+impl Frame {
+    /// Count free cells in declaration order for both export and historical JSON playback.
+    /// Reject cells that cannot be assigned to a displayed population.
+    pub(super) fn population_counts(
+        &self,
+        population_count: usize,
+    ) -> Result<(Vec<usize>, Vec<usize>)> {
+        let step = self.step;
+        let mut counts = vec![0; population_count];
+        let mut arrested = counts.clone();
+        for cell in &self.cells {
+            ensure!(
+                cell.population < counts.len()
+                    && cell.diameter_um > 0.0
+                    && cell.diameter_um.is_finite(),
+                "invalid cell at step {step}"
+            );
+            counts[cell.population] += 1;
+            arrested[cell.population] += usize::from(cell.arrested);
+        }
+        Ok((counts, arrested))
+    }
+}
+
 /// Counts and field summary for one frame.
 #[derive(Debug, Deserialize, Serialize)]
 pub struct Snapshot {
@@ -119,7 +143,28 @@ pub struct Results {
     pub measurements: Vec<MeasurementSeries>,
 }
 
+/// Check legacy and named concentration ranges at both ends of the archive boundary.
+fn validate_ranges<'a>(step: u32, ranges: impl Iterator<Item = &'a [f64; 2]>) -> Result<()> {
+    for &[min, max] in ranges {
+        ensure!(
+            min >= 0.0 && max >= min && max.is_finite(),
+            "invalid field concentration range at step {step}"
+        );
+    }
+    Ok(())
+}
+
 impl Results {
+    /// Look up a published step in the validated, strictly ordered timeline.
+    pub(super) fn snapshot(&self, step: u32) -> Result<&Snapshot> {
+        let index = self
+            .snapshots
+            .binary_search_by_key(&step, |entry| entry.step)
+            .ok()
+            .with_context(|| format!("unknown snapshot step {step}"))?;
+        Ok(&self.snapshots[index])
+    }
+
     /// Reopen a finalized index after identifying its result format. Keep both passes
     /// on the same bytes so a changed file cannot mix version and payload.
     ///
@@ -146,20 +191,51 @@ impl Results {
         // Version one can deserialize both tagged and historical untagged indexes.
         let results: Self = serde_json::from_slice(&bytes)
             .with_context(|| format!("reading {}", path.display()))?;
-        ensure!(
-            results
-                .snapshots
-                .iter()
-                .all(
-                    |sample| sample.measurements.len() == results.measurements.len()
-                        && sample
-                            .measurements
-                            .iter()
-                            .flatten()
-                            .all(|value| value.is_finite())
-                ),
-            "inconsistent measurement series in result index"
-        );
+        ensure!(!results.snapshots.is_empty(), "empty result timeline");
+        let mut previous: Option<&Snapshot> = None;
+        for sample in &results.snapshots {
+            let step = sample.step;
+            ensure!(
+                sample.time_min >= 0.0
+                    && previous
+                        .is_none_or(|last| { step > last.step && sample.time_min > last.time_min }),
+                "invalid result timeline at step {step}"
+            );
+            previous = Some(sample);
+            // Studio indexes both arrays by population slot. Check totals without overflow.
+            ensure!(
+                sample.counts.len() == results.populations.len()
+                    && sample.arrested.len() == results.populations.len()
+                    && sample
+                        .counts
+                        .iter()
+                        .zip(&sample.arrested)
+                        .all(|(total, arrested)| arrested <= total)
+                    && sample
+                        .counts
+                        .iter()
+                        .copied()
+                        .try_fold(0usize, usize::checked_add)
+                        == Some(sample.total),
+                "inconsistent population counts at step {step}"
+            );
+            ensure!(
+                sample.measurements.len() == results.measurements.len()
+                    && sample
+                        .measurements
+                        .iter()
+                        .flatten()
+                        .all(|value| value.is_finite()),
+                "inconsistent measurement series in result index at step {step}"
+            );
+            validate_ranges(
+                step,
+                sample
+                    .field_range_um
+                    .iter()
+                    .chain(sample.field_ranges_um.values()),
+            )?;
+        }
         Ok(results)
     }
 }
@@ -248,26 +324,14 @@ impl Writer {
                 && measurements.iter().flatten().all(|value| value.is_finite()),
             "invalid measurements at step {step}"
         );
-        for &[min, max] in frame
-            .field_range_um
-            .iter()
-            .chain(frame.field_ranges_um.values())
-        {
-            ensure!(
-                min >= 0.0 && max >= min && max.is_finite(),
-                "invalid field concentration range at step {step}"
-            );
-        }
-        let mut counts = vec![0; self.results.populations.len()];
-        let mut arrested = counts.clone();
-        for cell in &frame.cells {
-            ensure!(
-                cell.population < counts.len() && cell.diameter_um > 0.0,
-                "invalid cell at step {step}"
-            );
-            counts[cell.population] += 1;
-            arrested[cell.population] += usize::from(cell.arrested);
-        }
+        validate_ranges(
+            step,
+            frame
+                .field_range_um
+                .iter()
+                .chain(frame.field_ranges_um.values()),
+        )?;
+        let (counts, arrested) = frame.population_counts(self.results.populations.len())?;
         let total = frame.cells.len();
         write!(self.metrics, "{step},{},{total}", frame.time_min)?;
         if let Some([min, max]) = frame.field_range_um {

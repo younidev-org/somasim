@@ -12,8 +12,8 @@ export function PlaybackControls({ playback }: {
       <button aria-label="Previous frame" title="Previous frame" disabled={!selected || index === 0} onClick={() => seek(index - 1)}>
         <Icon name="previous" />
       </button>
-      <button className="play" disabled={!selected || lastIndex < 1} onClick={toggle}>
-        <Icon name={label === "Pause" ? "pause" : label === "Replay" ? "replay" : "play"} />{label}
+      <button className="play" disabled={!selected || (lastIndex < 1 && label !== "Retry")} onClick={toggle}>
+        <Icon name={label === "Pause" ? "pause" : label === "Replay" || label === "Retry" ? "replay" : "play"} />{label}
       </button>
       <button aria-label="Next frame" title="Next frame" disabled={!selected || index === lastIndex} onClick={() => seek(index + 1)}>
         <Icon name="next" />

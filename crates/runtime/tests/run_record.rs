@@ -373,3 +373,61 @@ fn batch_reports_failed_and_cancelled_jobs() {
             .all(|entry| entry.status == Status::Cancelled)
     );
 }
+
+/// Malformed summaries must fail before Studio indexes population slots or seeks a step.
+#[test]
+fn rejects_inconsistent_archived_timelines_and_frames() {
+    use serde_json::json;
+    let work = tempfile::tempdir().unwrap();
+    let run = Run::prepare_input(&work.path().join("run"), &founder_input(), None).unwrap();
+    run.execute(&AtomicBool::new(false)).unwrap();
+    let directory = run.path().join("results");
+    let index = directory.join("index.json");
+    let original = fs::read(&index).unwrap();
+    let valid: serde_json::Value = serde_json::from_slice(&original).unwrap();
+    for (pointer, value) in [
+        ("/snapshots", json!([])),
+        ("/snapshots/1/step", json!(0)),
+        ("/snapshots/1/time_min", json!(0)),
+        ("/snapshots/0/counts", json!([])),
+        ("/snapshots/0/arrested", json!([2])),
+        ("/snapshots/0/total", json!(0)),
+        ("/snapshots/0/field_ranges_um", json!({"oxygen": [4, 2]})),
+    ] {
+        let mut broken = valid.clone();
+        let (parent, key) = pointer.rsplit_once('/').unwrap();
+        broken.pointer_mut(parent).unwrap()[key] = value;
+        fs::write(&index, broken.to_string()).unwrap();
+        assert!(run.results().is_err(), "accepted invalid {pointer}");
+    }
+    fs::write(index, original).unwrap();
+    let frame = directory.join("0.json");
+    let original: serde_json::Value = serde_json::from_slice(&fs::read(&frame).unwrap()).unwrap();
+    for (pointer, value) in [
+        ("/step", json!(1)),
+        ("/time_min", json!(1)),
+        ("/cells", json!([])),
+        ("/cells/0/population", json!(5)),
+        ("/cells/0/arrested", json!(true)),
+    ] {
+        let mut broken = original.clone();
+        *broken.pointer_mut(pointer).unwrap() = value;
+        fs::write(&frame, broken.to_string()).unwrap();
+        assert!(run.frame(0).is_err(), "accepted invalid {pointer}");
+    }
+}
+
+/// Studio compares the decoded JSON times to the original Float64 VTK timestamps.
+#[test]
+fn fractional_timestamps_survive_index_round_trip() {
+    let mut input = founder_input();
+    input.source = input
+        .source
+        .replace("TimeStep = 1 min", "TimeStep = 0.1 min");
+    let work = tempfile::tempdir().unwrap();
+    let run = Run::prepare_input(&work.path().join("run"), &input, None).unwrap();
+    run.execute(&AtomicBool::new(false)).unwrap();
+    for sample in run.results().unwrap().snapshots {
+        assert_eq!(sample.time_min, f64::from(sample.step) * 0.1);
+    }
+}

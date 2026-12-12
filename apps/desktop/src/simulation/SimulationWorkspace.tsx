@@ -57,7 +57,7 @@ export function SimulationWorkspace({ run, visible, theme, skybox, actions, mode
 }) {
   const { path, placement, active, results, playback } = run;
   const hasScene = !!placement || !!results;
-  const { available, field, frame, slice, sample, ready, loading, selectField } = playback.dataset;
+  const { available, field, frame, slice, sample, ready, loading, loadError, selectField } = playback.dataset;
   const viewer = useRef<VtkViewerHandle>(null);
   const analysis = useRef<HTMLElement>(null);
   const [analysisWidth, setAnalysisWidth] = useState(310);
@@ -187,7 +187,7 @@ export function SimulationWorkspace({ run, visible, theme, skybox, actions, mode
             regions={showRegions ? regions : noRegions} allRegions={regions}
             field={placement ? null : slice} fieldName={placement ? "" : field}
             axis={axis} index={plane} range={displayRange} palette={palette} opacity={opacity} skybox={skybox}
-            loading={!placement && (active || loading)} step={placement ? undefined : sample?.step}
+            loadFailed={!placement && !!loadError} loading={!placement && (active || loading)} step={placement ? undefined : sample?.step}
             requestedStep={playback.selected?.step} populations={placement?.populations ?? results?.populations ?? []} />
         </Suspense> : <SimulationEmptyState actions={actions} modelName={modelName} summary={summary} exampleDescription={exampleDescription}
           pending={preparing || active ? "run" : run.opening ? "open" : undefined} status={run.status} />}
@@ -203,6 +203,9 @@ export function SimulationWorkspace({ run, visible, theme, skybox, actions, mode
           opacity={opacity} onOpacity={setOpacity} showRegions={showRegions} onShowRegions={setShowRegions}
           palette={palette} onPalette={setPalette} rangeMode={rangeMode} onRangeMode={setRangeMode}
           manualRange={manualRange} onManualRange={setManualRange} />
+        {!placement && loadError && <div className="error" role="alert">
+          Could not load step {playback.selected?.step}. {loadError}
+        </div>}
         {!placement && hasScene && <PlaybackControls playback={playback} />}
       </div>
     </section>

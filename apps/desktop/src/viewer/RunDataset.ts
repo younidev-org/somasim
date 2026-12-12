@@ -44,11 +44,16 @@ export function readCells(bytes: ArrayBuffer, sample: Snapshot): CellDataset {
   }
 }
 
-export function readField(bytes: ArrayBuffer, name: string): ImageData {
+export function readField(bytes: ArrayBuffer, name: string, sample: Snapshot): ImageData {
   const reader = vtkXMLImageDataReader.newInstance();
   try {
     if (!reader.parseAsArrayBuffer(bytes)) throw new Error(`Cannot read ImageData for ${name}.`);
     const image = reader.getOutputData<ImageData>();
+    // Some historical grids omit TimeValue. If supplied, it must belong to this frame.
+    const time = image?.getFieldData().getArrayByName("TimeValue")?.getData()[0];
+    if (time !== undefined && time !== sample.time_min) {
+      throw new Error(`Field ${name} does not match the saved index at step ${sample.step}.`);
+    }
     const scalars = image?.getPointData().getArrayByName(`${name}_um`);
     if (!scalars || scalars.getNumberOfTuples() !== image.getNumberOfPoints()) {
       throw new Error(`Invalid concentration array for ${name}.`);

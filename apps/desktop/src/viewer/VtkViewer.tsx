@@ -31,6 +31,7 @@ interface VtkViewerProps {
   palette?: FieldPalette;
   opacity: number;
   loading: boolean;
+  loadFailed: boolean;
   step?: number;
   requestedStep?: number;
   populations: string[];
@@ -38,7 +39,7 @@ interface VtkViewerProps {
 }
 
 export default forwardRef<VtkViewerHandle, VtkViewerProps>(function VtkViewer({ cells, regions, allRegions = regions,
-  field, fieldName, axis, index, range, palette = "soma", opacity, loading, step, requestedStep, populations, skybox }, ref) {
+  field, fieldName, axis, index, range, palette = "soma", opacity, loading, loadFailed, step, requestedStep, populations, skybox }, ref) {
   const host = useRef<HTMLDivElement>(null);
   const scene = useRef<ReturnType<typeof createVtkScene>>();
   const press = useRef<[number, number]>();
@@ -116,7 +117,7 @@ export default forwardRef<VtkViewerHandle, VtkViewerProps>(function VtkViewer({ 
           inspect(event.clientX, event.clientY);
         }
       }} />
-    {(error || (!hasGeometry && !cells)) && <p className="viewport-message">
+    {(error || (!hasGeometry && !cells && !loadFailed)) && <p className="viewport-message">
       {error || (loading ? "Loading snapshot…" : "Run a model or open a saved run.")}
     </p>}
     {loading && cells && !error && <span className="snapshot-loading" role="status">Loading step {requestedStep}…</span>}

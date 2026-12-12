@@ -504,14 +504,19 @@ impl Run {
     /// Read the frame for an exact saved step. Verify membership in the index first so only
     /// published snapshots are available to playback.
     pub fn frame(&self, step: u32) -> Result<Frame> {
+        let results = self.results()?;
+        let sample = results.snapshot(step)?;
+        let frame: Frame = read_json(&self.root.join(format!("results/{step}.json")))?;
+        // A valid JSON file can still belong to a different step or run.
+        let (counts, arrested) = frame.population_counts(results.populations.len())?;
         ensure!(
-            self.results()?
-                .snapshots
-                .iter()
-                .any(|entry| entry.step == step),
-            "unknown snapshot step {step}"
+            frame.step == step
+                && frame.time_min == sample.time_min
+                && counts == sample.counts
+                && arrested == sample.arrested,
+            "frame does not match the saved index at step {step}"
         );
-        read_json(&self.root.join(format!("results/{step}.json")))
+        Ok(frame)
     }
 
     /// Set the in-memory record status and publish it through the atomic metadata writer. Call

@@ -91,11 +91,7 @@ impl Run {
     /// Reports an unpublished step, a field without an export, or an unreadable file.
     pub fn playback_dataset(&self, step: u32, field: Option<&str>) -> Result<Option<Vec<u8>>> {
         let results = self.results()?;
-        let snapshot = results
-            .snapshots
-            .iter()
-            .find(|entry| entry.step == step)
-            .with_context(|| format!("unknown snapshot step {step}"))?;
+        let snapshot = results.snapshot(step)?;
         let directory = self.playback_directory()?;
         let Some(field) = field else {
             return read_asset(&directory, &format!("cells-{step}.vtp"));

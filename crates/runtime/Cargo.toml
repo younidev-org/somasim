@@ -10,7 +10,8 @@ somasim-model.workspace = true
 somasim-project.workspace = true
 somasim-language = { path = "../language" }
 somasim-validator.workspace = true
-serde_json.workspace = true
+# Playback compares saved timestamps with the original Float64 VTK values.
+serde_json = { workspace = true, features = ["float_roundtrip"] }
 serde.workspace = true
 tempfile.workspace = true
 somasim-core = { path = "../core" }

@@ -23,7 +23,7 @@ function datasetSource(path: string) {
     });
     const fieldTask = field ? fields.load(`${field}:${sample.step}`, async () => {
       const bytes = await studioApi.playbackDataset(path, sample.step, field);
-      return { data: readField(bytes, field), bytes: bytes.byteLength };
+      return { data: readField(bytes, field, sample), bytes: bytes.byteLength };
     }) : null;
     const [frame, slice] = await Promise.all([cellTask, fieldTask]);
     return { path, sample, field, frame, slice };
@@ -39,14 +39,17 @@ export function useRunDataset(path: string, sample: Snapshot | undefined, next: 
   const [assets, setAssets] = useState<{ path: string; data: PlaybackAssets }>();
   const [choice, setChoice] = useState({ path: "", field: "" });
   const [loaded, setLoaded] = useState<LoadedFrame>();
-  const [failed, setFailed] = useState<{ path: string; step: number; field: string }>();
+  const [failed, setFailed] = useState<{ path: string; step: number; field: string; message: string }>();
   const hasSample = sample !== undefined;
   // Reopening the same directory invalidates decoded samples and field metadata.
   const source = useMemo(() => datasetSource(path), [path, hasSample]);
   const field = choice.path === path ? choice.field : "";
   const displayed = hasSample && loaded?.path === path ? loaded : undefined;
   const ready = !!displayed && displayed.sample.step === sample?.step && displayed.field === field;
-  const loading = hasSample && !ready && !(failed?.path === path && failed.step === sample.step && failed.field === field);
+  const loadError = hasSample && failed?.path === path && failed.step === sample.step && failed.field === field
+    ? failed.message : undefined;
+  const loading = hasSample && !ready && !loadError;
+  const [attempt, setAttempt] = useState(0);
 
   useEffect(() => {
     if (!hasSample) {
@@ -72,11 +75,10 @@ export function useRunDataset(path: string, sample: Snapshot | undefined, next: 
       .then(frame => { if (current) setLoaded(frame); })
       .catch(error => {
         if (!current) return;
-        setFailed({ path, step: sample.step, field });
-        reportError(String(error));
+        setFailed({ path, step: sample.step, field, message: String(error) || "Snapshot unavailable." });
       });
     return () => { current = false; };
-  }, [path, sample, field, ready, source, reportError]);
+  }, [path, sample, field, ready, source, attempt]);
 
   useEffect(() => {
     if (!ready || !next) return;
@@ -89,7 +91,8 @@ export function useRunDataset(path: string, sample: Snapshot | undefined, next: 
     frame: displayed?.frame ?? null,
     slice: displayed?.field === field ? displayed?.slice ?? null : null,
     sample: displayed?.sample,
-    ready, loading, field,
+    ready, loading, field, loadError,
+    retry: () => setAttempt(previous => previous + 1),
     available: assets?.path === path ? assets.data : emptyAssets,
     selectField: (field: string) => setChoice({ path, field }),
   };

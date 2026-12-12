@@ -61,7 +61,11 @@ try {
     assert.deepEqual(arrestCounts, sample.arrested);
     for (const field of resolved.fields.filter(field => field.active)) {
       const fieldFile = join(run, "vtk", `field-${field.name}-${sample.step}.vti`);
-      const vtkField = readField(await readBytes(fieldFile), field.name);
+      const bytes = await readBytes(fieldFile);
+      const vtkField = readField(bytes, field.name, sample);
+      if (sample.step === 0) {
+        assert.throws(() => readField(bytes, field.name, { ...sample, time_min: 1 }), /does not match/);
+      }
       assert.deepEqual(vtkField.getDimensions(), Array(3).fill(field.resolution));
       assert.deepEqual(vtkField.getOrigin(), Array(3).fill(resolved.bounds_um[0]));
       assert.deepEqual(vtkField.getSpacing(), Array(3).fill(field.spacing_um));

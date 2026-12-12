@@ -10,18 +10,20 @@ export function usePlayback(runPath: string, results: Results | undefined, repor
   const selected = results?.snapshots[index];
   const dataset = useRunDataset(runPath, selected, results?.snapshots[index + 1], reportError);
   const { ready } = dataset;
+  const loadFailed = !!dataset.loadError;
   const lastIndex = (results?.snapshots.length ?? 1) - 1;
   const duration = results?.snapshots.at(-1)?.time_min;
 
   useEffect(() => {
-    if (!playing || !ready) return;
-    if (index >= lastIndex) {
+    if (!playing) return;
+    if (loadFailed || (ready && index >= lastIndex)) {
       setPlaying(false);
       return;
     }
+    if (!ready) return;
     const timer = setTimeout(() => setIndex(index + 1), 250 / speed);
     return () => clearTimeout(timer);
-  }, [playing, ready, index, lastIndex, speed]);
+  }, [playing, ready, loadFailed, index, lastIndex, speed]);
 
   const pause = useCallback(() => setPlaying(false), []);
 
@@ -40,11 +42,16 @@ export function usePlayback(runPath: string, results: Results | undefined, repor
       pause();
       return;
     }
+    if (loadFailed) {
+      dataset.retry();
+      return;
+    }
     if (index === lastIndex) setIndex(0);
     setPlaying(true);
   }
 
-  const label = playing ? "Pause" : selected && index === lastIndex && lastIndex > 0 ? "Replay" : "Play";
+  const atEnd = lastIndex > 0 && index === lastIndex;
+  const label = loadFailed ? "Retry" : playing ? "Pause" : atEnd ? "Replay" : "Play";
   return { dataset, index, selected, lastIndex, duration, label, speed, setSpeed, pause, reset, seek, toggle };
 }
 
