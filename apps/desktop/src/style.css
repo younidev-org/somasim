@@ -5,22 +5,23 @@
   background: var(--chrome);
   color-scheme: light;
   --text: #1c2530;
-  --toolbar: #eaedf1;
-  --chrome: #e4e7eb;
-  --pane: #f0f2f4;
+  --shadow: 0 8px 26px #152d4220, 0 2px 6px #152d420c;
+  --toolbar: #ffffff;
+  --chrome: #f0f4f6;
+  --pane: #f7f9fa;
   --sheet: #fafbfc;
-  --line: #aab3bd;
-  --rule: #cdd3da;
-  --muted: #475767;
-  --accent: #214f7f;
-  --hover: #dfe9f4;
-  --active-control: #ccdcec;
-  --hover-line: #6e8aa5;
+  --line: #c9d4db;
+  --rule: #dfe7eb;
+  --muted: #506476;
+  --accent: #006f70;
+  --hover: #e4f3f1;
+  --active-control: #cdebe7;
+  --hover-line: #72aca8;
   --disabled-bg: #e4e8ed;
   --disabled-text: #596571;
-  --focus: #2374ac;
-  --run: #216a3a;
-  --run-hover: #19542e;
+  --focus: #007e80;
+  --run: #087965;
+  --run-hover: #056350;
   --run-text: #fff;
   --success: #265c41;
   --danger: #9c272b;
@@ -36,22 +37,23 @@
 :root[data-theme="dark"] {
   color-scheme: dark;
   --text: #e3eaf0;
-  --toolbar: #262f39;
-  --chrome: #232c35;
-  --pane: #1c242d;
+  --shadow: 0 8px 26px #0005, 0 2px 6px #0003;
+  --toolbar: #19232e;
+  --chrome: #111a23;
+  --pane: #17212b;
   --sheet: #151d25;
-  --line: #465461;
-  --rule: #374450;
+  --line: #354451;
+  --rule: #2a3845;
   --muted: #adbac8;
-  --accent: #91c6f5;
-  --hover: #2d4052;
-  --active-control: #374f65;
-  --hover-line: #728da7;
+  --accent: #63d9ca;
+  --hover: #213c40;
+  --active-control: #2d5053;
+  --hover-line: #4a918c;
   --disabled-bg: #252f39;
   --disabled-text: #8b99a7;
-  --focus: #9ed1ff;
-  --run: #65cc87;
-  --run-hover: #80dda0;
+  --focus: #70ddd0;
+  --run: #52d7b1;
+  --run-hover: #78e5c4;
   --run-text: #102619;
   --success: #81dca1;
   --danger: #ff9e9e;
@@ -68,25 +70,29 @@ body, h1, h2, p, pre { margin: 0; }
 h1, h2 { font-size: 1rem; font-weight: 650; }
 button, input, select, textarea { font: inherit; color: inherit; }
 button, select, input:not([type="range"]):not([type="checkbox"]) {
-  min-height: 27px;
+  min-height: 30px;
   padding: 3px 8px;
   border: 1px solid var(--line);
-  border-radius: 2px;
-  background: var(--sheet);
+  border-radius: 6px;
+  background: var(--toolbar);
 }
 button, select { cursor: pointer; }
-button { display: inline-flex; align-items: center; justify-content: center; gap: 5px; white-space: nowrap; }
+select { color: var(--text); }
+select:hover:not(:disabled), input:not([type="range"]):not([type="checkbox"]):hover:not(:disabled) {
+  border-color: var(--hover-line);
+}
+button { font-weight: 500; display: inline-flex; align-items: center; justify-content: center; gap: 5px; white-space: nowrap; }
 .icon { width: 15px; height: 15px; flex: none; }
 button:hover:not(:disabled), button[aria-expanded="true"] { background: var(--hover); border-color: var(--hover-line); }
 button:active:not(:disabled) { background: var(--active-control); }
 button:disabled, select:disabled, input:disabled { color: var(--disabled-text); background: var(--disabled-bg); cursor: default; }
 :focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
 input:not([type="range"]):not([type="checkbox"]) { width: 100%; min-width: 0; }
-input[type="range"], progress { accent-color: var(--accent); }
+input[type="range"], input[type="checkbox"], progress { accent-color: var(--accent); }
 
 .pane-heading {
-  padding: 5px 9px;
-  background: var(--chrome);
+  padding: 6px 12px;
+  background: var(--pane);
   border-bottom: 1px solid var(--line);
 }
 .pane-heading { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 29px; }

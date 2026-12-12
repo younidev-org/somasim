@@ -19,8 +19,9 @@ export function useProject(reportError: (message: string) => void, reportNotice:
   const [condition, setCondition] = useState("");
   const { source, savedSource, path, exampleId } = document;
   const dirty = source !== savedSource;
-  const validated = validation?.status === "valid";
-  const conditions = validation?.status === "valid" ? validation.conditions : [];
+  const summary = validation?.status === "valid" ? validation : undefined;
+  const validated = !!summary;
+  const conditions = summary?.conditions ?? [];
   const issues = validation?.status === "invalid" ? validation.issues : noIssues;
 
   const loadDocument = useCallback((source: string, path: string, exampleId: string) => {
@@ -77,11 +78,11 @@ export function useProject(reportError: (message: string) => void, reportNotice:
 
   async function saveCopy(path: string) {
     await studioApi.saveCopy(path, source);
-    setDocument(previous => ({ ...previous, path, savedSource: source }));
+    setDocument(previous => ({ ...previous, path, savedSource: source, exampleId: "" }));
   }
 
   return {
-    source, path, exampleId, dirty, condition, validated, conditions, issues, setCondition,
+    source, path, exampleId, dirty, condition, validated, summary, conditions, issues, setCondition,
     edit, loadExample, validate, open, create, save, saveCopy,
     canReplace: () => !dirty || window.confirm("Discard the unsaved changes to this model?"),
   };

@@ -1,5 +1,5 @@
 // File controls share one dialog so open, create, and save-as use the same path workflow.
-import { useRef, useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import { Icon } from "../Icon";
 import { PathField } from "../studio/PathField";
 import type { ActionFeedback } from "../studio/useActionFeedback";
@@ -25,11 +25,16 @@ export function ProjectActions({ project, feedback, onDocumentOpened, onDialogCh
   const { busy, error, perform, setError, setNotice } = feedback;
   const file = fileActions[action ?? "open"];
 
+  useLayoutEffect(() => {
+    if (!action) return;
+    dialog.current?.showModal();
+    dialog.current?.querySelector("input")?.select();
+  }, [action]);
+
   function openDialog(next: FileAction) {
     setError("");
     setAction(next);
     setDestination(next === "open" ? project.path : "");
-    dialog.current?.showModal();
     onDialogChange(true);
   }
 

@@ -50,7 +50,13 @@ export interface SourceIssue {
   related: { span: { start: number; end: number }; label: string }[];
 }
 
-export type Validation = { status: "valid"; conditions: string[] } | { status: "invalid"; issues: SourceIssue[] };
+export interface ModelSummary {
+  steps: number;
+  time_step_min: number;
+  founders: number;
+}
+
+export type Validation = ({ status: "valid"; conditions: string[] } & ModelSummary) | { status: "invalid"; issues: SourceIssue[] };
 
 export type Region =
   | { shape: "box"; name: string; min_um: [number, number, number]; max_um: [number, number, number] }

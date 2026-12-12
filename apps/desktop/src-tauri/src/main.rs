@@ -374,10 +374,22 @@ mod tests {
         let directory = tempfile::tempdir().unwrap();
         for name in ["cell-division", "bacteria-kidney", "assignment-2"] {
             let source = example(name).unwrap();
-            assert!(
-                matches!(validate_model(source.into()).unwrap(), super::authoring::Validation::Valid { conditions } if !conditions.is_empty()),
-                "{name}"
-            );
+            let super::authoring::Validation::Valid {
+                conditions,
+                steps,
+                time_step_min,
+                founders,
+            } = validate_model(source.into()).unwrap()
+            else {
+                panic!("Invalid bundled example {name}");
+            };
+            assert!(!conditions.is_empty(), "{name}");
+            // The overview must describe the validated model across different examples.
+            if name == "cell-division" {
+                assert_eq!((founders, steps, time_step_min), (1, 120, 1.0));
+            } else if name == "assignment-2" {
+                assert_eq!(founders, 760);
+            }
         }
         let source = example("cell-division").unwrap();
         for filename in ["copy.soma", "copy.somaproj"] {

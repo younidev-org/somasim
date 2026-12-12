@@ -40,15 +40,23 @@ export function useRunDataset(path: string, sample: Snapshot | undefined, next: 
   const [choice, setChoice] = useState({ path: "", field: "" });
   const [loaded, setLoaded] = useState<LoadedFrame>();
   const [failed, setFailed] = useState<{ path: string; step: number; field: string }>();
-  const source = useMemo(() => datasetSource(path), [path]);
   const hasSample = sample !== undefined;
+  // Reopening the same directory invalidates decoded samples and field metadata.
+  const source = useMemo(() => datasetSource(path), [path, hasSample]);
   const field = choice.path === path ? choice.field : "";
   const displayed = hasSample && loaded?.path === path ? loaded : undefined;
   const ready = !!displayed && displayed.sample.step === sample?.step && displayed.field === field;
   const loading = hasSample && !ready && !(failed?.path === path && failed.step === sample.step && failed.field === field);
 
   useEffect(() => {
-    if (!path || !hasSample) return;
+    if (!hasSample) {
+      setLoaded(undefined);
+      setFailed(undefined);
+      setAssets(undefined);
+      setChoice({ path: "", field: "" });
+      return;
+    }
+    if (!path) return;
     let current = true;
     studioApi.playbackAssets(path)
       .then(data => { if (current) setAssets({ path, data }); })

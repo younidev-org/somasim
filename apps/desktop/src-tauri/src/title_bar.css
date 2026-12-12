@@ -1,17 +1,17 @@
 /* GTK client-side decoration. Keep these colors aligned with the webview toolbar. */
 headerbar.somasim-titlebar {
-  background: #eaedf1;
+  background: #ffffff;
   color: #1c2530;
-  border-bottom: 1px solid #aab3bd;
+  border-bottom: 1px solid #c9d4db;
   box-shadow: none;
   text-shadow: none;
   min-height: 30px;
 }
 
 headerbar.somasim-titlebar.studio-dark {
-  background: #262f39;
+  background: #19232e;
   color: #e3eaf0;
-  border-bottom-color: #465461;
+  border-bottom-color: #354451;
 }
 
 headerbar.somasim-titlebar button.titlebutton {

@@ -32,3 +32,7 @@
 /* Keep instrument widths independent of selected labels and browser viewport units. */
 .viewport-tools select[aria-label="Camera view"] { width: 8rem; }
 .viewport-tools select[aria-label="Probe mode"] { width: 7rem; }
+
+.viewer-filters > summary, .viewer-filter-panel { border-radius: 6px; }
+.viewer-filter-panel { max-height: calc(100cqh - 100px); overflow: auto; box-shadow: var(--shadow); }
+.viewer-inspection { max-height: calc(100cqh - 100px); overflow: auto; }

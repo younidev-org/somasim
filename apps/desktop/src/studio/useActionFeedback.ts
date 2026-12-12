@@ -11,6 +11,7 @@ export function useActionFeedback() {
     if (pending.current) return;
     pending.current = true;
     setBusy(true);
+    setNotice("");
     setError("");
     try {
       await task();

@@ -32,7 +32,11 @@ export function Studio() {
   const [phase, setPhase] = useState<RunStart>();
   const [workers, setWorkers] = useState<number | "all" | undefined>("all");
   const editing = workspace === "editor";
-  const selected = run.playback.dataset.sample;
+  const example = examples.find(item => item.id === project.exampleId);
+  const modelName = example?.name ?? (project.path.split(/[\\/]/).at(-1) || "Custom model");
+  const showingRun = !editing && !run.placement && !!run.inspection;
+  const status = phase ?? (!editing && run.placement ? "preview" : run.status ?? (run.active ? "preparing" : "ready"));
+  const selected = showingRun ? run.playback.dataset.sample : undefined;
   const canRun = !busy && !run.active && !!project.source.trim();
   const { pause } = run.playback;
   const { loadExample } = project;
@@ -52,8 +56,8 @@ export function Studio() {
   function chooseExample(id: string) {
     if (!id || !project.canReplace()) return;
     void perform(async () => {
-      run.clearPlacement();
       await project.loadExample(id, project.condition);
+      run.clearRun();
     });
   }
 
@@ -112,10 +116,10 @@ export function Studio() {
   return <div className="studio">
     <header>
       <div className="app-toolbar">
-        <h1>SomaSim Studio</h1>
+        <h1><span className="brand-mark" aria-hidden="true" />SomaSim <span className="studio-name">Studio</span></h1>
         <WorkspaceTabs value={workspace} onSelect={selectWorkspace} modalOpen={modalOpen} />
         <ProjectActions project={project} feedback={feedback} onDialogChange={setModalOpen} onDocumentOpened={replaced => {
-          if (replaced) run.clearPlacement();
+          if (replaced && !run.active) run.clearRun();
           selectWorkspace("editor");
         }} />
         <ToolbarPopover className="settings" label="Settings" icon="settings">
@@ -145,24 +149,29 @@ export function Studio() {
         <RunProgress phase={phase} run={run} />
         <RunFiles run={run} feedback={feedback} hidden={editing} />
       </ExperimentControls>
-      {error && !modalOpen && <p className="error message-strip" role="alert">{error}</p>}
-      {notice && !error && <p className="notice message-strip" role="status">{notice}</p>}
+      {error && !modalOpen && <div className="error message-strip" role="alert">
+        <span>{error}</span><button aria-label="Dismiss error" onClick={() => setError("")}>×</button>
+      </div>}
+      {notice && !error && <div className="notice message-strip" role="status">
+        <span>{notice}</span><button aria-label="Dismiss notification" onClick={() => setNotice("")}>×</button>
+      </div>}
     </header>
     <main className="workbench">
       <EditorWorkspace project={project} visible={editing} mounted={editorMounted} theme={theme} readOnly={busy} onEdit={editSource} />
       <SimulationWorkspace run={run} visible={!editing} theme={theme} skybox={skybox} onDialogChange={setModalOpen}
         actions={simulationActions} preparing={phase !== undefined}
-        exampleDescription={examples.find(example => example.id === project.exampleId)?.description}
+        modelName={modelName} summary={project.summary}
+        exampleDescription={project.dirty ? undefined : example?.description}
         onScreenshotSaved={() => { setError(""); setNotice("Screenshot saved."); }} />
     </main>
     <footer className="status-bar">
-      <span role="status" className={`status ${phase ?? run.status ?? ""}`}>{phase ?? run.status ?? (run.active ? "preparing" : "ready")}</span>
-      {!editing && run.inspection && <span title="Run condition">{run.inspection.record.condition}</span>}
-      {!editing && run.inspection?.record.execution && <span className="worker-count"
+      <span role="status" className={`status ${status}`}>{status}</span>
+      {showingRun && run.inspection && <span title="Run condition">{run.inspection.record.condition}</span>}
+      {showingRun && run.inspection?.record.execution && <span className="worker-count"
         title={`Requested ${run.inspection.record.execution.requested_threads} CPU workers`}>
         {run.inspection.record.execution.effective_threads} CPU {run.inspection.record.execution.effective_threads === 1 ? "worker" : "workers"}
       </span>}
-      {!editing && selected && <span className="step-readout">Step {selected.step.toLocaleString()}</span>}
+      {selected && <span className="step-readout">Step {selected.step.toLocaleString()}</span>}
     </footer>
   </div>;
 }

@@ -15,19 +15,21 @@ export function ToolbarPopover({ label, icon, children, className, id, hidden }:
   const summary = useRef<HTMLElement>(null);
 
   useEffect(() => {
-    function dismiss(event: PointerEvent | KeyboardEvent) {
+    function dismiss(event: PointerEvent | KeyboardEvent | FocusEvent) {
       const panel = disclosure.current;
       if (!panel?.open) return;
-      if (event instanceof PointerEvent && panel.contains(event.target as Node)) return;
+      if (event.type !== "keydown" && panel.contains(event.target as Node)) return;
       if (event instanceof KeyboardEvent) {
         if (event.key !== "Escape") return;
         if (panel.contains(document.activeElement)) summary.current?.focus();
       }
       panel.open = false;
     }
+    document.addEventListener("focusin", dismiss);
     document.addEventListener("pointerdown", dismiss);
     document.addEventListener("keydown", dismiss);
     return () => {
+      document.removeEventListener("focusin", dismiss);
       document.removeEventListener("pointerdown", dismiss);
       document.removeEventListener("keydown", dismiss);
     };

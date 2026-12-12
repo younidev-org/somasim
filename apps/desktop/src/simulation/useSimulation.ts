@@ -7,24 +7,28 @@ import { usePlayback } from "./usePlayback";
 const finished = (status: Status) => ["succeeded", "failed", "cancelled"].includes(status);
 
 export function useSimulation(reportError: (message: string) => void) {
-  const [path, setPath] = useState("");
+  // A fresh request also reloads a directory that was already open.
+  const [request, setRequest] = useState<{ path: string; initial?: Inspection }>();
+  const path = request?.path ?? "";
   const [inspection, setInspection] = useState<Inspection>();
   const [results, setResults] = useState<Results>();
-  const [active, setActive] = useState(false);
+
   const [opening, setOpening] = useState(false);
   const [placement, setPlacement] = useState<PlacementPreview | null>(null);
   const playback = usePlayback(path, results, reportError);
   const status = inspection?.record.status;
+  // Only a locally launched run owns Studio's stop command and blocks new runs.
+  const active = !!request && !request.initial && (!status || !finished(status));
 
   useEffect(() => {
-    if (!path) return;
+    if (!request) return;
     let current = true;
     let timer: ReturnType<typeof setTimeout>;
 
-    async function inspect() {
+    async function inspect(initial?: Inspection) {
       let terminal = false;
       try {
-        const next = await studioApi.inspect(path);
+        const next = initial ?? await studioApi.inspect(path);
         if (!current) return;
         terminal = finished(next.record.status);
         setInspection(next);
@@ -35,50 +39,46 @@ export function useSimulation(reportError: (message: string) => void) {
         }
         setOpening(false);
         if (next.record.error) reportError(next.record.error);
-        if (terminal) setActive(false);
-        else if (active) timer = setTimeout(inspect, 500);
+        if (!terminal) timer = setTimeout(inspect, 500);
       } catch (error) {
         if (!current) return;
         reportError(String(error));
         setOpening(false);
-        if (terminal) setActive(false);
-        else if (active) timer = setTimeout(inspect, 1000);
+        if (!terminal) timer = setTimeout(inspect, 1000);
       }
     }
 
-    void inspect();
+    void inspect(request.initial);
     return () => { current = false; clearTimeout(timer); };
-  }, [path, active, reportError]);
+  }, [path, request, reportError]);
 
   function clearPlacement() {
     setPlacement(null);
   }
 
-  function showRun(next: string) {
+  function clearRun() {
     clearPlacement();
-    if (next === path) return;
-    setInspection(undefined);
-    setResults(undefined);
-    setOpening(true);
     playback.reset();
-    setPath(next);
+    setRequest(undefined);
+    setResults(undefined);
+    setInspection(undefined);
+    setOpening(false);
   }
 
   async function launch(source: string, condition: string, threads?: number | "all") {
-    showRun(await studioApi.launch(source, condition, threads));
-    setActive(true);
+    const next = await studioApi.launch(source, condition, threads);
+    clearRun();
+    setOpening(true);
+    setRequest({ path: next });
   }
 
   async function openRun(next: string) {
+    // Keep the current view intact until the chosen directory has a readable record.
+    const initial = await studioApi.inspect(next);
+    clearRun();
     setOpening(true);
-    try {
-      await studioApi.inspect(next);
-      if (next === path) setOpening(false);
-      showRun(next);
-    } catch (error) {
-      setOpening(false);
-      throw error;
-    }
+    setInspection(initial);
+    setRequest({ path: next, initial });
   }
 
   async function preview(source: string, condition: string) {
@@ -87,7 +87,7 @@ export function useSimulation(reportError: (message: string) => void) {
   }
 
   return {
-    path, status, active, opening, inspection, results, placement, playback, launch, openRun, preview, clearPlacement,
+    path, status, active, opening, inspection, results, placement, playback, launch, openRun, preview, clearPlacement, clearRun,
     stop: () => studioApi.stop(path),
     openExports: () => studioApi.openExports(path),
   };

@@ -8,7 +8,7 @@ import { cellsFromFrame } from "../viewer/RunDataset";
 import { populationColor } from "../viewer/populationColor";
 import type { SkyboxPreset } from "../viewer/useSkybox";
 import type { VtkViewerHandle } from "../viewer/VtkViewer";
-import type { PlacementPreview, Region, Theme } from "../types";
+import type { ModelSummary, PlacementPreview, Region, Theme } from "../types";
 import { PanelMenu, panelLabels, type ResultPanel } from "./PanelMenu";
 import { PlaybackControls } from "./PlaybackControls";
 import { composeScreenshot } from "./screenshot";
@@ -42,12 +42,14 @@ function PlacementSummary({ placement }: { placement: PlacementPreview }) {
   </section>;
 }
 
-export function SimulationWorkspace({ run, visible, theme, skybox, actions, exampleDescription, preparing, onDialogChange, onScreenshotSaved }: {
+export function SimulationWorkspace({ run, visible, theme, skybox, actions, modelName, summary, exampleDescription, preparing, onDialogChange, onScreenshotSaved }: {
   run: Pick<SimulationState, "path" | "placement" | "active" | "opening" | "results" | "playback" | "inspection" | "status">;
   visible: boolean;
   theme: Theme;
   skybox: SkyboxPreset;
   actions: SimulationActions;
+  modelName: string;
+  summary?: ModelSummary;
   exampleDescription?: string;
   preparing: boolean;
   onDialogChange: (open: boolean) => void;
@@ -167,8 +169,9 @@ export function SimulationWorkspace({ run, visible, theme, skybox, actions, exam
             resizeAnalysis(width);
           }
         }} />}
-    <section className="workspace" aria-labelledby="viewer-heading">
-      <div className="pane-heading">
+    <section className="workspace" aria-label={hasScene ? undefined : "Simulation setup"}
+      aria-labelledby={hasScene ? "viewer-heading" : undefined}>
+      <div className="pane-heading" hidden={!hasScene}>
         <h2 id="viewer-heading">{placement ? "Placement preview" : "Cell viewer"}</h2>
         <div className="viewer-heading-actions">
           <span className="view-units" title="Position and diameter in micrometers">XYZ · µm</span>
@@ -186,7 +189,7 @@ export function SimulationWorkspace({ run, visible, theme, skybox, actions, exam
             axis={axis} index={plane} range={displayRange} palette={palette} opacity={opacity} skybox={skybox}
             loading={!placement && (active || loading)} step={placement ? undefined : sample?.step}
             requestedStep={playback.selected?.step} populations={placement?.populations ?? results?.populations ?? []} />
-        </Suspense> : <SimulationEmptyState actions={actions} exampleDescription={exampleDescription}
+        </Suspense> : <SimulationEmptyState actions={actions} modelName={modelName} summary={summary} exampleDescription={exampleDescription}
           pending={preparing || active ? "run" : run.opening ? "open" : undefined} status={run.status} />}
       </div>
       <div className="viewer-controls">

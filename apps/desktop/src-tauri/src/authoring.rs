@@ -27,7 +27,14 @@ pub(super) struct Issue {
 #[serde(tag = "status", rename_all = "snake_case")]
 pub(super) enum Validation {
     /// Conditions preserve the source's default selection order.
-    Valid { conditions: Vec<String> },
+    Valid {
+        conditions: Vec<String>,
+        /// Number of transitions and their duration in physical minutes.
+        steps: u32,
+        time_step_min: f64,
+        /// Total initial agents across the declared populations.
+        founders: u64,
+    },
     /// Source diagnostics are displayed against the original editor text.
     Invalid { issues: Vec<Issue> },
 }
@@ -51,6 +58,14 @@ pub(super) fn validate_model(source: String) -> Ipc<Validation> {
     // Preserve the shared diagnostic category and all same-document locations.
     match input.validate() {
         Ok(model) => Ok(Validation::Valid {
+            steps: model.experiment.steps,
+            time_step_min: model.experiment.time_step_min,
+            founders: model
+                .cells
+                .populations
+                .iter()
+                .map(|p| u64::from(p.count))
+                .sum(),
             conditions: model
                 .experiment
                 .conditions

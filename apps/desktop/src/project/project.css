@@ -1,9 +1,12 @@
 /* Project dialogs and the two panes of the source workspace. */
-.file-dialog { width: min(415px, 90vw); padding: 14px; color: var(--text); background: var(--pane); border: 1px solid var(--line); }
+.file-dialog {
+  width: min(415px, 90vw); padding: 20px; color: var(--text); background: var(--toolbar);
+  border: 1px solid var(--line); border-radius: 12px; box-shadow: var(--shadow);
+}
 .file-dialog::backdrop { background: #0006; }
-.file-dialog h2 { display: flex; align-items: center; gap: 6px; }
+.file-dialog h2 { display: flex; align-items: center; gap: 6px; font-size: 16px; margin-bottom: 14px; }
 .file-dialog label { margin-top: 9px; }
-.file-dialog .button-row { justify-content: flex-end; }
+.file-dialog .button-row { justify-content: flex-end; margin-top: 18px; gap: 8px; }
 
 .source-workspace { grid-template-rows: auto minmax(0, 1fr); background: var(--sheet); }
 .editor-body { display: grid; grid-template-columns: minmax(0, 1fr); min-height: 0; }
@@ -33,3 +36,8 @@
   .editor-body.with-outline { grid-template-columns: minmax(0, 1fr) minmax(120px, 34%); }
   .outline-command span { display: none; }
 }
+
+.file-dialog button[type="submit"]:enabled { background: var(--run); border-color: var(--run); color: var(--run-text); }
+.outline-row:focus-within, .outline-row:hover { background: var(--hover); border-radius: 5px; }
+.outline-row .outline-link { gap: 8px; }
+.outline-link small { flex: none; }
