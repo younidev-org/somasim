@@ -57,6 +57,6 @@ The DEB was built and inspected on Fedora. Both installer payloads passed checks
 
 ## License and issue reports
 
-SomaSim is distributed under [GPL-3.0-only](../LICENSE). See the [third-party notices](third-party-notices.md) for the bundled editor, renderer, and runtime components.
+SomaSim is distributed under [GPL-3.0-or-later](../LICENSE). See the [third-party notices](third-party-notices.md) for the bundled editor, renderer, and runtime components.
 
 Report a reproducible issue with the SomaSim version, operating system, architecture, condition, seed, effective worker count, and exact steps. For simulation issues, share a minimal `.soma` and the relevant diagnostic or timing summary. Remove personal paths and private research inputs before attaching files. [Issue tracker](https://github.com/younidev-org/somasim/issues)

@@ -1,13 +1,13 @@
 <h1 align="center">
-  <img src=".github/workflows/assets/somasim-banner.png" alt="SomaSim, agent-based biological simulation" width="100%">
+  <img src=".github/assets/somasim-banner.png" alt="SomaSim, agent-based biological simulation" width="100%">
 </h1>
 
 <div align="center">
 
 <p align="center">
   <img src="https://img.shields.io/badge/Verified-Fedora_x86--64-294172?style=for-the-badge&amp;logo=fedora&amp;logoColor=white" alt="Verified on Fedora x86-64">
-  <img src="https://img.shields.io/badge/Version-1.0.0-238636?style=for-the-badge" alt="Source version 1.0.0">
-  <a href="LICENSE"><img src="https://img.shields.io/badge/License-GPL--3.0--only-238636?style=for-the-badge" alt="GPL-3.0-only license"></a>
+  <a href="https://github.com/younidev-org/somasim/releases/latest"><img src="https://img.shields.io/github/v/release/younidev-org/somasim?style=for-the-badge&amp;color=238636" alt="Latest SomaSim release"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/License-GPL--3.0--or--later-238636?style=for-the-badge" alt="GPL-3.0-or-later license"></a>
   <a href="docs/README.md"><img src="https://img.shields.io/badge/Documentation%20Hub-0969DA?style=for-the-badge&amp;logo=mdbook&amp;logoColor=white" alt="Open the SomaSim documentation hub"></a>
 </p>
 
@@ -16,7 +16,7 @@
 <p align="center">
   <a href="#features">Features</a> •
   <a href="#showcase">Showcase</a> •
-  <a href="docs/release.md">Install</a> •
+  <a href="https://github.com/younidev-org/somasim/releases/latest">Download</a> •
   <a href="#quick-start">Build from source</a> •
   <a href="#development">Development</a> •
   <a href="#guides">Guides</a>
@@ -78,7 +78,7 @@ Save the viewport or analysis panels as a PNG. Open `vtk/cells.pvd` and `vtk/fie
 
 ## Quick start
 
-Fedora x86-64 is the verified installer target. See the [release guide](docs/release.md) for downloads, installation, and CLI usage.
+Fedora x86-64 is the verified installer target. Download the installer from the [latest release](https://github.com/younidev-org/somasim/releases/latest). See the [release guide](docs/release.md) for installation and CLI usage.
 
 To build Studio from source, install Rust, Node.js 24, pnpm 12.7.0, and the [Tauri platform prerequisites](https://v2.tauri.app/start/prerequisites/). Run these commands from the checkout.
 
@@ -122,4 +122,4 @@ Choose a guide by task or browse the [documentation hub](docs/README.md).
 
 ## License
 
-Distributed under the [GNU General Public License v3.0 only](LICENSE).
+Distributed under the [GNU General Public License v3.0 or later](LICENSE).

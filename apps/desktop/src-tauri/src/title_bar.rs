@@ -36,8 +36,7 @@ pub(super) fn install(window: &WebviewWindow) -> Result<()> {
     header.set_show_close_button(true);
     header.style_context().add_class("somasim-titlebar");
     native.set_titlebar(Some(&header));
-    // Match GTK at first paint. The webview applies the saved Studio preference next.
-    apply(window, window.theme()?)?;
+    // Let GTK draw the header until the webview sends its resolved theme.
     header.show();
     Ok(())
 }

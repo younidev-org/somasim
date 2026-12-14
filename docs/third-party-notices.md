@@ -2,7 +2,7 @@
 
 [< Back to SomaSim Studio](../README.md) • [Documentation Hub](README.md)
 
-SomaSim is distributed under GPL-3.0-only. The Studio package includes the full SomaSim license in `LICENSE`.
+SomaSim is distributed under GPL-3.0-or-later. The Studio package includes the full SomaSim license in `LICENSE`.
 
 | Bundled component | License declared by upstream |
 | --- | --- |

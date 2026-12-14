@@ -314,9 +314,30 @@ fn main() {
                 .get_webview_window("main")
                 .context("finding the Studio window")?;
             #[cfg(target_os = "linux")]
-            title_bar::install(&window)?;
+            {
+                use webkit2gtk::WebViewExt;
+
+                if let Err(error) = title_bar::install(&window) {
+                    eprintln!("Could not install the Studio title bar: {error:#}");
+                }
+                // WebKitGTK can change page zoom before JavaScript sees a gesture.
+                if let Err(error) = window.with_webview(|webview| {
+                    let view = webview.inner();
+                    view.connect_zoom_level_notify(|view| {
+                        if view.zoom_level() != 1.0 {
+                            view.set_zoom_level(1.0);
+                        }
+                    });
+                    view.set_zoom_level(1.0);
+                }) {
+                    eprintln!("Could not lock Studio page zoom: {error:#}");
+                }
+            }
             // Show the main window once the platform decoration is ready.
             window.show()?;
+            if let Err(error) = window.maximize() {
+                eprintln!("Could not maximize the Studio window: {error:#}");
+            }
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![

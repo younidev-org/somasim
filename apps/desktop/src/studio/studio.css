@@ -29,9 +29,12 @@
 }
 .studio-name { font-weight: 450; color: var(--muted); }
 .brand-mark {
-  width: 31px; height: 20px; margin-right: 4px; transform: rotate(38deg);
-  background: radial-gradient(circle at 10px 10px, #102634 3px, #16afa5 3.5px 9.5px, transparent 10px),
-    radial-gradient(circle at 22px 10px, #102634 2.5px, #16afa5 3px 8px, transparent 8.5px);
+  display: block;
+  flex: 0 0 31px;
+  width: 31px;
+  height: 20px;
+  margin-right: 4px;
+  transform: rotate(38deg);
 }
 .workspace-tabs, .file-actions, .run-actions { display: flex; align-items: center; gap: 5px; }
 .app-toolbar :is(.workspace-tabs, .file-actions, .settings, .run-actions) button { min-height: 30px; }

@@ -2,6 +2,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { ExperimentControls } from "../experiment/ExperimentControls";
 import { Icon } from "../Icon";
+import somaMark from "../assets/somasim-mark.svg";
 import { EditorWorkspace } from "../project/EditorWorkspace";
 import { examples } from "../project/examples";
 import { ProjectActions } from "../project/ProjectActions";
@@ -116,7 +117,7 @@ export function Studio() {
   return <div className="studio">
     <header>
       <div className="app-toolbar">
-        <h1><span className="brand-mark" aria-hidden="true" />SomaSim <span className="studio-name">Studio</span></h1>
+        <h1><img className="brand-mark" src={somaMark} alt="" />SomaSim <span className="studio-name">Studio</span></h1>
         <WorkspaceTabs value={workspace} onSelect={selectWorkspace} modalOpen={modalOpen} />
         <ProjectActions project={project} feedback={feedback} onDialogChange={setModalOpen} onDocumentOpened={replaced => {
           if (replaced && !run.active) run.clearRun();

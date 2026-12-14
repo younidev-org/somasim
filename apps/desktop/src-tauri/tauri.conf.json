@@ -10,7 +10,7 @@
     "frontendDist": "../dist"
   },
   "app": {
-    "windows": [{ "label": "main", "title": "SomaSim Studio", "width": 1440, "height": 920, "minWidth": 720, "minHeight": 620, "visible": false }],
+    "windows": [{ "label": "main", "title": "SomaSim Studio", "width": 1440, "height": 920, "minWidth": 720, "minHeight": 620, "visible": false, "zoomHotkeysEnabled": false }],
     "security": {
       "csp": "default-src 'self'; connect-src 'self' ipc: http://ipc.localhost; style-src 'self' 'unsafe-inline'; img-src 'self' data:; worker-src 'self'; font-src 'self' data:"
     }
@@ -20,7 +20,7 @@
     "targets": ["deb"],
     "icon": ["icons/icon.png"],
     "homepage": "https://github.com/younidev-org/somasim",
-    "license": "GPL-3.0-only",
+    "license": "GPL-3.0-or-later",
     "licenseFile": "../../../LICENSE",
     "resources": {
       "../../../LICENSE": "LICENSE",

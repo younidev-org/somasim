@@ -140,6 +140,11 @@ pnpm --dir apps/desktop tauri build --no-bundle
 
 ### Build an installer
 
+The **Linux AppImage** workflow runs when a new version tag such as `v1.1.0`
+is pushed for a commit on `main`. It builds an x86-64 AppImage, checks the
+bundled desktop icon, and attaches the versioned file to a draft GitHub Release
+with a Highlights section. Review and publish the draft from GitHub Releases.
+
 From the repository root, use Tauri's target for the host distribution. For distribution builds, remap build-machine source paths before compiling. The unit separator in `CARGO_ENCODED_RUSTFLAGS` keeps each path mapping intact even if the checkout path contains spaces.
 
 ```sh
