@@ -114,7 +114,7 @@ jobs:
               release_flags+=(--prerelease)
             fi
             {
-              printf '## Highlights\n\n- Linux x86-64 AppImage for SomaSim Studio %s.\n\n' "${GITHUB_REF_NAME#v}"
+              printf '## Highlights\n\n' "${GITHUB_REF_NAME#v}"
               gh api -X POST "repos/$GH_REPO/releases/generate-notes" \
                 -f tag_name="$GITHUB_REF_NAME" --jq .body
             } > release-notes.md
