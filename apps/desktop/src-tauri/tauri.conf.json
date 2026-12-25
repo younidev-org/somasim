@@ -1,7 +1,6 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
   "productName": "SomaSimStudio",
-  "version": "../package.json",
   "identifier": "dev.somasim.studio",
   "build": {
     "beforeDevCommand": "pnpm run dev",

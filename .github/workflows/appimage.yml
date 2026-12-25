@@ -24,6 +24,15 @@ jobs:
             exit 1
           fi
 
+      - name: Verify tag matches the workspace version
+        run: |
+          version=$(cargo metadata --locked --no-deps --format-version 1 \
+            | jq -er '.packages[] | select(.name == "somasim-studio") | .version')
+          if [[ "$GITHUB_REF_NAME" != "v$version" ]]; then
+            echo "::error::Expected tag v$version for the Cargo workspace version."
+            exit 1
+          fi
+
       - uses: pnpm/action-setup@v4
         with:
           package_json_file: apps/desktop/package.json
@@ -46,28 +55,12 @@ jobs:
           APPIMAGE_EXTRACT_AND_RUN: '1'
         run: |
           release_config="$PWD/apps/desktop/src-tauri/tauri.release.conf.json"
-          if [[ "$GITHUB_REF_TYPE" == tag ]]; then
-            # Set the bundle version from the tag without changing the product or window name.
-            export RELEASE_VERSION="${GITHUB_REF_NAME#v}"
-            node --input-type=module - "$release_config" <<'JS'
-          import { readFileSync, writeFileSync } from "node:fs";
-
-          const version = process.env.RELEASE_VERSION;
-          if (!/^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/.test(version)) {
-            throw new Error(`Expected a version tag such as v1.1.0, got ${version}`);
-          }
-          const configPath = process.argv[2];
-          const config = JSON.parse(readFileSync(configPath, "utf8"));
-          config.version = version;
-          writeFileSync(configPath, JSON.stringify(config));
-          JS
-          fi
           export CARGO_ENCODED_RUSTFLAGS="$(printf '%s\037%s' \
             "--remap-path-prefix=$PWD=/somasim-source" \
             "--remap-path-prefix=$HOME=/build-home")"
           pnpm --dir apps/desktop tauri build --config "$release_config" --bundles appimage -- --locked
 
-      - name: Verify the bundled desktop icon
+      - name: Verify AppImage version and desktop icon
         run: |
           images=(target/release/bundle/appimage/*.AppImage)
           if [[ ${#images[@]} -ne 1 || ! -f "${images[0]}" ]]; then
@@ -75,6 +68,10 @@ jobs:
             exit 1
           fi
           image=$(realpath "${images[0]}")
+          if [[ "${image##*/}" != *_"${GITHUB_REF_NAME#v}"_*.AppImage ]]; then
+            echo "::error::Expected the AppImage filename to contain the release version."
+            exit 1
+          fi
           cd "$RUNNER_TEMP"
           "$image" --appimage-extract >/dev/null
           test -s squashfs-root/.DirIcon
