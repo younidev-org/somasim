@@ -308,6 +308,20 @@ fn open_exports(path: PathBuf) -> Ipc<()> {
 /// Register Studio commands and start the Tauri event loop. While the worker owns the active
 /// flag, intercept close requests so the simulation can finish recording its outcome.
 fn main() {
+    let context = tauri::generate_context!();
+    #[cfg(target_os = "linux")]
+    {
+        let app_id = &context.config().identifier;
+        // Set the GDK window identity before Tauri creates its first native window.
+        // GTK's application ID and GDK's program name are independent.
+        gtk::glib::set_prgname(Some(app_id.as_str()));
+        gtk::init().expect("initializing the Studio GTK display");
+        gtk::gdk::set_program_class(app_id);
+        if let Err(error) = desktop_icon::register(app_id) {
+            eprintln!("Could not register the Studio desktop icon: {error:#}");
+        }
+    }
+
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .manage(Active::default())
@@ -320,9 +334,6 @@ fn main() {
             {
                 use webkit2gtk::WebViewExt;
 
-                if let Err(error) = desktop_icon::register_appimage(&app.config().identifier) {
-                    eprintln!("Could not register the Studio AppImage icon: {error:#}");
-                }
                 if let Err(error) = title_bar::install(&window) {
                     eprintln!("Could not install the Studio title bar: {error:#}");
                 }
@@ -373,7 +384,7 @@ fn main() {
                 api.prevent_close();
             }
         })
-        .run(tauri::generate_context!())
+        .run(context)
         .expect("running SomaSim Studio");
 }
 

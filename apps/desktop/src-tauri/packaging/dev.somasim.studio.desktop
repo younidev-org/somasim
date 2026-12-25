@@ -3,6 +3,6 @@ Type=Application
 Name=SomaSim Studio
 Exec=somasim-studio
 Icon=somasim-studio
-StartupWMClass=somasim-studio
+StartupWMClass=dev.somasim.studio
 Terminal=false
 Categories=Science;
