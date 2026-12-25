@@ -35,7 +35,7 @@ pub(crate) fn write_resolved(
 ) -> Result<()> {
     let dt = model.experiment.time_step_min;
     let bounds = model.environment.bounds_um.map(f64::from);
-    let configuration = json!({
+    let mut configuration = json!({
         "schema_version": 1,
         "output_schema_version": results::SCHEMA_VERSION,
         "language_version": record.language_version,
@@ -64,6 +64,10 @@ pub(crate) fn write_resolved(
         "populations": resolved_populations(model, populations),
         "fields": resolved_fields(model, condition_index, world, bounds[1] - bounds[0]),
     });
+
+    if !model.rules.controls.is_empty() {
+        configuration["controls"] = json!(model.controls(condition_index));
+    }
 
     // Publish only after the complete document has been written in the run directory.
     let mut file = tempfile::NamedTempFile::new_in(root)?;

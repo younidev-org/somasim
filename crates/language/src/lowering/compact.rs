@@ -15,6 +15,17 @@ fn names<'a>(node: &Node, text: &'a str) -> Result<Vec<&'a str>, Diagnostic> {
     list.split(',').map(|s| name(node, s.trim())).collect()
 }
 
+pub(super) fn list<'a>(node: &Node, text: &'a str) -> Result<Vec<&'a str>, Diagnostic> {
+    if !text.starts_with('[') || !text.ends_with(']') {
+        return Err(at(
+            node,
+            "INVALID_LIST",
+            "expected a bracketed list of names",
+        ));
+    }
+    names(node, text)
+}
+
 fn block(node: &Node, head: String, items: Vec<Node>) -> Node {
     Node {
         span: node.span.clone(),
@@ -102,7 +113,7 @@ fn settings(items: &[Node], choice: bool, budget: &mut usize) -> Result<Vec<Node
     for item in items {
         if item.head == word::INITIAL {
             initial.extend(Section::body(item)?);
-        } else if choice && matches!(item.body, Body::Value(..)) {
+        } else if choice && keyword(item) != word::CONTROL && matches!(item.body, Body::Value(..)) {
             initial.push(item);
         } else if choice
             && items.len() == 1
@@ -213,7 +224,86 @@ pub(super) fn expand(nodes: Vec<Node>) -> Result<(Vec<Node>, bool), Diagnostic> 
             "include this factor in EXPERIMENT Combine",
         ));
     }
+    expand_region_groups(&mut output, &mut budget)?;
     Ok((output, combine.is_some()))
+}
+
+/// Resolve shared region lists once, then use the existing supply-list lowering.
+fn expand_region_groups(nodes: &mut [Node], budget: &mut usize) -> Result<(), Diagnostic> {
+    let Some(environment) = nodes.iter_mut().find(|node| node.head == word::ENVIRONMENT) else {
+        return Ok(());
+    };
+    let Body::Block(items) = &mut environment.body else {
+        return Ok(());
+    };
+    if !items.iter().any(|item| keyword(item) == word::REGION_GROUP) {
+        return Ok(());
+    }
+    let mut regions = std::collections::HashSet::new();
+    let mut seen = super::DeclarationSpans::new();
+    for item in items.iter() {
+        match keyword(item) {
+            word::REGION => {
+                let (id, _) = super::region_header(item)?;
+                unique(item, &mut seen, id)?;
+                regions.insert(id);
+            }
+            word::FIELD => unique(item, &mut seen, named(item)?)?,
+            _ => {}
+        }
+    }
+    let mut groups = HashMap::new();
+    for item in items
+        .iter()
+        .filter(|item| keyword(item) == word::REGION_GROUP)
+    {
+        let id = named(item)?;
+        unique(item, &mut seen, id)?;
+        let (text, _) = value(item)?;
+        let members = list(item, text)?;
+        let mut used = super::DeclarationSpans::new();
+        for &member in &members {
+            unique(item, &mut used, member)?;
+            if !regions.contains(member) {
+                return Err(at(
+                    item,
+                    "UNKNOWN_REFERENCE",
+                    format!("unknown region {member} in group {id}"),
+                ));
+            }
+        }
+        groups.insert(
+            id.to_owned(),
+            members.into_iter().map(str::to_owned).collect::<Vec<_>>(),
+        );
+    }
+    items.retain(|item| keyword(item) != word::REGION_GROUP);
+    for condition in nodes
+        .iter_mut()
+        .filter(|node| keyword(node) == word::CONDITION)
+    {
+        let Body::Block(settings) = &mut condition.body else {
+            continue;
+        };
+        for supply in settings
+            .iter_mut()
+            .filter(|node| keyword(node) == word::FOR)
+        {
+            let Body::Block(entries) = &mut supply.body else {
+                continue;
+            };
+            for entry in entries.iter_mut().filter(|node| keyword(node) == word::IN) {
+                let text = entry.head[word::IN.len()..].trim();
+                if let Some(members) = groups.get(text) {
+                    for _ in members {
+                        charge(budget, entry, &[])?;
+                    }
+                    entry.head = format!("{} [{}]", word::IN, members.join(", "));
+                }
+            }
+        }
+    }
+    Ok(())
 }
 
 fn product_conditions(

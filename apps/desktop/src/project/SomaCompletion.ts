@@ -46,17 +46,17 @@ const keywords = (...keys: string[]): Entry[] => keys.map(key => [key, "keyword"
 const values = (...keys: string[]): Entry[] => keys.map(key => [key, "value"]);
 const functions = (...keys: string[]): Entry[] => keys.map(key => [key, "function", argument]);
 
-const root = [...blocks("PARAMETERS", "ENVIRONMENT", "EXPERIMENT", "MEASUREMENTS"), ...named("CELL", "AGENT", "POPULATION", "CONDITION", "FUNCTION", "FACTOR")];
+const root = [...blocks("PARAMETERS", "CONTROLS", "ENVIRONMENT", "EXPERIMENT", "MEASUREMENTS"), ...named("CELL", "AGENT", "POPULATION", "CONDITION", "FUNCTION", "FACTOR", "ENUM")];
 const agent = [...property("DIAMETER", "MOVEMENT_PER_STEP", "ABSTRACT"), ...blocks("STATE"), ...named("RULE", "OVERRIDE")];
 const actions: Entry[] = [["SELF", "reference", "."], ...keywords("SET", "TAKE", "RELEASE", "CAPTURE", "CREATE", "MOVE", "REMOVE"), ["RUPTURE", "keyword"] as Entry];
 const guarded = [...keywords("WHEN"), ...actions];
 const rule = [...guarded, ...keywords("CHANCE", "RATE")];
 const expression = [...values("TRUE", "FALSE"), ...functions("MIN")];
-const observation: Entry[] = [["SELF", "reference", "."], ["FIELD_ACCESS", "reference", "."], ...expression, ...keywords("NOT"), ...values("AGE", "TIME_STEP"), ...functions("STATE", "FIELD", "GRADIENT", "NEAREST", "CONTAINED", "INSIDE")];
+const observation: Entry[] = [["SELF", "reference", "."], ["FIELD_ACCESS", "reference", "."], ["CONTROL_ACCESS", "reference", "."], ...expression, ...keywords("NOT"), ...values("AGE", "TIME_STEP"), ...functions("STATE", "FIELD", "GRADIENT", "NEAREST", "CONTAINED", "INSIDE")];
 
 // Keep the offered forms aligned with the lowerer. Reserved grammar features such as Delivery stay out.
 const body = new Map<string, Entry[]>(Object.entries({
-  ENVIRONMENT: [...property("BOUNDS"), ...blocks("FIELDS"), ...named("FIELD", "REGION")],
+  ENVIRONMENT: [...property("BOUNDS"), ...blocks("FIELDS"), ...named("FIELD", "REGION", "REGION_GROUP")],
   FUNCTION: keywords("RETURN"),
   FIELDS: property("RESOLUTION", "DIFFUSION", "DECAY", "BOUNDARY"),
   FIELD: property("RESOLUTION", "DIFFUSION", "DECAY", "BOUNDARY"),
@@ -68,7 +68,7 @@ const body = new Map<string, Entry[]>(Object.entries({
   POPULATION: property("COUNT", "CENTER", "RADIUS", "REGION"),
   EXPERIMENT: [...property("COMBINE", "SEED", "THREADS", "STEPS", "TIME_STEP", "SNAPSHOT_INTERVAL", "SNAPSHOT_CONTACTS"), ...blocks("SPHERICAL_MECHANICS")],
   SPHERICAL_MECHANICS: property("INTERACTION_MARGIN", "MAX_DISPLACEMENT"),
-  CONDITION: [...blocks("INITIAL"), ...named("FOR", "SEED_POPULATION")],
+  CONDITION: [...blocks("INITIAL"), ...named("FOR", "SEED_POPULATION", "CONTROL")],
   FOR: [...property("INITIAL", "BOUNDARY"), ...named("IN")],
   IN: property("INITIAL", "SOURCE"),
   SEED_POPULATION: property("CENTER", "RADIUS"),
@@ -112,6 +112,7 @@ function scopeFor(text: string, indent: number, line: number): Scope {
 function collectSource(lines: string[], row: number, before: string) {
   const declarations = new Map<string, Set<string>>();
   const states = new Map<string, Set<string>>();
+  const enumMembers = new Map<string, Set<string>>();
   const parents = new Map<string, string>();
   const locals = new Map<number, Set<string>>();
   const scopes: Scope[] = [];
@@ -154,8 +155,21 @@ function collectSource(lines: string[], row: number, before: string) {
 
     const parent = scopes.at(-1)?.key;
     const name = text.split(equals, 1)[0].trim();
+    if (text.includes(equals) && name.startsWith(`${word("REGION_GROUP")} `)) {
+      const id = name.slice(word("REGION_GROUP").length).trim();
+      if (identifierAtStart.exec(id)?.[0] === id) record(declarations, word("REGION_GROUP"), id);
+    }
+    if (text.includes(equals) && name.startsWith(`${word("ENUM")} `)) {
+      const id = name.slice(word("ENUM").length).trim();
+      const members = text.split(open)[1]?.split(close)[0];
+      if (identifierAtStart.exec(id)?.[0] === id && members) {
+        for (const member of members.split(comma).map(member => member.trim())) {
+          if (identifierAtStart.exec(member)?.[0] === member) record(enumMembers, id, member);
+        }
+      }
+    }
     if (!text.includes(equals) || identifierAtStart.exec(name)?.[0] !== name) return;
-    if (parent === word("PARAMETERS")) record(declarations, parent, name);
+    if (parent === word("PARAMETERS") || parent === word("CONTROLS")) record(declarations, parent, name);
     if (parent === word("STATE")) {
       const owner = scopes.find(scope => typeWords.has(scope.key));
       if (owner) record(states, owner.name, name);
@@ -199,7 +213,7 @@ function collectSource(lines: string[], row: number, before: string) {
     visited.add(name);
     for (const entry of states.get(name) ?? []) stateNames.add(entry);
   }
-  return { prefix, cursor, declarations, stateNames, localNames: activeRule ? locals.get(activeRule.line) : undefined };
+  return { prefix, cursor, declarations, enumMembers, stateNames, localNames: activeRule ? locals.get(activeRule.line) : undefined };
 }
 
 function staticSuggestions(entries: Entry[]): SomaSuggestion[] {
@@ -215,9 +229,12 @@ function references(names: Iterable<string> | undefined, detail: string): SomaSu
 
 // Select a namespace at reference sites before falling back to property or expression suggestions.
 function candidates(context: ReturnType<typeof collectSource>): SomaSuggestion[] {
-  const { prefix, cursor, declarations, stateNames, localNames } = context;
+  const { prefix, cursor, declarations, enumMembers, stateNames, localNames } = context;
   const parent = cursor.at(-1)?.key;
-  const text = prefix.trim();
+  const raw = prefix.trim();
+  const text = parent === word("MEASUREMENTS")
+    ? raw.replace(/^[a-z][a-z0-9_-]*\s*=\s*/, "")
+    : raw;
   if (text.endsWith(colon)) return [];
   const parts = text.split(/\s+/);
   const [first = "", second, third] = parts;
@@ -231,11 +248,16 @@ function candidates(context: ReturnType<typeof collectSource>): SomaSuggestion[]
   const populations = () => names("POPULATION", "Founder population");
 
   if (text.endsWith("field.")) return fields();
+  if (text.endsWith("control.") || (first === word("CONTROL") && !second)) {
+    return names("CONTROLS", "Run control");
+  }
   if (text.endsWith("self.")) return references(stateNames, "Agent state");
+  const qualifier = text.match(/(?:^|[^a-z0-9_-])([a-z][a-z0-9_-]*)\.$/)?.[1];
+  if (qualifier && enumMembers.has(qualifier)) return references(enumMembers.get(qualifier), "Enum member");
   if (first === word("COMBINE") && text.includes(equals)) return names("FACTOR", "Experimental factor");
   if (parent === word("INITIAL") && !text.includes(equals)) return fields();
   if (!text && cursor.at(-2)?.key === word("FACTOR")) {
-    return [...staticSuggestions([...values("DEFAULT_CHOICE"), ...blocks("INITIAL"), ...named("FOR", "SEED_POPULATION")]), ...fields()];
+    return [...staticSuggestions([...values("DEFAULT_CHOICE"), ...blocks("INITIAL"), ...named("FOR", "SEED_POPULATION", "CONTROL")]), ...fields()];
   }
   if (first === word("CONDITION") && second) {
     if (third === word("EXTENDS")) return conditions();
@@ -255,7 +277,7 @@ function candidates(context: ReturnType<typeof collectSource>): SomaSuggestion[]
   if (first === word("OVERRIDE") && !second) return staticSuggestions(named("RULE"));
   if (parent === word("FOR") && first === word("IN") && !text.includes(close)) {
     const used = text.split(open)[1]?.split(comma).map(name => name.trim());
-    return regions().filter(item => !used?.includes(item.label));
+    return used ? regions().filter(item => !used.includes(item.label)) : [...regions(), ...names("REGION_GROUP", "Region group")];
   }
   if (first === word("REGION") && parent === word("ENVIRONMENT") && text.includes(equals)) return staticSuggestions(blocks("BOX", "SPHERE", "CYLINDER"));
   if (parent === word("MEASUREMENTS")) {

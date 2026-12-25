@@ -257,6 +257,7 @@ impl<'a> Compiler<'a> {
                 locals: &[],
                 types: &self.names,
                 fields: self.fields,
+                controls: &self.parameters.controls,
             };
             let rule = lower_rule(item, id, &context, &self.declarations, self.parameters)?;
             if let Some(index) = inherited {
@@ -582,7 +583,13 @@ pub(super) fn lower(
         native.push(ty);
         types.push(definition.agent);
     }
-    Ok((native, RuleProgram { types }))
+    Ok((
+        native,
+        RuleProgram {
+            types,
+            ..RuleProgram::default()
+        },
+    ))
 }
 
 /// Compile a completed-state filter with the same observation types as an agent rule. Each possible
@@ -615,6 +622,7 @@ pub(super) fn predicate(
         locals: &[],
         types: &ids,
         fields,
+        controls: &params.controls,
     };
     Ok(expression::compile(text, span, &scope, params, Some(ValueType::Bool))?.0)
 }

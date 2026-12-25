@@ -239,8 +239,10 @@ pub(crate) fn initial_world(
         for (index, ty) in created.into_iter().enumerate() {
             creation_slots[ty] = Some(named_populations + index);
         }
+        let mut rules = model.rules.clone();
+        rules.controls = model.controls(condition_index);
         world.with_authored(
-            model.rules.clone(),
+            rules,
             slots.into_iter().map(|(ty, _)| ty).collect(),
             creation_slots,
             model.cells.types.iter().map(|ty| ty.diameter_um).collect(),

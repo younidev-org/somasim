@@ -13,6 +13,15 @@ use somasim_model::{
 };
 use std::ops::Range;
 
+/// Detect predicates in both bare and explicitly named measurements.
+pub(super) fn has_predicate(item: &Node) -> bool {
+    let selector = match &item.body {
+        Body::Value(text, _) => text,
+        _ => &item.head,
+    };
+    selector.split_whitespace().any(|word| word == word::WHERE)
+}
+
 /// Resolve the authored measurement list without touching the numerical engine.
 ///
 /// # Parameters
@@ -38,13 +47,20 @@ pub(super) fn lower(
     program: &RuleProgram,
     predicate: impl Fn(&str, Range<usize>, usize) -> Result<Expr, Diagnostic>,
 ) -> Result<Vec<Measurement>, Diagnostic> {
+    let mut seen = super::DeclarationSpans::new();
     Section::body(node)?
         .iter()
         .map(|item| {
-            if !matches!(item.body, Body::Statement) {
-                return Err(unsupported(item));
-            }
-            let mut words = item.head.split_whitespace();
+            let (selector, label) = match &item.body {
+                Body::Statement => (
+                    item.head.as_str(),
+                    item.head.split_whitespace().collect::<Vec<_>>().join(" "),
+                ),
+                Body::Value(text, _) => (text.as_str(), super::name(item, &item.head)?.to_owned()),
+                _ => return Err(unsupported(item)),
+            };
+            super::unique(item, &mut seen, &label)?;
+            let mut words = selector.split_whitespace();
             let (Some(operation), Some(name), Some(word::IN)) =
                 (words.next(), words.next(), words.next())
             else {
@@ -114,10 +130,7 @@ pub(super) fn lower(
                 }
                 _ => return Err(unsupported(item)),
             };
-            Ok(Measurement {
-                label: item.head.split_whitespace().collect::<Vec<_>>().join(" "),
-                kind,
-            })
+            Ok(Measurement { label, kind })
         })
         .collect()
 }

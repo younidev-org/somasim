@@ -143,6 +143,11 @@ impl<'a> Snapshot<'a> {
             Expr::Age => Value::Scalar(f64::from(self.step - state.born) * self.program.dt),
             // A rate expression uses the same interval as the scheduler.
             Expr::TimeStep => Value::Scalar(self.program.dt),
+            Expr::Control(name) => {
+                Value::Scalar(*self.program.definitions.controls.get(name).ok_or_else(|| {
+                    DiagnosticCode::InvalidRuleValue.error(format_args!("unknown control {name}"))
+                })?)
+            }
             // Sample the field at the original actor center.
             Expr::Field(slot) => Value::Scalar(self.grid(*slot)?.sample(self.cell.position_um)),
             // A gradient becomes a direction candidate without normalizing away its magnitude.

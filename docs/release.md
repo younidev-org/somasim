@@ -13,6 +13,12 @@ sudo rpm --nosignature -i './SomaSim Studio-1.0.0-1.x86_64.rpm'
 
 Studio bundles the Soma editor, viewer, and Rust simulator. Package installation may download system libraries. Authoring and simulation work offline once the package and its dependencies are installed. See [verification and packaging](verification.md) to build the installers and check the candidate on a target system.
 
+On Linux, launching the AppImage registers its icon and launcher for the current
+user so GNOME and other Wayland desktops can match the running window. Keep the
+AppImage somewhere permanent and launch it again after moving it. RPM and DEB
+packages install the matching launcher as part of installation. Windows builds
+use the same artwork as a multi-resolution icon in the executable.
+
 To use the CLI, build it from the matching source checkout. Give each run a new output directory.
 
 ```sh

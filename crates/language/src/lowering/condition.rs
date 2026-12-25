@@ -203,7 +203,10 @@ fn condition(
     parent: Option<&Condition>,
 ) -> Result<Condition, Diagnostic> {
     // Supplies and seed overrides bind different namespaces within the same condition.
-    let scope = Section::checked(params, node, &[], &[word::FOR, word::SEED_POPULATION])?;
+    let mut control_overrides = parent
+        .map(|base| base.control_overrides.clone())
+        .unwrap_or_default();
+    let mut seen_controls = DeclarationSpans::new();
     // Copy the flattened parent so updating a child never changes its siblings.
     let mut seed_overrides = parent
         .map(|base| base.seed_overrides.clone())
@@ -215,8 +218,34 @@ fn condition(
     let mut seen_seeds = DeclarationSpans::new();
     let mut seen_fields = DeclarationSpans::new();
     // Keep the original order for source checks and duplicate diagnostics.
-    for item in scope.items {
-        if keyword(item) == word::SEED_POPULATION {
+    for item in Section::body(node)? {
+        let kind = keyword(item);
+        if kind == word::CONTROL {
+            let id = named(item)?;
+            if !params.controls.contains_key(id) {
+                return Err(at(
+                    item,
+                    "UNKNOWN_REFERENCE",
+                    format!("unknown control {id}"),
+                ));
+            }
+            unique(item, &mut seen_controls, id)?;
+            let (text, span) = super::value(item)?;
+            let value = super::expression::scalar(
+                text,
+                span,
+                somasim_model::rules::Dimension::SCALAR,
+                params,
+            )?;
+            control_overrides.insert(id.into(), value);
+            continue;
+        }
+        if !matches!(kind, word::FOR | word::SEED_POPULATION)
+            || !matches!(item.body, crate::ast::Body::Block(_))
+        {
+            return Err(super::unsupported(item));
+        }
+        if kind == word::SEED_POPULATION {
             // The shared validator binds this name after founder declarations are known.
             let name = named(item)?;
             // Override shape only. Counts and population order must stay matched.
@@ -303,6 +332,7 @@ fn condition(
         // Soma conditions leave contact probabilities as configured on each cell type.
         kill_probability_overrides: BTreeMap::new(),
         seed_overrides,
+        control_overrides,
     })
 }
 

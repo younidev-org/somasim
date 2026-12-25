@@ -69,6 +69,7 @@ fn failed_authored_transition_preserves_the_completed_world_on_retry() {
                 },
             ],
         }],
+        ..RuleProgram::default()
     };
     let mut world =
         World::from_resolved([-1.0, 1.0], 42, 1.0, &[population], vec![Some(field)], None)

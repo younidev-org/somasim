@@ -152,6 +152,16 @@ pub mod symbol {
 /// Declaration names, property keys, and built-in source values.
 pub mod word {
     tokens!(keywords, &str;
+        /// Declare dimensionless values configurable per experiment condition.
+        CONTROLS = "CONTROLS";
+        /// Override a named control in a condition or factor choice.
+        CONTROL = "Control";
+        /// Read an effective run control using control.name.
+        CONTROL_ACCESS = "control";
+        /// Declare a set of mutually exclusive named state values.
+        ENUM = "ENUM";
+        /// Give regional supplies a shared list of regions.
+        REGION_GROUP = "RegionGroup";
         /// Shared settings and named field blocks in the environment.
         FIELDS = "Fields";
         /// Pure expression helper with named arguments.

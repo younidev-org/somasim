@@ -915,3 +915,100 @@ CONDITION supplied:"#,
         }
     }
 }
+
+/// A factor override changes the observed control and the completed enum state.
+/// The resolved archive exposes the same setting used by the rule.
+#[test]
+fn condition_controls_drive_named_state_measurements() {
+    let source = r#"
+CONTROLS:
+    trigger = 0
+
+ENUM phase = [resting, active]
+
+ENVIRONMENT:
+    Bounds = [-10, 10] um
+    Region chamber = Box:
+        Min = [-4, -4, -4] um
+        Max = [4, 4, 4] um
+    RegionGroup chambers = [chamber]
+    Field tracer:
+        Resolution = 5
+        Diffusion = 0 um2/min
+        Decay = 0 1/min
+        Boundary = @ZeroFlux
+
+CELL sample:
+    Diameter = 2 um
+    State:
+        phase = phase.resting
+    Rule activate:
+        When control.trigger == 1:
+            self.phase = phase.active
+
+POPULATION colony OF sample:
+    Count = 1
+    Radius = 0 um
+    Center = [0, 0, 0] um
+
+EXPERIMENT:
+    Seed = 1
+    TimeStep = 1 min
+    Steps = 1
+    SnapshotInterval = 1
+    Combine = dose
+
+CONDITION base:
+    Initial:
+        tracer = 0 uM
+    For tracer:
+        In chambers:
+            Source = 1 uM/min
+
+FACTOR dose:
+    untreated:
+        Default
+    treated:
+        Control trigger = 1
+
+MEASUREMENTS:
+    active_cells = Count colony In Environment Where self.phase == phase.active
+    tracer_level = Mean tracer In chamber
+"#;
+    let work = tempfile::tempdir().unwrap();
+    for (condition, active) in [("untreated", 0.0), ("treated", 1.0)] {
+        let output = work.path().join(condition);
+        run_soma(source, &output, Some(condition));
+        let results = Run::open(&output).unwrap().results().unwrap();
+        assert_eq!(results.measurements[0].label, "active_cells");
+        assert_eq!(results.snapshots[0].measurements[0], Some(0.0));
+        assert_eq!(results.snapshots[1].measurements, [Some(active), Some(1.0)]);
+        let resolved: Value =
+            serde_json::from_slice(&fs::read(output.join("resolved.json")).unwrap()).unwrap();
+        assert_eq!(resolved["controls"]["trigger"].as_f64(), Some(active));
+    }
+
+    rejects_soma(
+        &source.replace("Control trigger = 1", "Control wrong = 1"),
+        "unknown control wrong",
+    );
+    rejects_soma(
+        &source.replace("Control trigger = 1", "Control trigger = 1 min"),
+        "incompatible units",
+    );
+    rejects_soma(
+        &source.replace("self.phase = phase.active", "self.phase = 1"),
+        "expected Enum",
+    );
+    rejects_soma(
+        &source.replace(
+            "RegionGroup chambers = [chamber]",
+            "RegionGroup chambers = [missing]",
+        ),
+        "unknown region missing",
+    );
+    rejects_soma(
+        &source.replace("tracer_level = Mean", "active_cells = Mean"),
+        "active_cells already declared",
+    );
+}

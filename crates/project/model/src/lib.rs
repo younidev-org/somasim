@@ -282,6 +282,9 @@ pub struct Condition {
     /// Placement changes keyed by founder population. Counts and traversal order stay fixed.
     #[serde(default)]
     pub seed_overrides: BTreeMap<String, SeedOverride>,
+    /// Overrides of dimensionless controls for this condition.
+    #[serde(default)]
+    pub control_overrides: BTreeMap<String, f64>,
 }
 
 impl Condition {

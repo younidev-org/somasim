@@ -103,6 +103,9 @@ pub(super) fn validate(
                 (ValueType::Scalar(dimension), Value::Scalar(value)) => {
                     value.is_finite() && (dimension != Dimension::AMOUNT || value >= 0.0)
                 }
+                (ValueType::Enum { variants, .. }, Value::Scalar(value)) => {
+                    value >= 0.0 && value.fract() == 0.0 && value < variants as f64
+                }
                 (ValueType::Bool, Value::Bool(_)) => true,
                 (ValueType::Vector, Value::Vector(value)) => {
                     value.iter().all(|number| number.is_finite())
@@ -117,7 +120,7 @@ pub(super) fn validate(
                 ))
             );
         }
-        rules(ty, types, fields, &path)?;
+        rules(ty, program, fields, &path)?;
         let mut hazard_fields = HashSet::new();
         for hazard in &ty.field_hazards {
             ensure!(
@@ -276,7 +279,7 @@ enum Kind {
 impl From<ValueType> for Kind {
     fn from(ty: ValueType) -> Self {
         match ty {
-            ValueType::Scalar(_) => Self::Number,
+            ValueType::Scalar(_) | ValueType::Enum { .. } => Self::Number,
             ValueType::Bool => Self::Bool,
             ValueType::Vector => Self::Vector,
             ValueType::Agent => Self::Handle,
@@ -288,6 +291,7 @@ struct Layout<'a> {
     types: &'a [AgentType],
     actor: &'a AgentType,
     fields: usize,
+    controls: &'a std::collections::BTreeMap<String, f64>,
     locals: Vec<Kind>,
 }
 
@@ -307,6 +311,7 @@ impl Layout<'_> {
             }
             Expr::Literal(_) => return None,
             Expr::Age | Expr::TimeStep => Number,
+            Expr::Control(name) if self.controls.contains_key(name) => Number,
             Expr::State(slot) => self.actor.state.get(*slot)?.value_type.into(),
             Expr::Local(slot) => *self.locals.get(*slot)?,
             Expr::Field(slot) if *slot < self.fields => Number,
@@ -395,14 +400,15 @@ impl Layout<'_> {
 }
 
 /// Validate the runtime slots needed by every named rule before construction.
-fn rules(ty: &AgentType, types: &[AgentType], fields: usize, path: &str) -> Result<()> {
+fn rules(ty: &AgentType, program: &RuleProgram, fields: usize, path: &str) -> Result<()> {
     let mut names = HashSet::new();
     for rule in &ty.rules {
         let path = format!("{path}.rules[{}]", rule.name);
         super::unique(&mut names, &rule.name, &path)?;
         // Binding order determines which previously observed slots are in scope.
         let mut layout = Layout {
-            types,
+            types: &program.types,
+            controls: &program.controls,
             actor: ty,
             fields,
             locals: Vec::new(),
@@ -464,6 +470,7 @@ pub(super) fn measurements(model: &Model, fields: usize) -> Result<()> {
                             && model.rules.types.get(*slot).is_some_and(|actor| {
                                 let layout = Layout {
                                     types: &model.rules.types,
+                                    controls: &model.rules.controls,
                                     actor,
                                     fields,
                                     locals: Vec::new(),

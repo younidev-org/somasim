@@ -86,6 +86,18 @@ impl ValidatedModel {
         &self.field_supplies[condition_index]
     }
 
+    /// Merge the selected condition's overrides with the declared control defaults.
+    pub fn controls(&self, condition_index: usize) -> std::collections::BTreeMap<String, f64> {
+        let mut controls = self.rules.controls.clone();
+        controls.extend(
+            self.experiment.conditions[condition_index]
+                .control_overrides
+                .iter()
+                .map(|(name, value)| (name.clone(), *value)),
+        );
+        controls
+    }
+
     /// Read the field rules for a valid cell type index. The rules contain per-step exchange
     /// amounts in concentration units, ready for the engine’s node update.
     pub fn field_rules(&self, type_index: usize) -> &[ResolvedFieldRule] {
@@ -674,6 +686,19 @@ pub fn validate(model: Model) -> Result<ValidatedModel> {
             ensure!(
                 ids.contains(name.as_str()),
                 "condition {}: unknown seed population {name}",
+                condition.id
+            );
+        }
+    }
+    ensure!(
+        model.rules.controls.values().all(|value| value.is_finite()),
+        "control defaults must be finite"
+    );
+    for condition in &experiment.conditions {
+        for (name, value) in &condition.control_overrides {
+            ensure!(
+                model.rules.controls.contains_key(name) && value.is_finite(),
+                "condition {}: invalid control override {name}",
                 condition.id
             );
         }

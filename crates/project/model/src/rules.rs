@@ -9,6 +9,8 @@
 pub struct RuleProgram {
     /// Flattened type definitions in authored declaration order.
     pub types: Vec<AgentType>,
+    /// Dimensionless controls in name order, with effective values in a running world.
+    pub controls: std::collections::BTreeMap<String, f64>,
 }
 
 /// Native mechanism set available to the authored type.
@@ -120,6 +122,8 @@ pub enum ValueType {
     Bool,
     /// Three coordinates usable as a movement direction.
     Vector,
+    /// Named state values from one declared enum, represented by ordinal scalars.
+    Enum { declaration: usize, variants: usize },
     /// An optional live agent handle returned by a query.
     Agent,
 }
@@ -160,6 +164,8 @@ pub enum Expr {
     Age,
     /// Transition duration in minutes.
     TimeStep,
+    /// Read an immutable control selected for the current run.
+    Control(String),
     /// Concentration in µM at the actor’s field sample location.
     Field(usize),
     /// Local field gradient in µM/µm in world-axis order.

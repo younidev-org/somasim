@@ -1,5 +1,8 @@
 //! Desktop IPC. Model and execution semantics live in the shared Rust crates.
 
+#[cfg(target_os = "linux")]
+mod desktop_icon;
+
 // GTK supplies the themed window decoration on Linux.
 #[cfg(target_os = "linux")]
 mod title_bar;
@@ -317,6 +320,9 @@ fn main() {
             {
                 use webkit2gtk::WebViewExt;
 
+                if let Err(error) = desktop_icon::register_appimage(&app.config().identifier) {
+                    eprintln!("Could not register the Studio AppImage icon: {error:#}");
+                }
                 if let Err(error) = title_bar::install(&window) {
                     eprintln!("Could not install the Studio title bar: {error:#}");
                 }

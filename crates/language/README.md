@@ -43,6 +43,17 @@ See [Writing shorter models](../../docs/guides/soma-language.md#writing-shorter-
 | `FACTOR name:` | Each named choice contains condition overrides, direct initial assignments, or just `Default` to inherit all settings. |
 | `Combine = layout * treatment` in `EXPERIMENT` | Use exactly one base `CONDITION` and every factor once. Generate up to 1,024 conditions in product order, with the rightmost choice varying fastest. The first generated condition is the default. Names join with underscores and must be unique valid identifiers. Conflicting field or seed overrides are errors. |
 
+### Controls, named states, and observations
+
+| Form | Meaning |
+| --- | --- |
+| `CONTROLS:` with `checkpoint_blockade = 0` | Defines a dimensionless default. The expression may refer to compile-time parameters. |
+| `Control checkpoint_blockade = 0.5` | Overrides a declared control in a condition or factor choice. Overrides inherit through `EXTENDS`. Combining factors that override the same control is an error. |
+| `control.checkpoint_blockade` | Reads the effective value in a rule or measurement predicate. Effective values are recorded in `resolved.json`. |
+| `ENUM mode = [unpolarized, antitumor, protumor]` | Defines named values. Initialize a state slot with `mode.unpolarized` to infer its enum type. Assignments and equality comparisons require the same enum. Enum values do not support arithmetic or ordering. |
+| `RegionGroup vessels = [vessel_sw, vessel_ne]` | Defines a named list inside `ENVIRONMENT`. Use `In vessels:` under a regional field supply. Each member must be a distinct declared region. |
+| `tumor_count = Count cancer In Environment` | Gives a measurement a stable identifier for charts and exports. Bare `Count` and `Mean` still use their selector text as the label. |
+
 ### Type inheritance
 
 | Form | Behavior |

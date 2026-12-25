@@ -38,6 +38,7 @@ fn indexed_nearest_matches_scan_across_radii_compartments_and_ties() {
     let mut program = Program::new(
         RuleProgram {
             types: vec![definition("base", None), definition("child", Some(0))],
+            ..RuleProgram::default()
         },
         vec![0, 1],
         vec![None, None],

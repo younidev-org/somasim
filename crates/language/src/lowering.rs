@@ -206,10 +206,11 @@ fn lower(nodes: &[Node], source_end: usize, combined: bool) -> Result<SpannedMod
     let needs_predicates = match measurement_node {
         Some(node) => Section::body(node)?
             .iter()
-            .any(|item| item.head.split_whitespace().any(|word| word == word::WHERE)),
+            .any(|item| measurements::has_predicate(item)),
         None => false,
     };
-    let (types, program) = rules::lower(nodes, fields, &params, &seen_types, needs_predicates)?;
+    let (types, mut program) = rules::lower(nodes, fields, &params, &seen_types, needs_predicates)?;
+    program.controls.clone_from(&params.controls);
     // Traverse the parsed declarations in order so vector slots follow the source.
     for node in nodes {
         // Dispatch on the first word and leave the complete header to each lowerer.
@@ -224,9 +225,9 @@ fn lower(nodes: &[Node], source_end: usize, combined: bool) -> Result<SpannedMod
                 populations.push((node, population));
             }
             // Conditions are resolved together so a child can precede its parent.
-            word::CONDITION => {}
+            word::CONDITION | word::ENUM => {}
             // Dedicated singleton lookups handle these declarations and their children.
-            word::ENVIRONMENT | word::EXPERIMENT | word::MEASUREMENTS | word::PARAMETERS
+            word::ENVIRONMENT | word::EXPERIMENT | word::MEASUREMENTS | word::PARAMETERS | word::CONTROLS
                 // Extra header text would otherwise bypass those exact-name lookups.
                 if node.head == keyword(node) => {}
             // Reject source forms that have no top-level lowering path.

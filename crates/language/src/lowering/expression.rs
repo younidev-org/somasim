@@ -18,12 +18,16 @@ use somasim_model::{
     Field,
     rules::{BinaryOp, Dimension, Expr, StateSlot, UnaryOp, Value, ValueType},
 };
-use std::{collections::HashMap, ops::Range};
+use std::{
+    collections::{BTreeMap, HashMap},
+    ops::Range,
+};
 
 /// Compile-time constants keyed by the authored names available to an expression.
 pub(super) struct Parameters {
     values: HashMap<String, Constant>,
     functions: Functions,
+    pub(super) controls: BTreeMap<String, f64>,
 }
 
 type Functions = HashMap<String, Function>;
@@ -148,7 +152,7 @@ pub(super) fn parameters(node: Option<&Node>, nodes: &[Node]) -> Result<Paramete
         declarations.insert(id, binding);
     }
     // Cache successful results and track only the active dependency path.
-    let mut values = HashMap::new();
+    let mut values = enum_values(nodes)?;
     let mut resolving = Vec::new();
     for binding in bindings {
         resolve_parameter(
@@ -161,7 +165,61 @@ pub(super) fn parameters(node: Option<&Node>, nodes: &[Node]) -> Result<Paramete
             0,
         )?;
     }
-    Ok(Parameters { values, functions })
+    let mut params = Parameters {
+        values,
+        functions,
+        controls: BTreeMap::new(),
+    };
+    if let Some(block) = nodes.iter().find(|node| node.head == word::CONTROLS) {
+        let mut seen = super::DeclarationSpans::new();
+        for entry in Section::body(super::singleton(nodes, word::CONTROLS, block.span.end)?)? {
+            let id = name(entry, &entry.head)?;
+            super::unique(entry, &mut seen, id)?;
+            let (text, span) = value(entry)?;
+            let default = scalar(text, span, Dimension::SCALAR, &params)?;
+            params.controls.insert(id.into(), default);
+        }
+    }
+    Ok(params)
+}
+
+/// Assign stable ordinals to qualified enum members in declaration order.
+fn enum_values(nodes: &[Node]) -> Result<HashMap<String, Constant>, Diagnostic> {
+    let mut values = HashMap::new();
+    let mut enums = super::DeclarationSpans::new();
+    for (index, entry) in nodes
+        .iter()
+        .filter(|node| super::keyword(node) == word::ENUM)
+        .enumerate()
+    {
+        let id = super::named(entry)?;
+        if matches!(id, word::SELF | word::FIELD_ACCESS | word::CONTROL_ACCESS) {
+            return Err(at(
+                entry,
+                "INVALID_NAME",
+                format!("{id} is a built-in namespace"),
+            ));
+        }
+        super::unique(entry, &mut enums, id)?;
+        let (text, _) = value(entry)?;
+        let members = super::compact::list(entry, text)?;
+        let ty = ValueType::Enum {
+            declaration: index,
+            variants: members.len(),
+        };
+        let mut seen = super::DeclarationSpans::new();
+        for (ordinal, member) in members.into_iter().enumerate() {
+            super::unique(entry, &mut seen, member)?;
+            values.insert(
+                format!("{id}.{member}"),
+                Constant {
+                    value: Value::Scalar(ordinal as f64),
+                    ty,
+                },
+            );
+        }
+    }
+    Ok(values)
 }
 
 /// Resolve and cache one parameter on demand. Pending names track the current forward dependency
@@ -429,6 +487,8 @@ pub(super) struct Scope<'a> {
     pub types: &'a [&'a str],
     /// Environment fields in native lattice-slot order.
     pub fields: &'a [Field],
+    /// Immutable run controls available to runtime expressions.
+    pub controls: &'a BTreeMap<String, f64>,
 }
 
 /// Lower a runtime expression to immutable observation slots. If the caller supplies a type, enforce
@@ -846,8 +906,8 @@ where
                 self.require_type(&rhs, ValueType::Bool)?;
                 ValueType::Bool
             }
-            Equal | NotEqual if lhs.ty == ValueType::Bool => {
-                self.require_type(&rhs, ValueType::Bool)?;
+            Equal | NotEqual if matches!(lhs.ty, ValueType::Bool | ValueType::Enum { .. }) => {
+                self.require_type(&rhs, lhs.ty)?;
                 ValueType::Bool
             }
             Add | Subtract | Min | Equal | NotEqual | Less | LessEqual | Greater | GreaterEqual => {
@@ -921,16 +981,24 @@ where
         }
         // Dispatch after lexing a full name so identifiers cannot match keyword prefixes.
         let id = self.identifier()?;
-        if matches!(id, word::SELF | word::FIELD_ACCESS) && self.punct('.') {
-            let slot = self.identifier()?;
-            return self.observation(
-                if id == word::SELF {
-                    word::STATE
-                } else {
-                    word::FIELD
-                },
-                slot,
-            );
+        if self.punct('.') {
+            let member = self.identifier()?;
+            return match id {
+                word::SELF => self.observation(word::STATE, member),
+                word::FIELD_ACCESS => self.observation(word::FIELD, member),
+                word::CONTROL_ACCESS => {
+                    if !self.runtime()?.controls.contains_key(member) {
+                        return Err(
+                            self.error("UNKNOWN_REFERENCE", format!("unknown control {member}"))
+                        );
+                    }
+                    Ok(Typed {
+                        expr: Expr::Control(member.into()),
+                        ty: ValueType::Scalar(Dimension::SCALAR),
+                    })
+                }
+                _ => Ok((self.parameter)(&format!("{id}.{member}"), self.depth)?.literal()),
+            };
         }
         match id {
             word::GRADIENT_CALL if self.rest.trim_start().starts_with('(') => {

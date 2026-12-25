@@ -10,7 +10,10 @@
    Model-level names share one namespace across declaration kinds.
    This contract includes mechanisms awaiting engine implementation. *)
 document       = { declaration } ;
-declaration    = function | factor | parameters | environment | agent | cell | population | experiment | condition | measurements ;
+declaration    = function | factor | parameters | controls | enum | environment | agent | cell | population | experiment | condition | measurements ;
+controls       = "CONTROLS", ":", NEWLINE, INDENT, { binding }, DEDENT ;
+control_patch  = "Control", binding ;
+enum           = "ENUM", name, "=", region_list, NEWLINE ;
 names          = name | "[", name, { ",", name }, "]" ;
 function       = "FUNCTION", name, "(", [ name, { ",", name } ], ")", ":", NEWLINE,
                  INDENT, "return", expression, NEWLINE, DEDENT ;
@@ -21,7 +24,7 @@ agent          = "AGENT", name, [ "EXTENDS", name ], ":", NEWLINE, INDENT, { age
 agent_item     = ("Diameter" | "MovementPerStep"), "=", expression, NEWLINE
                | state | rule | "Abstract", "=", boolean, NEWLINE ;
 
-environment    = "ENVIRONMENT", ":", NEWLINE, INDENT, { bounds | field | fields | region }, DEDENT ;
+environment    = "ENVIRONMENT", ":", NEWLINE, INDENT, { bounds | field | fields | region | region_group }, DEDENT ;
 bounds         = "Bounds", "=", pair, length, NEWLINE ;
 fields         = "Fields", ":", NEWLINE, INDENT, { field_item | field_group }, DEDENT ;
 field_group    = [ "Field" ], names, ":", NEWLINE, INDENT, { field_item }, DEDENT ;
@@ -31,6 +34,7 @@ field_item     = "Resolution", "=", expression, NEWLINE
                | "Decay", "=", expression, NEWLINE
                | "Boundary", "=", boundary_policy, NEWLINE ;
 boundary_policy = "@FixedConcentration" | "@ZeroFlux" ;
+region_group   = "RegionGroup", name, "=", region_list, NEWLINE ;
 region         = "Region", name, "=", (box | sphere | cylinder) ;
 box            = "Box", ":", NEWLINE, INDENT, { box_item }, DEDENT ;
 sphere         = "Sphere", ":", NEWLINE, INDENT, { sphere_item }, DEDENT ;
@@ -126,10 +130,10 @@ recruitment_item = ("Population" | "In"), "=", name, NEWLINE
 
 factor         = "FACTOR", name, ":", NEWLINE, INDENT, choice, { choice }, DEDENT ;
 choice         = name, ":", NEWLINE, INDENT, ("Default", NEWLINE |
-                 { initial_entry | initial | field_supply | seed_override }), DEDENT ;
+                 { initial_entry | initial | field_supply | seed_override | control_patch }), DEDENT ;
 initial        = "Initial", ":", NEWLINE, INDENT, initial_entry, { initial_entry }, DEDENT ;
 initial_entry  = names, "=", expression, NEWLINE ;
-condition      = "CONDITION", name, [ "EXTENDS", name ], ":", NEWLINE, INDENT, { initial | field_supply | apply_schedule | seed_override | disable }, DEDENT ;
+condition      = "CONDITION", name, [ "EXTENDS", name ], ":", NEWLINE, INDENT, { initial | control_patch | field_supply | apply_schedule | seed_override | disable }, DEDENT ;
 field_supply   = "For", name, ":", NEWLINE, INDENT, { supply_item }, DEDENT ;
 supply_item    = ("Initial" | "Boundary"), "=", expression, NEWLINE | regional_supply ;
 regional_supply = "In", (name | region_list), ":", NEWLINE, INDENT, { regional_item }, DEDENT ;
@@ -143,8 +147,8 @@ seed_override  = "SeedPopulation", name, ":", NEWLINE, INDENT, { sphere_item }, 
 
 disable        = "Disable", "=", name, NEWLINE ;
 measurements   = "MEASUREMENTS", ":", NEWLINE, INDENT, { measurement }, DEDENT ;
-measurement    = "Count", name, "In", count_scope, [ "Where", expression ], NEWLINE
-               | "Mean", name, "In", name, NEWLINE ;
+measurement    = [ name, "=" ], ("Count", name, "In", count_scope, [ "Where", expression ]
+               | "Mean", name, "In", name), NEWLINE ;
 count_scope    = "Environment" | "Contents", "(", name, ")" | name ;
 
 pair           = "[", expression, ",", expression, "]" ;
@@ -170,9 +174,11 @@ comparison     = sum, [ ("==" | "!=" | "<" | "<=" | ">" | ">="), sum | "exists" 
 sum            = product, { ("+" | "-"), product } ;
 product        = unary, { ("*" | "/"), unary } ;
 unary          = ("+" | "-"), unary | primary ;
-primary        = quantity | boolean | call | name | state_access | field_access
+primary        = quantity | boolean | call | name | state_access | field_access | control_access | enum_value
                | query | list | "Age" | "TimeStep" | "(", expression, ")" ;
 state_access   = "State", "(", name, ")" | "self", ".", name ;
+control_access = "control", ".", name ;
+enum_value     = name, ".", name ;
 field_access   = "Field", "(", name, ")" | "field", ".", name ;
 query          = "Nearest", "(", (name | list), ",", expression, ")"
                | "Contained", "(", name, ")"
